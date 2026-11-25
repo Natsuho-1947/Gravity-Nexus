@@ -8,7 +8,7 @@ Gravity Nexus is a user-owned personal workspace that connects AI agents, conver
 
 ## Project status
 
-This repository contains the initial product definition, architecture principles, agent operating rules, and implementation roadmap. It is a planning baseline, not yet a runnable application.
+This repository contains the initial product definition, architecture principles, agent operating rules, implementation roadmap, and curated project knowledge. It is a planning baseline, not yet a runnable application.
 
 ## Core principle
 
@@ -26,6 +26,12 @@ Workspace data is authoritative in GNX. Agents access it through explicit, permi
 - [Design guidelines](docs/DESIGN_GUIDELINES.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Decision log](docs/DECISIONS.md)
+- [Knowledge base guide](knowledge/README.md)
+- [Discussion index](knowledge/DISCUSSIONS.md)
+- [Design notes](knowledge/DESIGN_NOTES.md)
+- [Technical research](knowledge/TECHNICAL_RESEARCH.md)
+- [Open questions](knowledge/OPEN_QUESTIONS.md)
+- [Curated chat history index](knowledge/CHAT_HISTORY.md)
 - [AI contributor instructions](AGENTS.md)
 - [DevEco Code project skill](.deveco/skills/gnx-context/SKILL.md)
 
@@ -55,6 +61,13 @@ These are working decisions and constraints, not a claim that implementation or 
 │   ├── DESIGN_GUIDELINES.md
 │   ├── ROADMAP.md
 │   └── DECISIONS.md
+├── knowledge/
+│   ├── README.md
+│   ├── DISCUSSIONS.md
+│   ├── DESIGN_NOTES.md
+│   ├── TECHNICAL_RESEARCH.md
+│   ├── OPEN_QUESTIONS.md
+│   └── CHAT_HISTORY.md
 └── .deveco/
     └── skills/
         └── gnx-context/
