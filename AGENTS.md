@@ -13,7 +13,7 @@ These instructions apply to every AI coding agent and human contributor working 
 
 ## Engineering rules
 
-- Read the relevant product and architecture documents before proposing structural changes.
+- Read the relevant product, architecture, and knowledge documents before proposing structural changes.
 - Distinguish **confirmed decisions**, **working assumptions**, and **open questions**. Do not silently promote assumptions into decisions.
 - Prefer the smallest working implementation. Start with a modular monolith; do not introduce microservices without a demonstrated need.
 - Keep provider-specific behavior behind adapters and declare capability differences explicitly.
@@ -23,9 +23,20 @@ These instructions apply to every AI coding agent and human contributor working 
 - Do not add dependencies, change the data model, or alter security boundaries without explaining the trade-offs.
 - Do not claim a build, test, device capability, API, or integration works unless it has actually been verified.
 
+## Knowledge maintenance
+
+- Treat `docs/` as the current structured product/engineering specification and `knowledge/` as supporting context, research, and discussion history.
+- When a discussion produces a durable requirement, rationale, design constraint, technical finding, or unresolved question, propose a concise update to the relevant knowledge or docs file.
+- Record the date and source/context where useful. Label each item **Confirmed**, **Working assumption**, **To verify**, or **Open**.
+- Update `docs/DECISIONS.md` only when the user has actually confirmed a decision. Do not turn brainstorming into a decision.
+- Keep chat-history notes curated and relevant. Do not bulk-import entire conversations by default.
+- Exclude credentials, tokens, account identifiers, private personal details, and unrelated sensitive content. Ask before storing material whose inclusion is ambiguous.
+- Avoid duplicating the same fact across files; link to the canonical entry instead.
+- If a knowledge entry becomes obsolete, mark it superseded and link to the replacement rather than silently erasing important decision history.
+
 ## Workflow
 
-1. Inspect the existing code and documentation before editing.
+1. Inspect the existing code, docs, and relevant knowledge files before editing.
 2. Summarize the intended change and identify risks.
 3. For changes affecting data, permissions, agent execution, synchronization, or external services, request user approval before execution.
 4. Make focused changes and preserve unrelated work.
