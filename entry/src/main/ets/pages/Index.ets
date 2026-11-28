@@ -119,7 +119,7 @@ struct Index {
             .fontSize(10)
             .fontColor([$r('app.color.gnx_text_tertiary')])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
-            .fontSize(10)
+            .fontSize(14)
             .placeholderFont({ size: 10 })
             .fontColor($r('app.color.gnx_text_primary'))
             .placeholderColor($r('app.color.gnx_text_tertiary'))
