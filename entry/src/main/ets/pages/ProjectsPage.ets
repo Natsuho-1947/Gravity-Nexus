@@ -29,7 +29,7 @@ export struct ProjectsPage {
     }
     const list: Project[] = ProjectStore.load();
     list.push(new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
-      this.newColor, this.newStart, this.newEnd, false));
+      this.newColor, this.newStart, this.newEnd, false, '', false));
     ProjectStore.save(list);
     this.newName = '';
     this.newDesc = '';
@@ -93,6 +93,14 @@ export struct ProjectsPage {
                 .borderRadius(8)
                 .backgroundColor($r('app.color.gnx_nav_active_bg'))
             }
+            if (p.hidden) {
+              Text('已隐藏')
+                .fontSize(9)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            }
             Row() {
               SymbolGlyph($r('sys.symbol.trash'))
                 .fontSize(13)
@@ -114,7 +122,8 @@ export struct ProjectsPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
+          Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate)
+            + (p.cc !== '' ? ' · 抄送：' + p.cc : ''))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }

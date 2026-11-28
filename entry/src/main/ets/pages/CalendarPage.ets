@@ -1,5 +1,5 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, parseDate, formatShort, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 
 class WeekRow {
   days: number[] = [];
@@ -14,6 +14,7 @@ export struct CalendarPage {
   @State showPlan: boolean = true;
   @State questExpanded: boolean = true;
   @State questExpandedId: string = ''; // 任务栏中展开详情的任务
+  @State showHidden: boolean = false; // 任务栏「已隐藏」分组展开
   @State projects: Project[] = [];
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
@@ -95,9 +96,9 @@ export struct CalendarPage {
     return start.getTime() <= monthEnd.getTime() && end.getTime() >= monthStart.getTime();
   }
 
-  // 当月展示的项目
+  // 当月展示的项目（隐藏的不上路线图）
   private monthProjects(): Project[] {
-    return this.projects.filter((p: Project) => this.inMonth(p));
+    return this.projects.filter((p: Project) => this.inMonth(p) && !p.hidden);
   }
 
   // 项目条在展示月的起始日（跨月钳制到 1 号）
@@ -222,14 +223,54 @@ export struct CalendarPage {
     this.projects = list;
   }
 
-  private changeProjectColor(id: string, color: string): void {
+  // 修改单个项目并保存刷新
+  private mutateProject(id: string, mutate: (p: Project) => void): void {
     const list: Project[] = ProjectStore.load();
     for (const p of list) {
       if (p.id === id) {
-        p.color = color;
+        mutate(p);
       }
     }
     this.refreshProjects(list);
+  }
+
+  private changeProjectColor(id: string, color: string): void {
+    this.mutateProject(id, (p: Project) => {
+      p.color = color;
+    });
+  }
+
+  private setHidden(id: string, hidden: boolean): void {
+    this.mutateProject(id, (p: Project) => {
+      p.hidden = hidden;
+    });
+    if (hidden && this.questExpandedId === id) {
+      this.questExpandedId = '';
+    }
+  }
+
+  private pickProjectDate(p: Project, isStart: boolean): void {
+    this.getUIContext().showDatePickerDialog({
+      start: new Date(2024, 0, 1),
+      end: new Date(2030, 11, 31),
+      selected: parseDate(isStart ? p.startDate : p.endDate),
+      onDateAccept: (value: Date) => {
+        const s: string = formatDate(value);
+        this.mutateProject(p.id, (t: Project) => {
+          if (isStart) {
+            t.startDate = s;
+            if (t.endDate < s) {
+              t.endDate = s;
+            }
+          } else {
+            t.endDate = s;
+            if (s < t.startDate) {
+              t.startDate = s;
+            }
+          }
+        });
+      }
+    });
   }
 
   private removeProject(id: string): void {
@@ -240,27 +281,29 @@ export struct CalendarPage {
     this.refreshProjects(list);
   }
 
+  private visibleProjects(): Project[] {
+    return this.projects.filter((p: Project) => !p.hidden);
+  }
+
+  private hiddenProjects(): Project[] {
+    return this.projects.filter((p: Project) => p.hidden);
+  }
+
   // 游戏风任务条目（右侧任务栏）：紧凑态，点开展开详情与设置
   @Builder
   questItem(p: Project) {
     if (this.questExpandedId === p.id) {
-      // 展开态：详情 + 颜色设置 + 删除
-      Column({ space: 8 }) {
+      // 展开态：颜色设置 / 任务名称 / 起止时间 / 隐藏选项 / 备注 / 抄送 / 删除
+      Column({ space: 9 }) {
         Row({ space: 8 }) {
           Circle({ width: 8, height: 8 })
             .fill(p.color)
-          Text(p.name)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
           if (p.byAgent) {
             Text('Agent')
               .fontSize(8)
               .fontColor($r('app.color.gnx_accent'))
           }
+          Blank()
           Row() {
             SymbolGlyph($r('sys.symbol.chevron_up'))
               .fontSize(12)
@@ -277,22 +320,7 @@ export struct CalendarPage {
         }
         .width('100%')
 
-        if (p.desc !== '') {
-          Text(p.desc)
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_secondary'))
-            .maxLines(3)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }
-        Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
-          .fontSize(9)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-
-        Row({ space: 10 }) {
-          Text('颜色')
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_secondary'))
+        Row({ space: 6 }) {
           ForEach(PRESET_COLORS, (c: string) => {
             Column() {
               Circle({ width: 14, height: 14 })
@@ -312,6 +340,84 @@ export struct CalendarPage {
           }, (c: string) => c + '-' + (p.color === c))
         }
         .width('100%')
+
+        TextInput({ text: p.name, placeholder: '任务名称' })
+          .fontSize(11)
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .fontColor($r('app.color.gnx_text_primary'))
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .borderRadius(8)
+          .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
+            t.name = v;
+          }))
+
+        Row({ space: 8 }) {
+          Text('开始')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          Row() {
+            Text(formatShort(p.startDate))
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.pickProjectDate(p, true))
+          Text('截止')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          Row() {
+            Text(formatShort(p.endDate))
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.pickProjectDate(p, false))
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          Text('在日历与任务栏隐藏')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: p.hidden })
+            .selectedColor($r('app.color.gnx_accent'))
+            .width(30)
+            .height(17)
+            .onChange((isOn: boolean) => this.setHidden(p.id, isOn))
+        }
+        .width('100%')
+
+        TextInput({ text: p.desc, placeholder: '备注内容' })
+          .fontSize(11)
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .fontColor($r('app.color.gnx_text_primary'))
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .borderRadius(8)
+          .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
+            t.desc = v;
+          }))
+
+        TextInput({ text: p.cc, placeholder: '抄送目标（如：王总）' })
+          .fontSize(11)
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .fontColor($r('app.color.gnx_text_primary'))
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .borderRadius(8)
+          .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
+            t.cc = v;
+          }))
 
         Row() {
           Blank()
@@ -362,6 +468,60 @@ export struct CalendarPage {
     }
   }
 
+  // 已隐藏任务分组（底部，可展开恢复显示）
+  @Builder
+  hiddenSection() {
+    if (this.hiddenProjects().length > 0) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.showHidden ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+          .fontSize(10)
+          .fontColor([$r('app.color.gnx_text_tertiary')])
+        Text('已隐藏 ' + this.hiddenProjects().length + ' 项')
+          .fontSize(10)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+      }
+      .width('100%')
+      .height(26)
+      .padding({ left: 10, right: 10 })
+      .borderRadius(8)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(() => {
+        this.showHidden = !this.showHidden;
+      })
+
+      if (this.showHidden) {
+        ForEach(this.hiddenProjects(), (p: Project) => {
+          Row({ space: 8 }) {
+            Circle({ width: 6, height: 6 })
+              .fill(p.color)
+            Text(p.name)
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Row() {
+              SymbolGlyph($r('sys.symbol.eye'))
+                .fontSize(12)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width(22)
+            .height(22)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(11)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => this.setHidden(p.id, false))
+          }
+          .width('100%')
+          .height(30)
+          .padding({ left: 10, right: 6 })
+          .borderRadius(8)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        }, (p: Project) => p.id + '-' + p.name)
+      }
+    }
+  }
+
   // 右侧可收纳任务栏
   @Builder
   questPanel() {
@@ -398,16 +558,18 @@ export struct CalendarPage {
 
         Scroll() {
           Column({ space: 10 }) {
-            ForEach(this.projects, (p: Project) => {
+            ForEach(this.visibleProjects(), (p: Project) => {
               this.questItem(p)
-            }, (p: Project) => p.id + '-' + p.name + '-' + p.desc + '-' + p.color + '-' + (this.questExpandedId === p.id))
+            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + (this.questExpandedId === p.id))
 
-            if (this.projects.length === 0) {
+            if (this.visibleProjects().length === 0 && this.hiddenProjects().length === 0) {
               Text('暂无任务')
                 .fontSize(11)
                 .fontColor($r('app.color.gnx_text_tertiary'))
                 .margin({ top: 24 })
             }
+
+            this.hiddenSection()
           }
           .width('100%')
           .padding({ left: 12, right: 12, top: 12, bottom: 16 })
