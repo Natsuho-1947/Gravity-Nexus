@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+/**
+ * GNX GitHub 同步脚本（免 git 二进制，走 GitHub git data API）
+ * Sync local project state to github.com/Natsuho-1947/Gravity-Nexus (monorepo:
+ * docs/ + AGENTS.md + README.md + knowledge/ + entry/ + backend/ + root configs).
+ *
+ * Usage:
+ *   GNX_GITHUB_TOKEN=<fine-grained PAT, Contents: RW> node tools/github_sync.js "commit message"
+ *
+ * Notes:
+ * - Zero dependencies (https + crypto only). Blob SHAs computed locally; only
+ *   changed files are uploaded. No deletions are performed (logged instead).
+ * - Token must NOT be hardcoded or committed. Read from env only.
+ */
+'use strict';
+
+const https = require('https');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const REPO = 'Natsuho-1947/Gravity-Nexus';
+const BRANCH = process.env.GNX_BRANCH || 'main';
+const TOKEN = process.env.GNX_GITHUB_TOKEN;
+
+const PROJECT_ROOT = '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
+const DOCS_ROOT = '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
+
+const SKIP_DIRS = new Set(['build', '.hvigor', 'oh_modules', 'node_modules', '.cxx',
+  '.deveco', '.preview', 'intermediates', 'test', '.idea', '.git', 'hvigor']);
+const SKIP_FILES = new Set(['local.properties', 'server.log']);
+const SKIP_EXT = new Set(['.hap', '.p12', '.p7b', '.cer', '.csr', '.log']);
+
+function fail(msg) {
+  console.error('ERROR: ' + msg);
+  process.exit(1);
+}
+
+if (!TOKEN) fail('GNX_GITHUB_TOKEN env not set (fine-grained PAT with Contents: Read and write).');
+if (process.argv.length < 3) fail('Usage: node tools/github_sync.js "commit message"');
+const MESSAGE = process.argv[2];
+
+function api(method, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : JSON.stringify(body);
+    const req = https.request({
+      hostname: 'api.github.com',
+      path: '/repos/' + REPO + urlPath,
+      method: method,
+      headers: {
+        'Authorization': 'Bearer ' + TOKEN,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'gnx-sync',
+        'Content-Type': 'application/json',
+        'Content-Length': payload ? Buffer.byteLength(payload) : 0
+      }
+    }, (res) => {
+      let chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        const json = text ? JSON.parse(text) : null;
+        if (res.statusCode >= 400) {
+          reject(new Error('HTTP ' + res.statusCode + ' ' + method + ' ' + urlPath + ': ' + text.slice(0, 400)));
+        } else {
+          resolve(json);
+        }
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function walk(dir, base, out) {
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    const rel = base ? base + '/' + name : name;
+    const st = fs.statSync(full);
+    if (st.isDirectory()) {
+      if (SKIP_DIRS.has(name)) continue;
+      walk(full, rel, out);
+    } else if (st.isFile()) {
+      if (SKIP_FILES.has(name)) continue;
+      if (SKIP_EXT.has(path.extname(name))) continue;
+      out.push({ local: full, repoPath: rel });
+    }
+  }
+}
+
+// git blob sha = sha1('blob <size>\0' + content)
+function blobSha(buf) {
+  const header = Buffer.from('blob ' + buf.length + '\0', 'utf8');
+  return crypto.createHash('sha1').update(Buffer.concat([header, buf])).digest('hex');
+}
+
+async function main() {
+  // 1. 收集本地文件 → repo 路径
+  const files = [];
+  // 文档快照（仓库根：README.md / AGENTS.md / docs/* / knowledge/*）
+  walk(DOCS_ROOT, '', files);
+  // 项目根配置 + 交接文档
+  const rootFiles = ['SESSION_HANDOFF.md', 'build-profile.json5', 'oh-package.json5', 'hvigorfile.ts'];
+  for (const f of rootFiles) {
+    const p = path.join(PROJECT_ROOT, f);
+    if (fs.existsSync(p)) files.push({ local: p, repoPath: f });
+  }
+  // 后端 + 客户端源码
+  walk(path.join(PROJECT_ROOT, 'backend'), 'backend', files);
+  walk(path.join(PROJECT_ROOT, 'entry'), 'entry', files);
+  walk(path.join(PROJECT_ROOT, 'tools'), 'tools', files);
+  console.log('Local managed files: ' + files.length);
+
+  // 2. 远端当前 commit / tree
+  const ref = await api('GET', '/git/ref/heads/' + BRANCH);
+  const remoteCommitSha = ref.object.sha;
+  const remoteCommit = await api('GET', '/git/commits/' + remoteCommitSha);
+  const remoteTreeSha = remoteCommit.tree.sha;
+  const remoteTree = await api('GET', '/git/trees/' + remoteTreeSha + '?recursive=1');
+  const remoteMap = new Map();
+  for (const it of remoteTree.tree) {
+    if (it.type === 'blob') remoteMap.set(it.path, it.sha);
+  }
+  console.log('Remote tree files: ' + remoteMap.size + ' (branch ' + BRANCH + ' @ ' + remoteCommitSha.slice(0, 7) + ')');
+
+  // 3. 找出变更
+  const localPaths = new Set(files.map((f) => f.repoPath));
+  const changed = [];
+  const orphans = [];
+  for (const f of files) {
+    const buf = fs.readFileSync(f.local);
+    const sha = blobSha(buf);
+    if (remoteMap.get(f.repoPath) !== sha) changed.push({ f, buf, sha });
+  }
+  for (const p of remoteMap.keys()) {
+    if (!localPaths.has(p)) orphans.push(p);
+  }
+  if (orphans.length) console.log('WARN remote-only files (not deleted, review manually): ' + orphans.join(', '));
+  if (changed.length === 0) {
+    console.log('No changes. Remote already up to date.');
+    return;
+  }
+  console.log('Changed/new files: ' + changed.length);
+  for (const c of changed) console.log('  ' + (remoteMap.has(c.f.repoPath) ? 'M' : 'A') + ' ' + c.f.repoPath);
+
+  // 4. 上传变更 blob
+  const treeEntries = [];
+  for (const c of changed) {
+    const blob = await api('POST', '/git/blobs', { content: c.buf.toString('base64'), encoding: 'base64' });
+    treeEntries.push({ path: c.f.repoPath, mode: '100644', type: 'blob', sha: blob.sha });
+  }
+
+  // 5. 建 tree → commit → 推分支
+  const newTree = await api('POST', '/git/trees', { base_tree: remoteTreeSha, tree: treeEntries });
+  const newCommit = await api('POST', '/git/commits', {
+    message: MESSAGE,
+    tree: newTree.sha,
+    parents: [remoteCommitSha]
+  });
+  await api('PATCH', '/git/refs/heads/' + BRANCH, { sha: newCommit.sha, force: false });
+  console.log('Pushed ' + newCommit.sha.slice(0, 7) + ': ' + MESSAGE);
+  console.log('https://github.com/' + REPO + '/commit/' + newCommit.sha);
+}
+
+main().catch((e) => fail(e.message));

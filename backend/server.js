@@ -1,0 +1,362 @@
+/**
+ * GNX Workspace API — Phase 2 prototype server (Agent Hub slice).
+ * GNX Workspace API — Phase 2 原型服务端（Agent Hub 切片）。
+ *
+ * Minimal Node.js server with zero dependencies: implements the contract in
+ * API_CONTRACT.md. Throwaway scaffolding; the real backend comes later.
+ * 零依赖的最小 Node.js 服务端：实现 API_CONTRACT.md 中的契约。
+ * 属一次性脚手架，正式后端后续另行实现。
+ *
+ * Agent Hub owns sessions, SSE delivery, busy tracking and timeouts.
+ * Adapters only produce events; OpenClaw stays a registered stub until the
+ * backend moves to Mac mini.
+ * Agent Hub 负责会话、SSE 分发、忙跟踪与超时；适配器只产出事件。
+ * 在后端迁移到 Mac mini 之前，OpenClaw 保持为已注册的占位实现。
+ */
+const http = require('http');
+
+const PORT = 8765;
+const TOKEN = 'gnx-dev-token'; // Prototype placeholder, not a real credential. / 原型占位符，非真实凭证。
+const API_VERSION = '0.2.0-phase2';
+const PHASE = 'phase2-prototype';
+const PROVIDER_TIMEOUT_MS = 20000;
+const MAX_BODY_BYTES = 65536;
+
+function send(res, code, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.end(payload);
+}
+
+function sendError(res, code, errCode, message) {
+  send(res, code, { error: { code: errCode, message: message } });
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('BODY_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      data += chunk;
+    });
+    req.on('end', () => resolve(data));
+    req.on('error', (e) => reject(e));
+  });
+}
+
+function newId(prefix) {
+  return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ---------------- Agent Hub ----------------
+// Provider interface:
+//   id: string, capabilities: string[]
+//   processMessage(session, content, emit): Promise<void>
+//     emit(event) forwards one SSE event object to the session stream.
+// Provider 接口：适配器只通过 emit 产出事件，不接触传输层。
+const sessions = new Map(); // id -> session
+
+function emit(session, event) {
+  const payload = 'data: ' + JSON.stringify(event) + '\n\n';
+  if (session.stream && !session.stream.destroyed) {
+    session.stream.write(payload);
+  } else {
+    session.pending.push(payload);
+  }
+}
+
+class MockProvider {
+  constructor() {
+    this.id = 'mock';
+    this.capabilities = ['chat', 'streaming'];
+  }
+
+  async processMessage(session, content, emit) {
+    emit({ type: 'task.update', taskState: 'running' });
+    const reply =
+      '收到："' + content + '"。\n' +
+      '我是 Mock Provider，Agent Hub 的流式链路已打通。' +
+      'OpenClaw 适配器将在后端迁移到 Mac mini 后接入，届时由真实 Agent 接管会话。';
+    for (const ch of reply) {
+      emit({ type: 'message.delta', text: ch });
+      await sleep(25);
+    }
+    emit({ type: 'task.update', taskState: 'succeeded' });
+  }
+}
+
+class OpenClawProvider {
+  // Registered stub: the real adapter talks to the OpenClaw gateway on the
+  // Mac mini and is wired in when the backend leaves this device.
+  // 已注册的占位实现：真实适配器对接 Mac mini 上的 OpenClaw 网关，
+  // 待后端迁移后接入。
+  constructor() {
+    this.id = 'openclaw';
+    this.capabilities = ['chat', 'streaming', 'memory'];
+    this.available = false;
+  }
+
+  async processMessage() {
+    throw new Error('OpenClaw adapter is not configured on this host yet.');
+  }
+}
+
+const providers = { mock: new MockProvider(), openclaw: new OpenClawProvider() };
+const ACTIVE_PROVIDER = 'mock';
+
+function runProvider(session, content, assistantMessageId) {
+  const provider = providers[session.provider];
+  let settled = false;
+  let timer = null;
+
+  const finish = (err) => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    session.busy = false;
+    const msg = session.messages.find((m) => m.id === assistantMessageId);
+    if (err) {
+      session.taskState = 'failed';
+      if (msg && msg.status === 'streaming') {
+        msg.status = 'failed';
+      }
+      emit(session, {
+        type: 'error',
+        code: err.message === 'PROVIDER_TIMEOUT' ? 'PROVIDER_TIMEOUT' : 'PROVIDER_ERROR',
+        message: err.message === 'PROVIDER_TIMEOUT'
+          ? 'Provider timed out after ' + PROVIDER_TIMEOUT_MS + 'ms; no duplicate side effects were produced.'
+          : String(err.message || err),
+      });
+      emit(session, { type: 'task.update', taskState: 'failed' });
+      emit(session, { type: 'message.failed', messageId: assistantMessageId });
+    } else {
+      if (msg && msg.status === 'streaming') {
+        msg.status = 'complete';
+        emit(session, { type: 'message.completed', messageId: assistantMessageId });
+      }
+    }
+  };
+
+  timer = setTimeout(() => {
+    finish(new Error('PROVIDER_TIMEOUT'));
+  }, PROVIDER_TIMEOUT_MS);
+
+  const dispatch = (event) => {
+    if (event.type === 'message.delta' && typeof event.text === 'string') {
+      const msg = session.messages.find((m) => m.id === assistantMessageId);
+      if (msg) {
+        msg.content += event.text;
+      }
+    }
+    emit(session, event);
+  };
+
+  Promise.resolve()
+    .then(() => provider.processMessage(session, content, dispatch))
+    .then(() => finish(null))
+    .catch((e) => finish(e));
+}
+
+function sessionSummary(session) {
+  return {
+    sessionId: session.id,
+    provider: session.provider,
+    createdAt: session.createdAt,
+    messageCount: session.messages.length,
+    taskState: session.taskState,
+  };
+}
+
+const AGENT_ROUTE_RE = /^\/agent\/sessions(?:\/([^/]+))?(?:\/(messages|events))?$/;
+
+function handleAgentRoutes(req, res, url) {
+  const match = url.pathname.match(AGENT_ROUTE_RE);
+  if (!match) {
+    return false;
+  }
+  const sessionId = match[1] || null;
+  const action = match[2] || null;
+  const session = sessionId !== null ? sessions.get(sessionId) : null;
+
+  if (sessionId === null && action === null) {
+    if (req.method === 'GET') {
+      return send(res, 200, { sessions: Array.from(sessions.values()).map(sessionSummary) });
+    }
+    if (req.method === 'POST') {
+      return readBody(req)
+        .then((body) => {
+          let title = '';
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed && typeof parsed.title === 'string') {
+              title = parsed.title;
+            }
+          } catch (e) {
+            // Empty or non-JSON body is acceptable for session creation.
+          }
+          const now = new Date().toISOString();
+          const session = {
+            id: newId('sess'),
+            title: title,
+            provider: ACTIVE_PROVIDER,
+            createdAt: now,
+            messages: [],
+            pending: [],
+            stream: null,
+            busy: false,
+            taskState: 'idle',
+          };
+          sessions.set(session.id, session);
+          return send(res, 201, {
+            sessionId: session.id,
+            provider: session.provider,
+            createdAt: session.createdAt,
+          });
+        })
+        .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
+    }
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');
+  }
+
+  if (session === null) {
+    return sendError(res, 404, 'SESSION_NOT_FOUND', 'Unknown session: ' + sessionId);
+  }
+
+  if (action === null) {
+    return sendError(res, 404, 'NOT_FOUND', 'Use /messages or /events sub-paths.');
+  }
+
+  if (action === 'messages') {
+    if (req.method === 'GET') {
+      return send(res, 200, { messages: session.messages });
+    }
+    if (req.method === 'POST') {
+      return readBody(req)
+        .then((body) => {
+          let content = '';
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed && typeof parsed.content === 'string') {
+              content = parsed.content;
+            }
+          } catch (e) {
+            // fall through to validation below / 交由下方校验处理
+          }
+          if (content.trim() === '') {
+            return sendError(res, 400, 'INVALID_MESSAGE', 'Field "content" must be a non-empty string.');
+          }
+          if (session.busy) {
+            return sendError(res, 409, 'TASK_IN_PROGRESS', 'A message is still being processed; wait for it to finish before sending another.');
+          }
+          const now = new Date().toISOString();
+          const userMessage = { id: newId('msg'), role: 'user', content: content, status: 'complete', createdAt: now };
+          const assistantMessage = { id: newId('msg'), role: 'assistant', content: '', status: 'streaming', createdAt: now };
+          session.messages.push(userMessage);
+          session.messages.push(assistantMessage);
+          session.busy = true;
+          session.taskState = 'queued';
+          send(res, 202, {
+            userMessageId: userMessage.id,
+            assistantMessageId: assistantMessage.id,
+            taskState: session.taskState,
+          });
+          runProvider(session, content, assistantMessage.id);
+        })
+        .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
+    }
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');
+  }
+
+  // action === 'events': Server-Sent Events stream. / SSE 事件流。
+  if (req.method !== 'GET') {
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.');
+  }
+  if (session.stream && !session.stream.destroyed) {
+    return sendError(res, 409, 'STREAM_ALREADY_OPEN', 'Another event stream is already open for this session.');
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+  });
+  res.write('retry: 2000\n\n');
+  for (const payload of session.pending) {
+    res.write(payload);
+  }
+  session.pending = [];
+  session.stream = res;
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch (e) {
+      // writer closed / 连接已关闭
+    }
+  }, 15000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    if (session.stream === res) {
+      session.stream = null;
+    }
+  });
+  return true;
+}
+
+const server = http.createServer((req, res) => {
+  let url;
+  try {
+    url = new URL(req.url, 'http://localhost');
+  } catch (e) {
+    return sendError(res, 400, 'BAD_REQUEST', 'Malformed URL.');
+  }
+
+  // Unauthenticated liveness probe. / 无需鉴权的存活探测。
+  if (url.pathname === '/health') {
+    if (req.method !== 'GET') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.');
+    }
+    return send(res, 200, { status: 'ok' });
+  }
+
+  // Bearer token check for everything else. / 其余路径一律校验 Bearer token。
+  const auth = req.headers['authorization'] || '';
+  if (auth !== 'Bearer ' + TOKEN) {
+    return sendError(res, 401, 'UNAUTHORIZED', 'Missing or invalid token.');
+  }
+
+  if (AGENT_ROUTE_RE.test(url.pathname)) {
+    handleAgentRoutes(req, res, url);
+    return;
+  }
+
+  if (url.pathname === '/workspace/status') {
+    if (req.method !== 'GET') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.');
+    }
+    return send(res, 200, {
+      workspaceName: 'Gravity Nexus',
+      version: API_VERSION,
+      phase: PHASE,
+      serverTime: new Date().toISOString(),
+    });
+  }
+
+  return sendError(res, 404, 'NOT_FOUND', 'Unknown path: ' + url.pathname);
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('[GNX] backend prototype listening on 0.0.0.0:' + PORT + ' (' + PHASE + ')');
+});

@@ -1,0 +1,119 @@
+# GNX 会话交接 / Session Handoff
+
+> 更新时间：2026-11-28 20:12 · 交接原因：上下文将满，开新会话续接。
+> Last updated: 2026-11-28 20:12. Reason: context window nearly full; new session should read this file first.
+
+## 1. 当前状态 / Current State
+
+- **Phase 0 ✅** 环境验证完成：MateBook Fold S（SPN-W52，API 26，OpenHarmony），devecocli 1.3.13-23.1，真机构建/部署/签名全通。
+- **Phase 1 ✅** 最小垂直切片完成：双语 API 契约 + 零依赖 Node 后端原型 + ArkTS 客户端网络层，端到端验证通过（hilog `A00011/com.gravity.nexus/GNX: workspace status fetched: ...`）。
+- **UI 外壳 ✅** Mac 风格界面完成：可收合毛玻璃侧边栏（金色 Logo 头像，黑底→透明/白标→金的像素级转换）+ 玻璃卡片（backdropBlur 8，玻璃面很透：浅 14%/深 18%）+ 方正卡片（首页 2×2 瓦片、空页居中 300px 方卡）+ 系统矢量图标。背景 = 纯垂直线性渐变（angle 180）+ 两个金色光斑（已修四边截断问题：blur 必须包大容器；已定位到卡片背后）。右下角暗斑问题已解释并修复（160 斜角致深色沉积右下角）。
+- **Phase 2 第一切片 ✅（2026-11-28）Agent Hub + 聊天**：后端 v0.2.0-phase2（会话/消息/SSE 流式/忙锁 409/20s 超时/事件排队补发 + Provider 接口 + Mock 流式 Provider + OpenClaw 占位注册）；客户端 `net/AgentClient.ets`（POST/GET + requestInStream SSE 解析，TextDecoder 用 `new Uint8Array(chunk)`）+ `AgentPage.ets` 聊天 UI（气泡、流式光标 ▍、任务状态、错误提示、AppStorage 记 sessionId、aboutToDisappear 关流）。API_CONTRACT.md 已更新 v0.2。后端 curl 回归通过，应用部署验证通过（09:48:29.570Z）。
+- **导航重构 ✅（2026-11-28 晚）分组侧边栏 + 10 页**：Index.ets 分组导航（分组小标题「工作站」「资源」，收起时隐藏标题；导航区包 Scroll 防溢出）。Tab 布局：首页(0) / 工作站：Agent(1)·日历(2)·笔记(3)·定时任务(4) / 资源：大模型(5)·OpenClaw(6)·技能(7)·终端(8)·文件库(9)。新增 `components/FeaturePlaceholder.ets` 共享占位组件（icon/title/desc 参数）+ 六个占位页（Notes/ScheduledTasks/Models/OpenClaw/Skills/Terminal，各 300px 方卡）；FilesPage 标题改「文件库」；**TasksPage.ets 已删除**（并入定时任务）。图标已核对：`square_and_pencil/timer/bolt(_fill)/gearshape(_fill)/wand_and_stars/doc_plaintext`。
+- **日历月视图 ✅（2026-11-28 晚，已按用户反馈二次修正）**：CalendarPage——月网格（周一为首列，一~日表头）、上/下月切换（chevron 圆按钮）、今日金色高亮、`计划视图` Toggle。**计划条直接叠加在日历网格上**（路线图/甘特式，用户明确：不要下方独立百分比条，要能直观看到行程从几号开始到几号结束、具体做什么）：每个计划按起止日横跨对应日期列，跨周时按周分段延续，首段显示名称（白色小字，溢出省略），项目=金色 `gnx_accent`、日程=绿色 `gnx_success`。实现：WeekRow 类（days/startDay/endDay）+ 列定位 colOfDay()（leadingBlanks 换算）+ 段偏移/宽度百分比（每列 1/7，与日期格 layoutWeight(1) 对齐）。示例数据 planBars() 相对展示月生成，后接真实数据源。
+- 应用包名 `com.gravity.nexus`；签名配置已重新生成。最新部署验证：12:10:29.784Z（导航重构 + 月视图版本）。
+
+## 2. 待验证 / Awaiting User Verification
+
+- 导航重构 + 日历月视图 + 甘特计划条（2026-11-28 20:10 部署，12:10:29.784Z 验证状态拉取正常）：用户过一遍侧边栏分组、收起/展开、上下月切换、计划视图开关、明暗两套主题下的甘特条配色。
+
+## 3. 路径 / Paths
+
+| 内容 | 路径 |
+|---|---|
+| HarmonyOS 项目根 | `/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX/` |
+| 后端原型 | `<项目根>/backend/`（server.js / API_CONTRACT.md / start.sh / server.log） |
+| GitHub 私有仓库 | `Natsuho-1947/Gravity-Nexus`（"Personal AI Workspace"，路线图/决策/设计文档源） |
+| 仓库文档本地快照 | `/data/storage/el2/base/temp/deveco/gravity-nexus-repo/`（README、AGENTS.md、docs/*、knowledge/*） |
+| 系统图标全量名单 | `/data/storage/el2/base/temp/deveco/symbol.json`（4164 个，来源 openharmony global_system_resources）；速查表 `/data/storage/el2/base/temp/deveco/sysicons.md` |
+| Logo 源文件 | `/data/storage/el2/base/temp/deveco/gnx_logo_black.png`（V1.0.1 黑底版）；已复制为 `entry/src/main/resources/base/media/logo.png` |
+| ClashBox 续签 | `/storage/Users/currentUser/Documents/DevEcoStudioProjects/clashbox_install/续签重装.sh`（证书约 2027-11-28 到期） |
+
+**注意**：GitHub PAT 不落盘（安全规则），新会话需要访问仓库时向用户索取。
+
+## 4. 架构摘要 / Architecture
+
+### 后端原型（临时，设备本地 Node v24.18.1）
+- `backend/server.js` v0.2.0-phase2：端口 **8765**；`GET /health` 免鉴权；其余需 `Authorization: Bearer gnx-dev-token`。Phase 2 Agent 接口：`POST/GET /agent/sessions`、`GET/POST /agent/sessions/{id}/messages`（202/409 忙锁）、`GET /agent/sessions/{id}/events`（SSE 流，单会话单流）。Agent Hub 拥有会话/SSE 分发/忙跟踪/20s 超时；Provider 只 emit 事件（MockProvider 启用，OpenClawProvider 占位）。事件断流排队、重连补发。
+- 启动：`sh backend/start.sh`（nohup，日志 backend/server.log）。**设备重启后必须重新执行**。
+- **重启/杀进程必须在本地 shell 做**（本工具 bash 就在设备上，是 20020186 用户）：`ps -ef | grep server.js | grep -v grep | awk '{print $2}' | xargs -r kill`；`hdc shell` 是受限 shell（kill 无权限、无 bash）。
+- **已修 bug（勿重蹈）**：`handleAgentRoutes` 内部 `return send(...)` 返回 undefined，外层 if 判 falsy 落到 404 二次写头 → `ERR_HTTP_HEADERS_SENT` 崩溃。已改为 `AGENT_ROUTE_RE.test()` 判路由。
+- baseUrl 是配置值，后续迁移 Mac mini（决策 O-008 仍开放）。
+
+### 客户端（ArkTS）
+- `pages/Index.ets`：侧边栏外壳。展开 208px / 收起 64px，250ms 动画；头部显示 Logo 图片（展开 28px 圆角 7 + 文字，收起 30px 圆角 8）；底部收合按钮 chevron_left/right；内容区 Scroll 内 Column `alignItems(HorizontalAlign.Center)` 用于居中页面。背景 = 线性渐变 + 两个金色模糊光斑；**光斑必须包在大容器里再 blur**（blur 输出会裁剪在组件包围盒内，直接 blur 圆形会出四条截断边）。
+- `pages/HomePage.ets`：**2×2 方正卡片**（constraintSize maxWidth 560；每卡内高 148；状态卡可点击重试；今日日程/待办任务/待审批占位卡）。
+- `pages/CalendarPage.ets`：月视图（周一首列网格 + 上下月切换 + 今日金圈高亮）。**卡片宽度自适应窗口**（已去掉 560 上限，width 100% + 24px 边距，跟随窗口缩放；其余页面仍 560 居中，如需全自适应再说）。**计划视图开关在页首「日历」标题右侧**（Mac 风：小号 Toggle 34×19 + 12px 标签 + 11px「示例数据」提示，无底板）。计划条**叠加在日历上**（路线图式）：细条 12px 高（文字 8px）、起止日横跨日期列、跨周分段延续、首段显示名称；项目金/日程绿。PlanBar 类：name/startDay/endDay/kind；WeekRow 类：days/startDay/endDay。
+- `pages/{Notes,ScheduledTasks,Models,OpenClaw,Skills,Terminal}Page.ets`：占位页，全部用 `components/FeaturePlaceholder.ets`（参数 icon/title/desc，300px 方卡）。
+- `components/{GlassCard,FeaturePlaceholder}.ets`：GlassCard = 毛玻璃卡（backdropBlur 8 + 0.5px 边框 + 阴影，padding 16，radius 16，玻璃面很透：浅色 `#24FFFFFF` 约14%/深色 `#2E202022` 约18%）。用法：`GlassCard() { ... }` 尾随闭包；**不能在自定义组件实例上链式 onClick**，要放在内部内容根节点上。FeaturePlaceholder = 共享占位组件。用户后续要求：设置页可调毛玻璃强度（未做，待办）。
+- `net/WorkspaceClient.ets`：`http://127.0.0.1:8765`，fetchStatus() 返回 Promise。
+- 主题：`resources/base/element/color.json` + `dark/element/color.json`，`gnx_*` 前缀令牌（text_primary/secondary/tertiary、accent、glass_surface、glass_border、separator、shadow、success、error、gradient/blob 色）。浅色=白+金 `#B8860B`，深色=黑金 `#1C1C1E`+`#D4AF37`，跟随系统深浅色。
+- 图标全部用系统 SymbolGlyph（已逐一核对 symbol.json，勿凭空猜名字）：侧边栏 `house/message/calendar/folder/list_checkmark`（激活 `_fill`+金色），卡片 `clock/list_checkmark/seal/calendar/folder/message`。
+
+## 5. 已定决策 / Decisions
+
+- **用户设计输入（2026-11-28 晚，重要）**：自用场景以 Mac 上的 OpenClaw 为主控 Agent（coordinator）；**架构必须保持 Provider 可插拔**，方便后续其他大模型或类 OpenClaw 软件接入；**用户要能"一键接入"自己的 OpenClaw——即使 OpenClaw 跑在另一台设备上**（GNX 定位是移动设备客户端：笔记本、平板）。整体思路需慎重设计。对应架构要点：
+  1. Hub 仍在 Mac mini（与 OpenClaw 同机），移动设备是瘦客户端（符合 SYSTEM_ARCHITECTURE）；
+  2. Provider 配置模型：`{type: openclaw|dsh|codex|…, endpoint, credentials, enabled}`，OpenClaw 适配器只认网关地址，不假设同机；
+  3. 一键接入流程（待设计）：设置 → 添加 Provider → 填网关地址+密钥 → 连接测试/能力发现（capability manifest）→ 启用；
+  4. 用户可指定某个已注册 Provider 为主控 coordinator（默认 OpenClaw）；
+  5. 客户端 workspace 地址也是配置项（现在的 baseUrl 硬编码要改）。
+  此设计输入待用户确认后写入仓库 SYSTEM_ARCHITECTURE/DECISIONS（仓库同步时处理）。
+  **组件划分（用户已确认，2026-11-28）**：两个 GNX 组件 + 一个第三方——① GNX 客户端（移动设备瘦客户端，即当前鸿蒙 App，将来 Mac/Windows 客户端）；② GNX 服务端 Hub（Mac mini，承载 Agent Hub/审批/会话/任务/日历/文件 + Provider 适配器）；③ OpenClaw 第三方不改（不 fork、独立升级），只写适配器对接。工程结构已对应：`backend/` = 服务端，`entry/` = 客户端，最终仓库同样一分为二。离线场景明确放弃（用户确认，类比远程控制）。
+- 包名 `com.gravity.nexus`（用户选定）。
+- UI 风格：Mac 风、双侧边栏导航、毛玻璃卡片；浅色纯白+金、深色黑金；两套主题跟随系统（用户选定）。
+- 图标：功能性图标一律用 HarmonyOS 系统 Symbol 矢量库（主题自适应、零资产）；**GPT 图像生成只用于品牌/插画类资产**。用户曾提议接 GPT API 生成 SVG 图标（更美感的定制图标），暂缓，留作后续可选项。
+- 卡片布局：方正偏正方形（2×2 瓦片 + 方形空状态卡），内容列 maxWidth 560 居中。
+- 后端原型跑在 Fold S 本地（脚手架性质），生产目标 Mac mini。
+- 仓库 AGENTS.md 规则有效：用户是 workspace 所有者、agent 是协作者；最小垂直切片先行。
+- **仓库同步工作流（2026-11-28 用户确定）**：每次修改后都同步 GitHub（方便其他 Agent 协同开发）；**单仓 monorepo**：`Natsuho-1947/Gravity-Nexus` = 现有 docs/knowledge/AGENTS.md/README.md + `entry/`（客户端）+ `backend/`（Hub）+ `tools/`（工具脚本）+ `SESSION_HANDOFF.md` + 根配置（build-profile.json5 等）。同步用 `tools/github_sync.js`（免 git 二进制，走 GitHub git data API，本地算 blob sha 只传变更，不做删除只告警；token 只从 env `GNX_GITHUB_TOKEN` 读，**绝不硬编码/提交**）。用法：`GNX_GITHUB_TOKEN=<write PAT> node tools/github_sync.js "commit msg"`。**待用户提供 write 权限 PAT（Fine-grained，Contents: RW，仅 Gravity-Nexus）后执行首次同步**；当前只读 PAT 无法推送。
+
+## 6. 导航重构 ✅ 已完成 / Sidebar Restructure (Done, 2026-11-28 晚)
+
+分组侧边栏已落地（详见第 1 节）。设计要点（保留备查）：
+
+- **首页**（保留，总览仪表盘：后端状态/今日日程/审批速览）
+- **工作站**：Agent、日历（月视图+计划条）、笔记（新）、任务（2026-11-28 用户改名，原「定时任务」，入口 `timer` 图标）
+- **资源**：大模型（Provider 管理）、OpenClaw 控制、技能、终端、文件库（原「文件」）
+
+三个已确认设计点：
+1. 原「任务」页并入「定时任务」——只留一个入口，Agent 工作流任务状态在 Agent 聊天界面里查看；
+2. **终端直接做可交互**（远程执行命令）——需要：命令白名单/审计日志、危险命令确认、输出流式回传（复用 SSE）、客户端终端 UI（命令输入 + 滚动输出）。属新增范围（原 ROADMAP 没有，仓库同步时补记）；
+3. **首页保留**作总览仪表盘。
+
+后续对接：大模型/OpenClaw 页对接 Provider 配置模型；日历甘特条接真实数据源（现为示例数据）。
+
+## 7. 待办（按优先级）/ Next Steps
+
+1. ~~导航重构~~ ✅ 已完成（2026-11-28 晚，见第 1/6 节）。
+2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期）、会话列表 UI、Provider 错误分类细化；后端迁移 Mac mini 后写真实 OpenClaw 适配器。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
+3. 日历：甘特条接真实任务数据；月视图点日期查看当日日程（可做）。
+4. 仓库同步：**工作流已定（见第 5 节），脚本已就绪**（`tools/github_sync.js`，本地逻辑已验证 57 文件）。**等用户提供 write PAT → 跑首次同步**（会把 docs 更新（含 ROADMAP 新想法池）+ 全部代码推上去）；此后每次修改后同步一次。DECISIONS 需补记 bundle name、UI 方向、终端/联邦新范围等决策（推送时一并处理）。
+5. 可选：GPT API 生成品牌化 SVG 图标（用户提供 API）。
+6. 可选：设置页支持调节卡片毛玻璃强度（blur + 透明度），用户已提出需求。
+7. ClashBox 证书续签（2027-11）。
+
+## 8. 常用命令 / Commands
+
+```bash
+# 静态检查（改完 .ets 先跑这个）
+# → MCP 工具 check_ets_files
+
+# 构建 + 真机部署
+devecocli build
+devecocli run --skip-build
+
+# 看状态获取日志（-x 是 dump 模式会退出；不带 -x 会一直流式导致超时）
+hdc shell hilog -x | grep "A00011/com.gravity.nexus/GNX"
+
+# 后端重启（设备重启后）
+bash backend/start.sh
+curl -s http://127.0.0.1:8765/health
+```
+
+## 9. 已知坑 / Known Quirks
+
+- `devecocli run` 偶发报 "developer mode" 提示失败，重试即可。
+- raw.githubusercontent 有时超时：改用 GitHub API + base64 解码。
+- 增量构建异常时删 `.hvigor` 和 `build` 目录重来。
+- 本机即目标设备（DevEco Code 跑在同一台 Fold S 上）：UI 自动化勿点自身窗口、勿杀自身进程；`verify_ui` 仅在用户显式要求时使用。

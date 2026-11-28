@@ -1,0 +1,160 @@
+import { http } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
+
+export interface AgentSessionInfo {
+  sessionId: string;
+  provider: string;
+  createdAt: string;
+}
+
+export interface AgentMessagePayload {
+  id: string;
+  role: string;
+  content: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface MessagesPayload {
+  messages: AgentMessagePayload[];
+}
+
+export interface SendMessageResult {
+  userMessageId: string;
+  assistantMessageId: string;
+  taskState: string;
+}
+
+export interface AgentStreamEvent {
+  type: string;
+  messageId: string;
+  text: string;
+  taskState: string;
+  code: string;
+  message: string;
+}
+
+export class AgentMessage {
+  id: string;
+  role: string;
+  content: string;
+  status: string;
+
+  constructor(id: string, role: string, content: string, status: string) {
+    this.id = id;
+    this.role = role;
+    this.content = content;
+    this.status = status;
+  }
+}
+
+export class AgentClient {
+  private static readonly baseUrl: string = 'http://127.0.0.1:8765';
+  private static readonly token: string = 'gnx-dev-token';
+
+  private static request(method: http.RequestMethod, path: string, body?: string): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const client: http.HttpRequest = http.createHttp();
+      const header: Record<string, string> = {
+        'Authorization': 'Bearer ' + AgentClient.token
+      };
+      if (body !== undefined) {
+        header['Content-Type'] = 'application/json';
+      }
+      client.request(AgentClient.baseUrl + path, {
+        method: method,
+        header: header,
+        extraData: body,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 5000,
+        readTimeout: 8000
+      }).then((resp: http.HttpResponse) => {
+        client.destroy();
+        const text: string = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+        if (resp.responseCode >= 200 && resp.responseCode < 300) {
+          resolve(text);
+        } else if (resp.responseCode === 409) {
+          reject(new Error('上一条消息仍在处理中，请稍候'));
+        } else if (resp.responseCode === 404) {
+          reject(new Error('会话不存在，服务端可能已重启'));
+        } else {
+          reject(new Error('HTTP ' + resp.responseCode));
+        }
+      }).catch((err: BusinessError) => {
+        client.destroy();
+        reject(new Error(err.message));
+      });
+    });
+  }
+
+  static createSession(): Promise<AgentSessionInfo> {
+    return AgentClient.request(http.RequestMethod.POST, '/agent/sessions', '{}')
+      .then((text: string) => {
+        return JSON.parse(text) as AgentSessionInfo;
+      });
+  }
+
+  static fetchMessages(sessionId: string): Promise<AgentMessage[]> {
+    return AgentClient.request(http.RequestMethod.GET, '/agent/sessions/' + sessionId + '/messages')
+      .then((text: string) => {
+        const payload: MessagesPayload = JSON.parse(text) as MessagesPayload;
+        const result: AgentMessage[] = [];
+        for (const m of payload.messages) {
+          result.push(new AgentMessage(m.id, m.role, m.content, m.status));
+        }
+        return result;
+      });
+  }
+
+  static sendMessage(sessionId: string, content: string): Promise<SendMessageResult> {
+    const body: string = JSON.stringify({ content: content });
+    return AgentClient.request(http.RequestMethod.POST, '/agent/sessions/' + sessionId + '/messages', body)
+      .then((text: string) => {
+        return JSON.parse(text) as SendMessageResult;
+      });
+  }
+
+  static openEventStream(sessionId: string,
+    onEvent: (event: AgentStreamEvent) => void,
+    onClosed: (reason: string) => void): http.HttpRequest {
+    const client: http.HttpRequest = http.createHttp();
+    const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
+    let buffer: string = '';
+    client.on('dataReceive', (chunk: ArrayBuffer) => {
+      buffer += decoder.decodeToString(new Uint8Array(chunk));
+      let index: number = buffer.indexOf('\n\n');
+      while (index >= 0) {
+        const block: string = buffer.substring(0, index);
+        buffer = buffer.substring(index + 2);
+        AgentClient.parseEventBlock(block, onEvent);
+        index = buffer.indexOf('\n\n');
+      }
+    });
+    client.on('dataEnd', () => {
+      onClosed('事件流已关闭');
+    });
+    client.requestInStream(AgentClient.baseUrl + '/agent/sessions/' + sessionId + '/events', {
+      method: http.RequestMethod.GET,
+      header: {
+        'Authorization': 'Bearer ' + AgentClient.token
+      },
+      connectTimeout: 5000,
+      readTimeout: 60000
+    }).catch((err: BusinessError) => {
+      onClosed('事件流连接失败: ' + err.message);
+    });
+    return client;
+  }
+
+  private static parseEventBlock(block: string, onEvent: (event: AgentStreamEvent) => void): void {
+    const lines: string[] = block.split('\n');
+    for (const line of lines) {
+      if (line.startsWith('data: ')) {
+        const text: string = line.substring(6);
+        const event: AgentStreamEvent = JSON.parse(text) as AgentStreamEvent;
+        onEvent(event);
+      }
+    }
+  }
+}

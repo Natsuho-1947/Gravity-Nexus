@@ -1,0 +1,113 @@
+# GNX Workspace API Contract (Prototype v0.2)
+# GNX Workspace API 契约（原型 v0.2）
+
+Status: **Working assumption** — this contract covers the Phase 1 prototype only. It will be superseded by the full workspace API design.
+状态：**Working assumption（工作假设）**——本契约仅覆盖 Phase 1 原型，后续将被完整的工作空间 API 设计取代。
+
+## Conventions / 通用约定
+
+- Base URL is a client configuration value. Prototype default: `http://127.0.0.1:8765`. Never hardcode it.
+  Base URL 属于客户端配置项。原型默认值：`http://127.0.0.1:8765`，不得硬编码。
+- All responses are JSON with `Content-Type: application/json`.
+  所有响应均为 JSON，`Content-Type: application/json`。
+- Authenticated endpoints require `Authorization: Bearer <token>`. The prototype token is a placeholder, not a real credential. Real device pairing comes later.
+  需鉴权的接口要求 `Authorization: Bearer <token>`。原型 token 仅为占位符，不是真实凭证。正式的设备配对机制后续实现。
+- Errors use a uniform envelope: `{ "error": { "code": "<UPPER_SNAKE>", "message": "<human readable>" } }`.
+  错误统一封装为：`{ "error": { "code": "<大写蛇形>", "message": "<可读信息>" } }`。
+- Every data response carries `version` (API contract version) and `serverTime` (ISO 8601 UTC). Mutations will additionally carry provenance and record versions in later phases.
+  每个数据响应都携带 `version`（API 契约版本）与 `serverTime`（ISO 8601 UTC）。后续阶段的数据变更还将携带来源与记录版本号。
+
+## Endpoints / 接口
+
+### `GET /health` — unauthenticated liveness probe / 无需鉴权的存活探测
+
+Response `200`:
+```json
+{ "status": "ok" }
+```
+
+### `GET /workspace/status` — workspace summary / 工作空间概要
+
+Requires Bearer auth. Requires Bearer 鉴权。
+
+Response `200`:
+```json
+{
+  "workspaceName": "Gravity Nexus",
+  "version": "0.1.0-phase1",
+  "phase": "phase1-prototype",
+  "serverTime": "2026-11-28T08:00:00.000Z"
+}
+```
+
+Errors: `401 UNAUTHORIZED` (bad/missing token), `404 NOT_FOUND` (unknown path), `405 METHOD_NOT_ALLOWED`.
+错误：`401 UNAUTHORIZED`（token 缺失或错误）、`404 NOT_FOUND`（未知路径）、`405 METHOD_NOT_ALLOWED`。
+
+## Client display requirements / 客户端展示要求
+
+The Phase 1 Home page shows: connection state (connecting / online / offline), `workspaceName`, `phase`, and `serverTime`. Tapping the status card retries the request.
+Phase 1 首页展示：连接状态（connecting / online / offline）、`workspaceName`、`phase` 与 `serverTime`。点击状态卡片可重试请求。
+
+---
+
+## Phase 2 — Agent Hub (Prototype v0.2) / Agent Hub（原型 v0.2）
+
+### Model / 模型
+
+- **Session**: a conversation owned by the hub. `sessionId`, `provider`, `createdAt`, in-memory.
+  **会话**：由 Hub 持有的对话。含 `sessionId`、`provider`、`createdAt`，内存存储。
+- **Message**: `id`, `role` (`user` | `assistant`), `content`, `status` (`complete` | `streaming` | `failed`), `createdAt`.
+  **消息**：含 `id`、`role`、`content`、`status`、`createdAt`。
+- **Provider adapter**: produces SSE events only; never touches transport, sessions storage or delivery. Registered: `mock` (active) and `openclaw` (stub until backend reaches Mac mini).
+  **Provider 适配器**：只产出 SSE 事件，不接触传输、会话存储与分发。已注册：`mock`（当前启用）与 `openclaw`（占位，待后端迁移 Mac mini 后接入）。
+
+### Endpoints / 接口
+
+All require Bearer auth. 以下接口均需 Bearer 鉴权。
+
+#### `POST /agent/sessions` — create session / 创建会话
+
+Request: `{}` (optional `title`).
+Response `201`:
+```json
+{ "sessionId": "sess_xxx", "provider": "mock", "createdAt": "2026-11-28T09:00:00.000Z" }
+```
+
+#### `GET /agent/sessions` — list sessions / 会话列表
+
+Response `200`: `{ "sessions": [ { "sessionId", "provider", "createdAt", "messageCount", "taskState" } ] }`
+
+#### `GET /agent/sessions/{id}/messages` — message history / 消息历史
+
+Response `200`: `{ "messages": [ { "id", "role", "content", "status", "createdAt" } ] }`
+Errors: `404 SESSION_NOT_FOUND`.
+
+#### `POST /agent/sessions/{id}/messages` — send message / 发送消息
+
+Request: `{ "content": "text" }`.
+Response `202` (accepted; the reply streams on the SSE channel):
+```json
+{ "userMessageId": "msg_xxx", "assistantMessageId": "msg_yyy", "taskState": "queued" }
+```
+Errors: `400 INVALID_MESSAGE`, `404 SESSION_NOT_FOUND`, `409 TASK_IN_PROGRESS` (one in-flight message per session — prevents duplicate side effects from blind retries / 每会话同时只处理一条消息，防止盲目重试造成重复副作用).
+
+#### `GET /agent/sessions/{id}/events` — SSE event stream / SSE 事件流
+
+`Content-Type: text/event-stream`, keep-alive ping every 15s, client retry hint 2s. One open stream per session (`409 STREAM_ALREADY_OPEN`).
+事件流类型为 `text/event-stream`，每 15 秒心跳，客户端重连提示 2 秒。每会话仅允许一条打开的流（`409 STREAM_ALREADY_OPEN`）。
+
+Event payloads (`data:` lines) / 事件负载：
+```json
+{ "type": "task.update", "taskState": "queued | running | succeeded | failed" }
+{ "type": "message.delta", "text": "…" }
+{ "type": "message.completed", "messageId": "msg_yyy" }
+{ "type": "message.failed", "messageId": "msg_yyy" }
+{ "type": "error", "code": "PROVIDER_ERROR | PROVIDER_TIMEOUT", "message": "…" }
+```
+
+### Failure semantics / 失败语义
+
+- Provider timeout (20s) or throw → hub emits `error` + `task.update{failed}` + `message.failed`, releases the busy flag exactly once. The client may retry by sending a new message; the old attempt produced no unrecorded side effects.
+  Provider 超时（20 秒）或抛错时，Hub 依次发出 `error`、`task.update{failed}`、`message.failed`，且只释放一次忙标记。客户端可重新发消息重试；旧尝试不会留下未记录的副作用。
+- Events emitted while no SSE stream is connected are queued and flushed on the next connect, so a reconnecting client does not miss deltas.
+  无流连接期间产生的事件会先排队，待下次连接建立后补发，重连的客户端不会丢失增量。

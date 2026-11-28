@@ -1,0 +1,80 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#F5F5F7"
+    },
+    {
+      "name": "gnx_background",
+      "value": "#F5F5F7"
+    },
+    {
+      "name": "gnx_surface",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "gnx_text_primary",
+      "value": "#1D1D1F"
+    },
+    {
+      "name": "gnx_text_secondary",
+      "value": "#86868B"
+    },
+    {
+      "name": "gnx_text_tertiary",
+      "value": "#AEAEB2"
+    },
+    {
+      "name": "gnx_separator",
+      "value": "#E5E5EA"
+    },
+    {
+      "name": "gnx_accent",
+      "value": "#B8860B"
+    },
+    {
+      "name": "gnx_success",
+      "value": "#34A853"
+    },
+    {
+      "name": "gnx_error",
+      "value": "#D93025"
+    },
+    {
+      "name": "gnx_bg_grad_top",
+      "value": "#FDFDFE"
+    },
+    {
+      "name": "gnx_bg_grad_bottom",
+      "value": "#F0F0F3"
+    },
+    {
+      "name": "gnx_glass_surface",
+      "value": "#24FFFFFF"
+    },
+    {
+      "name": "gnx_glass_border",
+      "value": "#14000000"
+    },
+    {
+      "name": "gnx_shadow",
+      "value": "#12000000"
+    },
+    {
+      "name": "gnx_sidebar_bg",
+      "value": "#CCF4F4F6"
+    },
+    {
+      "name": "gnx_nav_active_bg",
+      "value": "#14B8860B"
+    },
+    {
+      "name": "gnx_blob",
+      "value": "#1FB8860B"
+    },
+    {
+      "name": "gnx_schedule_bg",
+      "value": "#1434A853"
+    }
+  ]
+}

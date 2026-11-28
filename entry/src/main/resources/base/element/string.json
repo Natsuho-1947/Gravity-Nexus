@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Gravity Nexus main module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Gravity Nexus personal AI workspace"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Gravity Nexus"
+    }
+  ]
+}

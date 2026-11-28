@@ -118,6 +118,39 @@ This roadmap is staged by risk reduction. Dates are intentionally omitted until 
 - [ ] Accessibility, localization, and responsive-layout review.  
   无障碍、本地化和响应式布局审查。
 
+## Idea pool — beyond the current phases / 新想法池 — 阶段目标之外
+
+New ideas will keep arriving after the initial goals are set. They are parked here with enough design notes to survive until they are scheduled; when one enters a phase, move it there.  
+开发目标确定后总会有新想法加入。新想法先停放在这里，并附带足够的设计笔记以便日后排期；一旦进入某个阶段，就把它移过去。
+
+### GNX↔GNX federation / GNX 联邦通讯（2026-11-28 提出）
+
+Each person runs their own Hub and coordinator agent. Hubs should be able to communicate peer-to-peer (federated model, like email/Mastodon), enabling use cases such as: a subordinate's work schedule and progress syncing to their manager, and completed deliverables routing to the manager's approval queue.  
+每人运行自己的 Hub 与主控 Agent。Hub 之间应可点对点通讯（联邦模型，类似邮件/Mastodon），场景如：下属的工作安排与进度同步给上级，完成的成果提交给上级审批。
+
+- [ ] Identity and trust: per-user keypair (SSH-style); adding a collaborator = exchanging public keys, pairwise trust without a central account system.  
+  身份与信任：每用户一对密钥（SSH 式）；添加协作者即交换公钥，点对点信任，无需中心账号系统。
+- [ ] Permission boundary: scope sharing to designated projects/tasks instead of full workspace dumps (consistent with the AGENTS.md philosophy that workspace owners control access).  
+  权限边界：只共享指定的项目/任务，而非整个工作空间倾倒（与 AGENTS.md「所有者控制访问」哲学一致）。
+- [ ] Exchange protocol (working name GXP): message types such as `task.delegated`, `task.progress`, `task.submitted`, `approval.requested`, `approval.decided` — cross-instance generalization of the existing approval lifecycle in AGENT_ECOSYSTEM.md.  
+  交换协议（暂名 GXP）：消息类型如 `task.delegated` / `task.progress` / `task.submitted` / `approval.requested` / `approval.decided`，即 AGENT_ECOSYSTEM.md 现有审批生命周期的跨实例化。
+- [ ] Network traversal: same-LAN direct connection first; cross-network via VPN (Tailscale/WireGuard); a lightweight relay is a fallback option (would add a third server component — defer).  
+  网络穿透：优先同局域网直连；跨网络用 VPN（Tailscale/WireGuard）；轻中继仅作备选（会引入第三个服务端组件，暂缓）。
+- [ ] Rollout: start with one-way push (subordinate Hub pushes progress snapshots and submissions of designated tasks; manager Hub ingests into calendar and approval inbox, pushes decisions back), then bidirectional federation.  
+  演进：先做单向推送（下属 Hub 推送指定任务的进度快照与提交，上级 Hub 接入日历与审批收件箱并回推结论），再做双向联邦。
+
+### Interactive terminal / 可交互终端（2026-11-28 提出）
+
+- [ ] Remote interactive command execution from the client: command whitelist, audit log, confirmation for dangerous commands, streaming output over the existing SSE channel, terminal UI (input + scrolling output). New scope beyond the original phases.  
+  客户端远程可交互执行命令：命令白名单、审计日志、危险命令确认、复用现有 SSE 通道流式回传输出、终端 UI（命令输入 + 滚动输出）。属原始阶段之外的新范围。
+
+### Client polish backlog / 客户端打磨备选
+
+- [ ] Optional GPT-generated branded SVG icons (functional icons stay on system SymbolGlyph; GPT only for brand/illustration assets).  
+  可选：GPT 生成品牌化 SVG 图标（功能图标仍用系统 SymbolGlyph；GPT 仅用于品牌/插画资产）。
+- [ ] Settings page to adjust glass-card blur strength and transparency.  
+  设置页支持调节玻璃卡片毛玻璃强度与透明度。
+
 ## Guiding rule / 指导原则
 
 Do not build a large dashboard before proving a complete workflow. Prioritize the smallest vertical slice that validates the product's core promise.  
