@@ -116,15 +116,15 @@ struct Index {
       Column({ space: 6 }) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(11)
+            .fontSize(10)
             .fontColor([$r('app.color.gnx_text_tertiary')])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
-            .fontSize(10)
+            .fontSize(8)
             .fontColor($r('app.color.gnx_text_primary'))
             .placeholderColor($r('app.color.gnx_text_tertiary'))
             .backgroundColor(Color.Transparent)
-            .padding(0)
-            .height(24)
+            .padding({ top: 4 })
+            .height(28)
             .borderRadius(0)
             .layoutWeight(1)
             .onChange((v: string) => {
