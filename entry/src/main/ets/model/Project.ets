@@ -1,10 +1,12 @@
 /**
  * 项目数据模型：项目页 / 日历路线图 / 日历任务栏 共用同一份数据。
  * Project data model shared by ProjectsPage, calendar roadmap bars and quest panel.
- * 数据存 AppStorage（key: gnx_projects，JSON 字符串），跨页自动同步。
+ * 数据存 AppStorage（key: gnx_projects，JSON 字符串），跨页自动同步；
+ * 每次保存后把任务清单 fire-and-forget 同步给 Agent（POST /agent/tasks）。
  */
 
-// 预设色板：Mac 风颜色搭配（品牌金 + macOS 系统色），项目页表单与任务栏颜色设置共用
+import { AgentClient } from '../net/AgentClient';
+
 export const PRESET_COLORS: string[] =
   ['#B8860B', '#007AFF', '#34C759', '#FF9500', '#FF3B30', '#AF52DE', '#5856D6', '#8E8E93'];
 
@@ -88,5 +90,8 @@ export class ProjectStore {
 
   static save(list: Project[]): void {
     AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+    // 任务同步给 Agent（失败静默，不影响本地）
+    AgentClient.syncTasks(JSON.stringify({ tasks: list })).catch(() => {
+    });
   }
 }

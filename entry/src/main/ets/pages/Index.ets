@@ -4,17 +4,72 @@ import { CalendarPage } from './CalendarPage';
 import { ProjectsPage } from './ProjectsPage';
 import { NotesPage } from './NotesPage';
 import { ScheduledTasksPage } from './ScheduledTasksPage';
+import { TeamPage } from './TeamPage';
+import { GroupsPage } from './GroupsPage';
 import { ModelsPage } from './ModelsPage';
 import { OpenClawPage } from './OpenClawPage';
 import { SkillsPage } from './SkillsPage';
 import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
+import { Project, ProjectStore } from '../model/Project';
+import { Contact, ContactStore } from '../model/Contact';
+
+class SearchResult {
+  label: string = '';
+  kind: string = ''; // '项目' | '联系人'
+  tab: number = 0;
+  contactId: string = '';
+
+  constructor(label: string, kind: string, tab: number, contactId: string) {
+    this.label = label;
+    this.kind = kind;
+    this.tab = tab;
+    this.contactId = contactId;
+  }
+}
 
 @Entry
 @Component
 struct Index {
   @State currentTab: number = 0;
   @State sidebarExpanded: boolean = true;
+  @State searchQuery: string = '';
+  @State searchProjects: Project[] = [];
+  @State searchContacts: Contact[] = [];
+
+  aboutToAppear(): void {
+    ProjectStore.ensureSeeded();
+    this.searchProjects = ProjectStore.load();
+    ContactStore.ensureSeeded();
+    this.searchContacts = ContactStore.load();
+  }
+
+  private searchResults(): SearchResult[] {
+    const q: string = this.searchQuery.trim().toLowerCase();
+    if (q === '') {
+      return [];
+    }
+    const out: SearchResult[] = [];
+    for (const p of this.searchProjects) {
+      if (p.name.toLowerCase().indexOf(q) >= 0 || p.desc.toLowerCase().indexOf(q) >= 0) {
+        out.push(new SearchResult(p.name, '项目', 3, ''));
+      }
+    }
+    for (const c of this.searchContacts) {
+      if (c.name.toLowerCase().indexOf(q) >= 0 || c.title.toLowerCase().indexOf(q) >= 0) {
+        out.push(new SearchResult(c.name, '联系人', 6, c.id));
+      }
+    }
+    return out.slice(0, 6);
+  }
+
+  private openResult(r: SearchResult): void {
+    if (r.kind === '联系人') {
+      AppStorage.setOrCreate<string>('gnx_pending_contact', r.contactId);
+    }
+    this.currentTab = r.tab;
+    this.searchQuery = '';
+  }
 
   @Builder
   navItem(label: string, iconActive: Resource, iconNormal: Resource, index: number) {
@@ -52,6 +107,97 @@ struct Index {
         .width('100%')
         .maxLines(1)
         .padding({ left: 22, top: 14, bottom: 2 })
+    }
+  }
+
+  @Builder
+  searchBar() {
+    if (this.sidebarExpanded) {
+      Column({ space: 6 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(13)
+            .fontColor([$r('app.color.gnx_text_tertiary')])
+          TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .placeholderColor($r('app.color.gnx_text_tertiary'))
+            .backgroundColor(Color.Transparent)
+            .padding(0)
+            .height(30)
+            .borderRadius(0)
+            .layoutWeight(1)
+            .onChange((v: string) => {
+              this.searchQuery = v;
+            })
+        }
+        .width('100%')
+        .height(34)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(10)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .alignItems(VerticalAlign.Center)
+
+        if (this.searchQuery.trim() !== '') {
+          Scroll() {
+            Column({ space: 4 }) {
+              ForEach(this.searchResults(), (r: SearchResult) => {
+                Row({ space: 8 }) {
+                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person') : $r('sys.symbol.rectangle_grid_1x2'))
+                    .fontSize(13)
+                    .fontColor([$r('app.color.gnx_text_secondary')])
+                  Text(r.label)
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_text_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Text(r.kind)
+                    .fontSize(9)
+                    .fontColor($r('app.color.gnx_text_tertiary'))
+                }
+                .width('100%')
+                .height(32)
+                .padding({ left: 10, right: 10 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .onClick(() => this.openResult(r))
+              }, (r: SearchResult) => r.kind + '-' + r.label + '-' + r.contactId)
+
+              if (this.searchResults().length === 0) {
+                Text('无匹配结果')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .padding({ top: 6, bottom: 6 })
+              }
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .constraintSize({ maxHeight: 260 })
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+        }
+      }
+      .width('100%')
+      .padding({ left: 8, right: 8, top: 10 })
+    } else {
+      Row() {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(16)
+          .fontColor([$r('app.color.gnx_text_secondary')])
+      }
+      .width(30)
+      .height(30)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(15)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .margin({ top: 10 })
+      .onClick(() => {
+        this.sidebarExpanded = true;
+      })
     }
   }
 
@@ -129,6 +275,8 @@ struct Index {
             .color($r('app.color.gnx_separator'))
             .margin({ left: 12, right: 12 })
 
+          this.searchBar()
+
           Scroll() {
             Column({ space: 4 }) {
               this.navItem('首页', $r('sys.symbol.house_fill'), $r('sys.symbol.house'), 0)
@@ -140,12 +288,16 @@ struct Index {
               this.navItem('笔记', $r('sys.symbol.square_and_pencil'), $r('sys.symbol.square_and_pencil'), 4)
               this.navItem('任务', $r('sys.symbol.timer'), $r('sys.symbol.timer'), 5)
 
+              this.navSection('团队')
+              this.navItem('联系人', $r('sys.symbol.person_2_fill'), $r('sys.symbol.person_2'), 6)
+              this.navItem('群组', $r('sys.symbol.person_3_fill'), $r('sys.symbol.person_3'), 7)
+
               this.navSection('资源')
-              this.navItem('大模型', $r('sys.symbol.bolt_fill'), $r('sys.symbol.bolt'), 6)
-              this.navItem('OpenClaw', $r('sys.symbol.gearshape_fill'), $r('sys.symbol.gearshape'), 7)
-              this.navItem('技能', $r('sys.symbol.wand_and_stars'), $r('sys.symbol.wand_and_stars'), 8)
-              this.navItem('终端', $r('sys.symbol.doc_plaintext'), $r('sys.symbol.doc_plaintext'), 9)
-              this.navItem('文件库', $r('sys.symbol.folder_fill'), $r('sys.symbol.folder'), 10)
+              this.navItem('大模型', $r('sys.symbol.bolt_fill'), $r('sys.symbol.bolt'), 8)
+              this.navItem('OpenClaw', $r('sys.symbol.gearshape_fill'), $r('sys.symbol.gearshape'), 9)
+              this.navItem('技能', $r('sys.symbol.wand_and_stars'), $r('sys.symbol.wand_and_stars'), 10)
+              this.navItem('终端', $r('sys.symbol.doc_plaintext'), $r('sys.symbol.doc_plaintext'), 11)
+              this.navItem('文件库', $r('sys.symbol.folder_fill'), $r('sys.symbol.folder'), 12)
             }
             .width('100%')
             .padding({ left: 8, right: 8, top: 8, bottom: 8 })
@@ -197,12 +349,16 @@ struct Index {
             } else if (this.currentTab === 5) {
               ScheduledTasksPage()
             } else if (this.currentTab === 6) {
-              ModelsPage()
+              TeamPage()
             } else if (this.currentTab === 7) {
-              OpenClawPage()
+              GroupsPage()
             } else if (this.currentTab === 8) {
-              SkillsPage()
+              ModelsPage()
             } else if (this.currentTab === 9) {
+              OpenClawPage()
+            } else if (this.currentTab === 10) {
+              SkillsPage()
+            } else if (this.currentTab === 11) {
               TerminalPage()
             } else {
               FilesPage()

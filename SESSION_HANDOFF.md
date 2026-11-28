@@ -1,7 +1,7 @@
 # GNX 会话交接 / Session Handoff
 
-> 更新时间：2026-11-28 20:12 · 交接原因：上下文将满，开新会话续接。
-> Last updated: 2026-11-28 20:12. Reason: context window nearly full; new session should read this file first.
+> 更新时间：2026-11-28 21:40 · 交接原因：上下文将满，开新会话续接。
+> Last updated: 2026-11-28 21:40. Reason: context window nearly full; new session should read this file first.
 
 ## 1. 当前状态 / Current State
 
@@ -11,11 +11,22 @@
 - **Phase 2 第一切片 ✅（2026-11-28）Agent Hub + 聊天**：后端 v0.2.0-phase2（会话/消息/SSE 流式/忙锁 409/20s 超时/事件排队补发 + Provider 接口 + Mock 流式 Provider + OpenClaw 占位注册）；客户端 `net/AgentClient.ets`（POST/GET + requestInStream SSE 解析，TextDecoder 用 `new Uint8Array(chunk)`）+ `AgentPage.ets` 聊天 UI（气泡、流式光标 ▍、任务状态、错误提示、AppStorage 记 sessionId、aboutToDisappear 关流）。API_CONTRACT.md 已更新 v0.2。后端 curl 回归通过，应用部署验证通过（09:48:29.570Z）。
 - **导航重构 ✅（2026-11-28 晚）分组侧边栏 + 10 页**：Index.ets 分组导航（分组小标题「工作站」「资源」，收起时隐藏标题；导航区包 Scroll 防溢出）。Tab 布局：首页(0) / 工作站：Agent(1)·日历(2)·笔记(3)·定时任务(4) / 资源：大模型(5)·OpenClaw(6)·技能(7)·终端(8)·文件库(9)。新增 `components/FeaturePlaceholder.ets` 共享占位组件（icon/title/desc 参数）+ 六个占位页（Notes/ScheduledTasks/Models/OpenClaw/Skills/Terminal，各 300px 方卡）；FilesPage 标题改「文件库」；**TasksPage.ets 已删除**（并入定时任务）。图标已核对：`square_and_pencil/timer/bolt(_fill)/gearshape(_fill)/wand_and_stars/doc_plaintext`。
 - **日历月视图 ✅（2026-11-28 晚，已按用户反馈二次修正）**：CalendarPage——月网格（周一为首列，一~日表头）、上/下月切换（chevron 圆按钮）、今日金色高亮、`计划视图` Toggle。**计划条直接叠加在日历网格上**（路线图/甘特式，用户明确：不要下方独立百分比条，要能直观看到行程从几号开始到几号结束、具体做什么）：每个计划按起止日横跨对应日期列，跨周时按周分段延续，首段显示名称（白色小字，溢出省略），项目=金色 `gnx_accent`、日程=绿色 `gnx_success`。实现：WeekRow 类（days/startDay/endDay）+ 列定位 colOfDay()（leadingBlanks 换算）+ 段偏移/宽度百分比（每列 1/7，与日期格 layoutWeight(1) 对齐）。示例数据 planBars() 相对展示月生成，后接真实数据源。
-- 应用包名 `com.gravity.nexus`；签名配置已重新生成。最新部署验证：12:10:29.784Z（导航重构 + 月视图版本）。
+- 应用包名 `com.gravity.nexus`；签名配置已重新生成。
+- **项目/任务卡迭代 ✅（2026-11-28 深夜）**：任务卡紧凑化（36px 单行：色条+名称+日期，点击展开全部设置：Mac 色板 8 色、名称/日期/备注可编辑、隐藏开关）；隐藏任务收进任务栏底部「已隐藏」区（eye 图标恢复）；色板选中环 bug 已修（选中态必须用 Stack 叠加不能 Column）。ForEach key 含 color/cc/hidden/expandedId 但**不含 name/desc**（避免 TextInput 光标跳动）。
+- **团队 + 搜索 + Agent 任务同步 ✅（2026-11-28 深夜）**：
+  - `model/Contact.ets`（Contact {id,name,title} + ContactStore，AppStorage `gnx_contacts`，种子：王总/李工/小陈）。
+  - Project 模型扩展 `cc`（抄送联系人 id 数组）+ `hidden`；load() 内 falsy 检查做旧数据迁移（避免 ts2367）。PRESET_COLORS = 8 色 Mac 风格色板。
+  - `pages/TeamPage.ets`：左联系人面板 264px（person_badge_plus 添加表单、首字母头像行）+ 右同页聊天卡（气泡、paperplane 发送、内存 chatCache Map）。搜索点联系人 → AppStorage `gnx_pending_contact` → 切 TeamPage 自动开聊天。**聊天卡不用 GlassCard**（自定义组件不能链式 width/height），玻璃样式内联。
+  - `pages/GroupsPage.ets`：占位（person_3，群组功能规划中）。
+  - Index.ets：新增「团队」分组（联系人(6)/群组(7)），资源区顺移（大模型8/OpenClaw9/技能10/终端11/文件库12，共 13 tab）；侧边栏搜索栏（magnifyingglass，展开态 TextInput+结果面板 max 6 条带类型徽章，收起态图标按钮点开；搜项目→tab 3，搜联系人→`gnx_pending_contact`+tab 6）。
+  - 日历任务栏：cc 抄送下拉（联系人勾选，提示「勾选后项目将同步给 TA 的 GNX」）。
+  - 后端 v0.2.1-phase2：`POST/GET /agent/tasks`（内存 agentTasks + syncedAt，token 同 8765）。curl 已回归通过。**API_CONTRACT.md 尚未补 /agent/tasks 文档（下次同步一并补）**。
+  - ProjectStore.save() 自动同步：AgentClient.syncTasks()（POST /agent/tasks，fire-and-forget 静默失败）。
 
 ## 2. 待验证 / Awaiting User Verification
 
-- 导航重构 + 日历月视图 + 甘特计划条（2026-11-28 20:10 部署，12:10:29.784Z 验证状态拉取正常）：用户过一遍侧边栏分组、收起/展开、上下月切换、计划视图开关、明暗两套主题下的甘特条配色。
+- 团队 + 搜索 + Agent 任务同步版本（构建通过，**部署因锁屏失败待重试**）：用户解锁屏幕后 `devecocli run --skip-build`，过一遍侧边栏搜索（搜项目/联系人、收起态搜索图标）、团队页（添加联系人、点开聊天、发消息）、群组占位页、日历任务栏抄送下拉、任务卡展开/隐藏/恢复。
+- 已推送 commit：`061d770`（首同步 43 文件）、`6655891`、`55eaa60`（项目功能）、`6d779a3`（紧凑任务卡）、`0c60a13`（任务卡全设置）。本切片（团队+搜索+agent tasks）**尚未同步 GitHub**，验证通过后跑 `GNX_GITHUB_TOKEN=<write PAT> node tools/github_sync.js "..."`。
 
 ## 3. 路径 / Paths
 
@@ -34,7 +45,7 @@
 ## 4. 架构摘要 / Architecture
 
 ### 后端原型（临时，设备本地 Node v24.18.1）
-- `backend/server.js` v0.2.0-phase2：端口 **8765**；`GET /health` 免鉴权；其余需 `Authorization: Bearer gnx-dev-token`。Phase 2 Agent 接口：`POST/GET /agent/sessions`、`GET/POST /agent/sessions/{id}/messages`（202/409 忙锁）、`GET /agent/sessions/{id}/events`（SSE 流，单会话单流）。Agent Hub 拥有会话/SSE 分发/忙跟踪/20s 超时；Provider 只 emit 事件（MockProvider 启用，OpenClawProvider 占位）。事件断流排队、重连补发。
+- `backend/server.js` v0.2.1-phase2：端口 **8765**；`GET /health` 免鉴权；其余需 `Authorization: Bearer gnx-dev-token`。Phase 2 Agent 接口：`POST/GET /agent/sessions`、`GET/POST /agent/sessions/{id}/messages`（202/409 忙锁）、`GET /agent/sessions/{id}/events`（SSE 流，单会话单流）、`POST/GET /agent/tasks`（任务同步，内存态）。Agent Hub 拥有会话/SSE 分发/忙跟踪/20s 超时；Provider 只 emit 事件（MockProvider 启用，OpenClawProvider 占位）。事件断流排队、重连补发。
 - 启动：`sh backend/start.sh`（nohup，日志 backend/server.log）。**设备重启后必须重新执行**。
 - **重启/杀进程必须在本地 shell 做**（本工具 bash 就在设备上，是 20020186 用户）：`ps -ef | grep server.js | grep -v grep | awk '{print $2}' | xargs -r kill`；`hdc shell` 是受限 shell（kill 无权限、无 bash）。
 - **已修 bug（勿重蹈）**：`handleAgentRoutes` 内部 `return send(...)` 返回 undefined，外层 if 判 falsy 落到 404 二次写头 → `ERR_HTTP_HEADERS_SENT` 崩溃。已改为 `AGENT_ROUTE_RE.test()` 判路由。

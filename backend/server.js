@@ -17,10 +17,16 @@ const http = require('http');
 
 const PORT = 8765;
 const TOKEN = 'gnx-dev-token'; // Prototype placeholder, not a real credential. / 原型占位符，非真实凭证。
-const API_VERSION = '0.2.0-phase2';
+const API_VERSION = '0.2.1-phase2';
 const PHASE = 'phase2-prototype';
 const PROVIDER_TIMEOUT_MS = 20000;
 const MAX_BODY_BYTES = 65536;
+
+// Keep the prototype alive on unexpected errors, but always leave a trace.
+// 原型阶段遇到未捕获异常时保活，但必须留下排查线索。
+process.on('uncaughtException', (err) => {
+  console.error('[GNX] uncaught exception: ' + (err && err.stack ? err.stack : String(err)));
+});
 
 function send(res, code, body) {
   const payload = JSON.stringify(body);
@@ -315,6 +321,41 @@ function handleAgentRoutes(req, res, url) {
   return true;
 }
 
+// ---------------- Agent task registry ----------------
+// v0.2.1: client-synced tasks/projects so the agent knows the user's plan.
+// v0.2.1: 客户端同步的任务/项目，让 Agent 感知用户的工作安排。
+let agentTasks = [];
+let agentTasksSyncedAt = null;
+
+function handleTaskRoutes(req, res, url) {
+  if (url.pathname !== '/agent/tasks') {
+    return false;
+  }
+  if (req.method === 'GET') {
+    return send(res, 200, { tasks: agentTasks, syncedAt: agentTasksSyncedAt });
+  }
+  if (req.method === 'POST') {
+    return readBody(req)
+      .then((body) => {
+        let tasks = [];
+        try {
+          const parsed = JSON.parse(body);
+          if (Array.isArray(parsed.tasks)) {
+            tasks = parsed.tasks;
+          }
+        } catch (e) {
+          // fall through to validation below / 交由下方校验处理
+        }
+        agentTasks = tasks;
+        agentTasksSyncedAt = new Date().toISOString();
+        console.log('[GNX] agent tasks synced: ' + agentTasks.length + ' item(s) at ' + agentTasksSyncedAt);
+        return send(res, 200, { ok: true, count: agentTasks.length, syncedAt: agentTasksSyncedAt });
+      })
+      .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
+  }
+  return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');
+}
+
 const server = http.createServer((req, res) => {
   let url;
   try {
@@ -339,6 +380,10 @@ const server = http.createServer((req, res) => {
 
   if (AGENT_ROUTE_RE.test(url.pathname)) {
     handleAgentRoutes(req, res, url);
+    return;
+  }
+
+  if (handleTaskRoutes(req, res, url)) {
     return;
   }
 

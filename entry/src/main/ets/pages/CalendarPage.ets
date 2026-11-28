@@ -1,5 +1,6 @@
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
+import { Contact, ContactStore } from '../model/Contact';
 
 class WeekRow {
   days: number[] = [];
@@ -15,6 +16,8 @@ export struct CalendarPage {
   @State questExpanded: boolean = true;
   @State questExpandedId: string = ''; // 任务栏中展开详情的任务
   @State showHidden: boolean = false; // 任务栏「已隐藏」分组展开
+  @State ccPickerId: string = ''; // 正在打开抄送下拉的任务
+  @State contacts: Contact[] = [];
   @State projects: Project[] = [];
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
@@ -22,6 +25,8 @@ export struct CalendarPage {
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
     this.projects = ProjectStore.load();
+    ContactStore.ensureSeeded();
+    this.contacts = ContactStore.load();
     const now: Date = new Date();
     this.displayYear = now.getFullYear();
     this.displayMonth = now.getMonth() + 1;
@@ -322,7 +327,7 @@ export struct CalendarPage {
 
         Row({ space: 6 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            Column() {
+            Stack() {
               Circle({ width: 14, height: 14 })
                 .fill(c)
               if (p.color === c) {
@@ -334,8 +339,6 @@ export struct CalendarPage {
             }
             .width(18)
             .height(18)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
             .onClick(() => this.changeProjectColor(p.id, c))
           }, (c: string) => c + '-' + (p.color === c))
         }
@@ -408,16 +411,71 @@ export struct CalendarPage {
             t.desc = v;
           }))
 
-        TextInput({ text: p.cc, placeholder: '抄送目标（如：王总）' })
-          .fontSize(11)
-          .height(32)
+        // 抄送目标：下拉选联系人，勾选后项目同步给 TA 的 GNX
+        Row({ space: 8 }) {
+          Text('抄送')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          Row({ space: 4 }) {
+            Text(p.cc === '' ? '选择联系人' : p.cc)
+              .fontSize(10)
+              .fontColor(p.cc === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph(this.ccPickerId === p.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+              .fontSize(9)
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+          }
           .padding({ left: 10, right: 10 })
-          .fontColor($r('app.color.gnx_text_primary'))
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .borderRadius(8)
-          .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
-            t.cc = v;
-          }))
+          .onClick(() => {
+            this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
+          })
+        }
+        .width('100%')
+
+        if (this.ccPickerId === p.id) {
+          Column({ space: 4 }) {
+            ForEach(this.contacts, (c: Contact) => {
+              Row({ space: 8 }) {
+                Circle({ width: 6, height: 6 })
+                  .fill(p.cc === c.name ? p.color : $r('app.color.gnx_glass_border'))
+                Text(c.name)
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                  .maxLines(1)
+                Text(c.title)
+                  .fontSize(9)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+                if (p.cc === c.name) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(11)
+                    .fontColor([$r('app.color.gnx_accent')])
+                }
+              }
+              .width('100%')
+              .height(28)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                this.mutateProject(p.id, (t: Project) => {
+                  t.cc = p.cc === c.name ? '' : c.name;
+                });
+                this.ccPickerId = '';
+              })
+            }, (c: Contact) => c.id + '-' + c.name + '-' + (p.cc === c.name))
+            Text('勾选后项目将同步给 TA 的 GNX（联邦通讯就绪后生效）')
+              .fontSize(8)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+          }
+          .width('100%')
+        }
 
         Row() {
           Blank()
@@ -560,7 +618,7 @@ export struct CalendarPage {
           Column({ space: 10 }) {
             ForEach(this.visibleProjects(), (p: Project) => {
               this.questItem(p)
-            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + (this.questExpandedId === p.id))
+            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.cc + '-' + (this.questExpandedId === p.id) + '-' + (this.ccPickerId === p.id))
 
             if (this.visibleProjects().length === 0 && this.hiddenProjects().length === 0) {
               Text('暂无任务')

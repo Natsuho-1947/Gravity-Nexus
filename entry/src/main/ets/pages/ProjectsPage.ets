@@ -169,7 +169,7 @@ export struct ProjectsPage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            Column() {
+            Stack() {
               Circle({ width: 22, height: 22 })
                 .fill(c)
               if (this.newColor === c) {
@@ -181,8 +181,6 @@ export struct ProjectsPage {
             }
             .width(26)
             .height(26)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
             .onClick(() => {
               this.newColor = c;
             })

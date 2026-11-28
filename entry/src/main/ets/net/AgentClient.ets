@@ -115,6 +115,12 @@ export class AgentClient {
       });
   }
 
+  // 同步任务/项目给 Agent（fire-and-forget，失败静默）
+  static syncTasks(payloadJson: string): Promise<boolean> {
+    return AgentClient.request(http.RequestMethod.POST, '/agent/tasks', payloadJson)
+      .then(() => true);
+  }
+
   static openEventStream(sessionId: string,
     onEvent: (event: AgentStreamEvent) => void,
     onClosed: (reason: string) => void): http.HttpRequest {
