@@ -116,15 +116,15 @@ struct Index {
       Column({ space: 6 }) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(13)
+            .fontSize(11)
             .fontColor([$r('app.color.gnx_text_tertiary')])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
-            .fontSize(12)
+            .fontSize(11)
             .fontColor($r('app.color.gnx_text_primary'))
             .placeholderColor($r('app.color.gnx_text_tertiary'))
             .backgroundColor(Color.Transparent)
             .padding(0)
-            .height(30)
+            .height(24)
             .borderRadius(0)
             .layoutWeight(1)
             .onChange((v: string) => {
@@ -132,9 +132,9 @@ struct Index {
             })
         }
         .width('100%')
-        .height(34)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(10)
+        .height(28)
+        .padding({ left: 8, right: 8 })
+        .borderRadius(9)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
         .alignItems(VerticalAlign.Center)
 
@@ -186,13 +186,13 @@ struct Index {
     } else {
       Row() {
         SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(16)
+          .fontSize(14)
           .fontColor([$r('app.color.gnx_text_secondary')])
       }
-      .width(30)
-      .height(30)
+      .width(26)
+      .height(26)
       .justifyContent(FlexAlign.Center)
-      .borderRadius(15)
+      .borderRadius(13)
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
       .margin({ top: 10 })
       .onClick(() => {

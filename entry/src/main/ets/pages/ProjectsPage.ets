@@ -1,23 +1,109 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, PRESET_COLORS } from '../model/Project';
+import { Contact, ContactStore } from '../model/Contact';
 
 @Component
 export struct ProjectsPage {
   @State projects: Project[] = [];
+  @State contacts: Contact[] = [];
   @State showForm: boolean = false;
   @State newName: string = '';
   @State newDesc: string = '';
   @State newColor: string = '#B8860B';
   @State newStart: string = '';
   @State newEnd: string = '';
+  @State expandedId: string = ''; // 展开设置的项目卡
+  @State ccPickerId: string = ''; // 正在打开抄送下拉的项目
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
+    ContactStore.ensureSeeded();
+    this.contacts = ContactStore.load();
     this.refresh();
   }
 
   private refresh(): void {
     this.projects = ProjectStore.load();
+  }
+
+  // 修改单个项目并保存刷新
+  private mutateProject(id: string, mutate: (p: Project) => void): void {
+    const list: Project[] = ProjectStore.load();
+    for (const p of list) {
+      if (p.id === id) {
+        mutate(p);
+      }
+    }
+    ProjectStore.save(list);
+    this.refresh();
+  }
+
+  private changeProjectColor(id: string, color: string): void {
+    this.mutateProject(id, (p: Project) => {
+      p.color = color;
+    });
+  }
+
+  private setHidden(id: string, hidden: boolean): void {
+    this.mutateProject(id, (p: Project) => {
+      p.hidden = hidden;
+    });
+  }
+
+  private pickProjectDate(p: Project, isStart: boolean): void {
+    this.getUIContext().showDatePickerDialog({
+      start: new Date(2024, 0, 1),
+      end: new Date(2030, 11, 31),
+      selected: parseDate(isStart ? p.startDate : p.endDate),
+      onDateAccept: (value: Date) => {
+        const s: string = formatDate(value);
+        this.mutateProject(p.id, (t: Project) => {
+          if (isStart) {
+            t.startDate = s;
+            if (t.endDate < s) {
+              t.endDate = s;
+            }
+          } else {
+            t.endDate = s;
+            if (s < t.startDate) {
+              t.startDate = s;
+            }
+          }
+        });
+      }
+    });
+  }
+
+  // 抄送多选：加入/移除联系人
+  private toggleCc(p: Project, name: string): void {
+    this.mutateProject(p.id, (t: Project) => {
+      const idx: number = t.cc.indexOf(name);
+      if (idx >= 0) {
+        t.cc.splice(idx, 1);
+      } else {
+        t.cc.push(name);
+      }
+    });
+  }
+
+  // 收纳卡片：勾选了抄送即自动发送（ccSent 锁定，不可撤回）
+  private collapseCard(p: Project): void {
+    if (!p.ccSent && p.cc.length > 0) {
+      this.mutateProject(p.id, (t: Project) => {
+        t.ccSent = true;
+      });
+    }
+    this.ccPickerId = '';
+    this.expandedId = '';
+  }
+
+  private removeProject(id: string): void {
+    const list: Project[] = ProjectStore.load().filter((p: Project) => p.id !== id);
+    if (this.expandedId === id) {
+      this.expandedId = '';
+    }
+    ProjectStore.save(list);
+    this.refresh();
   }
 
   private addProject(): void {
@@ -29,19 +115,13 @@ export struct ProjectsPage {
     }
     const list: Project[] = ProjectStore.load();
     list.push(new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
-      this.newColor, this.newStart, this.newEnd, false, '', false));
+      this.newColor, this.newStart, this.newEnd, false, [], false, false));
     ProjectStore.save(list);
     this.newName = '';
     this.newDesc = '';
     this.newStart = '';
     this.newEnd = '';
     this.showForm = false;
-    this.refresh();
-  }
-
-  private removeProject(id: string): void {
-    const list: Project[] = ProjectStore.load().filter((p: Project) => p.id !== id);
-    ProjectStore.save(list);
     this.refresh();
   }
 
@@ -67,9 +147,22 @@ export struct ProjectsPage {
     });
   }
 
+  // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）
   @Builder
   projectCard(p: Project) {
     GlassCard() {
+      if (this.expandedId === p.id) {
+        this.expandedCard(p)
+      } else {
+        this.collapsedCard(p)
+      }
+    }
+  }
+
+  // 紧凑态：色条 + 名称 + 徽章 + 内容 + 日期，整卡点击展开
+  @Builder
+  collapsedCard(p: Project) {
+    Column({ space: 12 }) {
       Row({ space: 12 }) {
         Column()
           .width(4)
@@ -93,6 +186,19 @@ export struct ProjectsPage {
                 .borderRadius(8)
                 .backgroundColor($r('app.color.gnx_nav_active_bg'))
             }
+            if (p.ccSent) {
+              Row({ space: 3 }) {
+                SymbolGlyph($r('sys.symbol.paperplane'))
+                  .fontSize(9)
+                  .fontColor([$r('app.color.gnx_accent')])
+                Text('已抄送')
+                  .fontSize(9)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            }
             if (p.hidden) {
               Text('已隐藏')
                 .fontSize(9)
@@ -101,16 +207,6 @@ export struct ProjectsPage {
                 .borderRadius(8)
                 .backgroundColor($r('app.color.gnx_nav_active_bg'))
             }
-            Row() {
-              SymbolGlyph($r('sys.symbol.trash'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_text_tertiary')])
-            }
-            .width(26)
-            .height(26)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(13)
-            .onClick(() => this.removeProject(p.id))
           }
           .width('100%')
 
@@ -123,16 +219,263 @@ export struct ProjectsPage {
               .width('100%')
           }
           Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate)
-            + (p.cc !== '' ? ' · 抄送：' + p.cc : ''))
+            + (p.cc.length > 0 ? ' · 抄送：' + ccLabel(p) : ''))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
+
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(12)
+          .fontColor([$r('app.color.gnx_text_tertiary')])
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
     }
+    .width('100%')
+    .onClick(() => {
+      this.expandedId = p.id;
+    })
+  }
+
+  // 展开态：颜色 / 名称 / 内容 / 日期 / 抄送 / 隐藏 / 删除
+  @Builder
+  expandedCard(p: Project) {
+    Column({ space: 12 }) {
+      Row({ space: 12 }) {
+        Column()
+          .width(4)
+          .height(44)
+          .borderRadius(2)
+          .backgroundColor(p.color)
+        Row({ space: 8 }) {
+          Text(p.name)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (p.byAgent) {
+            Text('Agent 分配')
+              .fontSize(9)
+              .fontColor($r('app.color.gnx_accent'))
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_up'))
+              .fontSize(13)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(28)
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.collapseCard(p);
+          })
+        }
+        .layoutWeight(1)
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        ForEach(PRESET_COLORS, (c: string) => {
+          Stack() {
+            Circle({ width: 18, height: 18 })
+              .fill(c)
+            if (p.color === c) {
+              Circle({ width: 18, height: 18 })
+                .stroke($r('app.color.gnx_text_primary'))
+                .strokeWidth(1.5)
+                .fill(Color.Transparent)
+            }
+          }
+          .width(24)
+          .height(24)
+          .onClick(() => this.changeProjectColor(p.id, c))
+        }, (c: string) => c + '-' + (p.color === c))
+      }
+      .width('100%')
+
+      TextInput({ text: p.name, placeholder: '项目名称' })
+        .fontSize(13)
+        .height(38)
+        .padding({ left: 12, right: 12 })
+        .fontColor($r('app.color.gnx_text_primary'))
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .borderRadius(10)
+        .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
+          t.name = v;
+        }))
+
+      TextInput({ text: p.desc, placeholder: '任务内容（可选）' })
+        .fontSize(13)
+        .height(38)
+        .padding({ left: 12, right: 12 })
+        .fontColor($r('app.color.gnx_text_primary'))
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .borderRadius(10)
+        .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
+          t.desc = v;
+        }))
+
+      Row({ space: 10 }) {
+        Text('日期')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_secondary'))
+        Row() {
+          Text(formatShort(p.startDate))
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_primary'))
+        }
+        .padding({ left: 12, right: 12 })
+        .height(32)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(16)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.pickProjectDate(p, true))
+        Text('至')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+        Row() {
+          Text(formatShort(p.endDate))
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_primary'))
+        }
+        .padding({ left: 12, right: 12 })
+        .height(32)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(16)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.pickProjectDate(p, false))
+      }
+      .width('100%')
+
+      // 抄送目标：可多选联系人；收纳卡片后自动发送给 TA 们的 GNX，不可撤回
+      if (p.ccSent) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.paperplane'))
+            .fontSize(12)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text('已抄送 ' + ccLabel(p))
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text('已发送 · 不可撤回')
+            .fontSize(9)
+            .fontColor($r('app.color.gnx_accent'))
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12 })
+        .height(34)
+        .borderRadius(10)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      } else {
+        Row({ space: 8 }) {
+          Text('抄送')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          Row({ space: 5 }) {
+            Text(p.cc.length === 0 ? '选择联系人（可多选）' : ccLabel(p))
+              .fontSize(12)
+              .fontColor(p.cc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph(this.ccPickerId === p.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+              .fontSize(10)
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+          }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .layoutWeight(1)
+          .onClick(() => {
+            this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
+          })
+        }
+        .width('100%')
+
+        if (this.ccPickerId === p.id) {
+          Column({ space: 5 }) {
+            ForEach(this.contacts, (c: Contact) => {
+              Row({ space: 10 }) {
+                Circle({ width: 7, height: 7 })
+                  .fill(p.cc.indexOf(c.name) >= 0 ? p.color : $r('app.color.gnx_glass_border'))
+                Text(c.name)
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                  .maxLines(1)
+                Text(c.title)
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+                if (p.cc.indexOf(c.name) >= 0) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(13)
+                    .fontColor([$r('app.color.gnx_accent')])
+                }
+              }
+              .width('100%')
+              .height(34)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(10)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                this.toggleCc(p, c.name);
+              })
+            }, (c: Contact) => c.id + '-' + c.name + '-' + (p.cc.indexOf(c.name) >= 0))
+            Text('收纳卡片后自动发送给 TA 们的 GNX，发送后不可撤回')
+              .fontSize(9)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+          }
+          .width('100%')
+        }
+      }
+
+      Row({ space: 10 }) {
+        Text('在日历与任务栏隐藏')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_secondary'))
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: p.hidden })
+          .selectedColor($r('app.color.gnx_accent'))
+          .width(34)
+          .height(19)
+          .onChange((isOn: boolean) => this.setHidden(p.id, isOn))
+      }
+      .width('100%')
+
+      Row() {
+        Blank()
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.trash'))
+            .fontSize(13)
+            .fontColor([$r('app.color.gnx_text_tertiary')])
+          Text('删除项目')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 14, right: 14 })
+        .height(30)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(15)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.removeProject(p.id))
+      }
+      .width('100%')
+    }
+    .width('100%')
   }
 
   @Builder
@@ -285,7 +628,7 @@ export struct ProjectsPage {
 
       ForEach(this.projects, (p: Project) => {
         this.projectCard(p)
-      }, (p: Project) => p.id + '-' + p.name + '-' + p.color + '-' + p.startDate + '-' + p.endDate)
+      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id))
 
       if (this.projects.length === 0 && !this.showForm) {
         Text('暂无项目，点右上角 + 新建')
