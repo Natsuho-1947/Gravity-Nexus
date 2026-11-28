@@ -16,7 +16,7 @@
 - **抄送已发送名单机制 ✅（2026-11-29 凌晨）**：`cc: string[]`（待发送勾选）+ `ccSent: string[]`（已发送锁定）；收纳卡片即发送（collapseCard：新勾选并入 ccSent、清空 cc、fire-and-forget 同步 /agent/tasks）；已发送联系人在下拉中锁定（色点+勾+「已发送」标签，点击无效），可继续追加新联系人再发送；紧凑卡/大卡带 paperplane 已抄送标记。旧数据迁移：cc 单字符串→数组、ccSent boolean true→当时 cc 名单。
 - **项目页大卡同款操作 ✅**：ProjectsPage 卡片点开展开全设置（色板/名称/内容/日期/抄送多选/隐藏/删除，尺寸比任务栏大一圈）；整卡点击展开，chevron 收纳；因事件冒泡拆成 collapsedCard/expandedCard 两个 @Builder 分支。
 - **搜索栏最终形态 ✅（用户已确认）**：pill 28vp 高，placeholder 10fp（渲染约 20px，`.placeholderFont`），点进去输入文字 14fp（渲染约 28px，`.fontSize`），放大镜图标 10fp 垂直居中（像素测量对齐：文字 412/图标 413/胶囊 413.5）；上下留空 12vp。
-- 今日（2026-11-29 凌晨）commit：`4c7fe68`（抄送多选+项目大卡）、`6147b82`（ccSent 名单机制）、`ad3ec23`/`3f3c6e2`（搜索栏迭代+任务栏靠顶）、`34d6d7d`（placeholderFont 根因修复）、`86646d7`/`ee95576`/`cc76377`（字号定稿 20/28px）、`564ebeb`（handoff 补记）。
+- 今日（2026-11-29 凌晨）commit：`4c7fe68`（抄送多选+项目大卡）、`6147b82`（ccSent 名单机制）、`ad3ec23`/`3f3c6e2`（搜索栏迭代+任务栏靠顶）、`34d6d7d`（placeholderFont 根因修复）、`86646d7`/`ee95576`/`cc76377`（字号定稿 20/28px）、`564ebeb`（handoff 补记）、`87cf1d0`（团队联系人列表靠顶，收工前最后一笔）。
 - **团队 + 搜索 + Agent 任务同步 ✅（2026-11-28 深夜）**：
   - `model/Contact.ets`（Contact {id,name,title} + ContactStore，AppStorage `gnx_contacts`，种子：王总/李工/小陈）。
   - Project 模型扩展 `cc`（抄送联系人 id 数组）+ `hidden`；load() 内 falsy 检查做旧数据迁移（避免 ts2367）。PRESET_COLORS = 8 色 Mac 风格色板。
