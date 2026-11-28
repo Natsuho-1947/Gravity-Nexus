@@ -123,8 +123,9 @@ struct Index {
             .fontColor($r('app.color.gnx_text_primary'))
             .placeholderColor($r('app.color.gnx_text_tertiary'))
             .backgroundColor(Color.Transparent)
-            .padding({ top: 4 })
-            .height(28)
+            .padding(0)
+            .height(24)
+            .margin({ top: 5 })
             .borderRadius(0)
             .layoutWeight(1)
             .onChange((v: string) => {
