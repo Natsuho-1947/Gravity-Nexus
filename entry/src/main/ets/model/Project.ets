@@ -4,6 +4,9 @@
  * 数据存 AppStorage（key: gnx_projects，JSON 字符串），跨页自动同步。
  */
 
+// 预设色板（项目页表单与任务栏颜色设置共用）
+export const PRESET_COLORS: string[] = ['#B8860B', '#D4AF37', '#4A90D9', '#34A853', '#E8524F', '#8E5BD9'];
+
 export class Project {
   id: string = '';
   name: string = '';

@@ -1,7 +1,5 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, formatDate, formatShort } from '../model/Project';
-
-const PRESET_COLORS: string[] = ['#B8860B', '#D4AF37', '#4A90D9', '#34A853', '#E8524F', '#8E5BD9'];
+import { Project, ProjectStore, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 
 @Component
 export struct ProjectsPage {

@@ -1,5 +1,5 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, parseDate, formatShort } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatShort, PRESET_COLORS } from '../model/Project';
 
 class WeekRow {
   days: number[] = [];
@@ -13,6 +13,7 @@ export struct CalendarPage {
   @State displayMonth: number = 11; // 1-12
   @State showPlan: boolean = true;
   @State questExpanded: boolean = true;
+  @State questExpandedId: string = ''; // 任务栏中展开详情的任务
   @State projects: Project[] = [];
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
@@ -210,23 +211,44 @@ export struct CalendarPage {
           if (this.intersects(p, row)) {
             this.planSegment(p, row)
           }
-        }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + this.displayYear + '-' + this.displayMonth + '-' + row.startDay)
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color + '-' + this.displayYear + '-' + this.displayMonth + '-' + row.startDay)
       }
     }
     .width('100%')
   }
 
-  // 游戏风任务条目（右侧任务栏）
+  private refreshProjects(list: Project[]): void {
+    ProjectStore.save(list);
+    this.projects = list;
+  }
+
+  private changeProjectColor(id: string, color: string): void {
+    const list: Project[] = ProjectStore.load();
+    for (const p of list) {
+      if (p.id === id) {
+        p.color = color;
+      }
+    }
+    this.refreshProjects(list);
+  }
+
+  private removeProject(id: string): void {
+    const list: Project[] = ProjectStore.load().filter((p: Project) => p.id !== id);
+    if (this.questExpandedId === id) {
+      this.questExpandedId = '';
+    }
+    this.refreshProjects(list);
+  }
+
+  // 游戏风任务条目（右侧任务栏）：紧凑态，点开展开详情与设置
   @Builder
   questItem(p: Project) {
-    Row({ space: 10 }) {
-      Column()
-        .width(4)
-        .height('100%')
-        .borderRadius(2)
-        .backgroundColor(p.color)
-      Column({ space: 4 }) {
-        Row({ space: 6 }) {
+    if (this.questExpandedId === p.id) {
+      // 展开态：详情 + 颜色设置 + 删除
+      Column({ space: 8 }) {
+        Row({ space: 8 }) {
+          Circle({ width: 8, height: 8 })
+            .fill(p.color)
           Text(p.name)
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
@@ -239,6 +261,19 @@ export struct CalendarPage {
               .fontSize(8)
               .fontColor($r('app.color.gnx_accent'))
           }
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_up'))
+              .fontSize(12)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(22)
+          .height(22)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(11)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.questExpandedId = '';
+          })
         }
         .width('100%')
 
@@ -246,22 +281,85 @@ export struct CalendarPage {
           Text(p.desc)
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_secondary'))
-            .maxLines(2)
+            .maxLines(3)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
         }
         Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
           .fontSize(9)
           .fontColor($r('app.color.gnx_text_tertiary'))
+
+        Row({ space: 10 }) {
+          Text('颜色')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          ForEach(PRESET_COLORS, (c: string) => {
+            Column() {
+              Circle({ width: 14, height: 14 })
+                .fill(c)
+              if (p.color === c) {
+                Circle({ width: 14, height: 14 })
+                  .stroke($r('app.color.gnx_text_primary'))
+                  .strokeWidth(1.5)
+                  .fill(Color.Transparent)
+              }
+            }
+            .width(18)
+            .height(18)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .onClick(() => this.changeProjectColor(p.id, c))
+          }, (c: string) => c + '-' + (p.color === c))
+        }
+        .width('100%')
+
+        Row() {
+          Blank()
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.trash'))
+              .fontSize(11)
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+            Text('删除')
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.removeProject(p.id))
+        }
+        .width('100%')
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .padding(10)
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    } else {
+      // 紧凑态：色点 + 名称 + 日期
+      Row({ space: 8 }) {
+        Circle({ width: 8, height: 8 })
+          .fill(p.color)
+        Text(p.name)
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+          .fontSize(9)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+      }
+      .width('100%')
+      .height(36)
+      .padding({ left: 10, right: 10 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(() => {
+        this.questExpandedId = p.id;
+      })
     }
-    .width('100%')
-    .padding(10)
-    .borderRadius(10)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
-    .alignItems(VerticalAlign.Top)
   }
 
   // 右侧可收纳任务栏
@@ -302,7 +400,7 @@ export struct CalendarPage {
           Column({ space: 10 }) {
             ForEach(this.projects, (p: Project) => {
               this.questItem(p)
-            }, (p: Project) => p.id + '-' + p.name + '-' + p.desc)
+            }, (p: Project) => p.id + '-' + p.name + '-' + p.desc + '-' + p.color + '-' + (this.questExpandedId === p.id))
 
             if (this.projects.length === 0) {
               Text('暂无任务')
