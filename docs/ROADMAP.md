@@ -68,6 +68,10 @@ This roadmap is staged by risk reduction. Dates are intentionally omitted until 
   实现事件映射和冲突处理。
 - [ ] Add location details and map-app handoff.  
   增加地点详情和地图应用跳转能力。
+- [x] Work projects (「项目」 page, 2026-11-28 demo slice): custom name/content/color/date range, stored client-side (AppStorage), rendered as calendar roadmap bars plus a collapsible game-style quest panel on the calendar's right side; shared data model across ProjectsPage, roadmap bars, and quest panel.  
+  工作项目（「项目」页，2026-11-28 演示切片）：自定义名称/内容/颜色/日期，客户端存储（AppStorage），渲染为日历路线图条 + 日历右侧可收纳的游戏风任务栏；项目页、路线图、任务栏共用同一数据模型。
+- [ ] Persist projects in the Hub backend and let the agent assign them by default (colors and content user-customizable).  
+  项目数据落 Hub 后端持久化，默认由 Agent 分配（颜色与内容可由用户自定义）。
 
 **Exit condition:** the primary restaurant-to-calendar workflow works with clear approval and no duplicate events.  
 **阶段完成条件：** 餐厅到日历的核心流程能够正常运行，审批清晰且不会产生重复事件。

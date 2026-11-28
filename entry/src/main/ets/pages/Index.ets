@@ -1,6 +1,7 @@
 import { HomePage } from './HomePage';
 import { AgentPage } from './AgentPage';
 import { CalendarPage } from './CalendarPage';
+import { ProjectsPage } from './ProjectsPage';
 import { NotesPage } from './NotesPage';
 import { ScheduledTasksPage } from './ScheduledTasksPage';
 import { ModelsPage } from './ModelsPage';
@@ -135,15 +136,16 @@ struct Index {
               this.navSection('工作站')
               this.navItem('Agent', $r('sys.symbol.message_fill'), $r('sys.symbol.message'), 1)
               this.navItem('日历', $r('sys.symbol.calendar_fill'), $r('sys.symbol.calendar'), 2)
-              this.navItem('笔记', $r('sys.symbol.square_and_pencil'), $r('sys.symbol.square_and_pencil'), 3)
-              this.navItem('任务', $r('sys.symbol.timer'), $r('sys.symbol.timer'), 4)
+              this.navItem('项目', $r('sys.symbol.rectangle_grid_1x2'), $r('sys.symbol.rectangle_grid_1x2'), 3)
+              this.navItem('笔记', $r('sys.symbol.square_and_pencil'), $r('sys.symbol.square_and_pencil'), 4)
+              this.navItem('任务', $r('sys.symbol.timer'), $r('sys.symbol.timer'), 5)
 
               this.navSection('资源')
-              this.navItem('大模型', $r('sys.symbol.bolt_fill'), $r('sys.symbol.bolt'), 5)
-              this.navItem('OpenClaw', $r('sys.symbol.gearshape_fill'), $r('sys.symbol.gearshape'), 6)
-              this.navItem('技能', $r('sys.symbol.wand_and_stars'), $r('sys.symbol.wand_and_stars'), 7)
-              this.navItem('终端', $r('sys.symbol.doc_plaintext'), $r('sys.symbol.doc_plaintext'), 8)
-              this.navItem('文件库', $r('sys.symbol.folder_fill'), $r('sys.symbol.folder'), 9)
+              this.navItem('大模型', $r('sys.symbol.bolt_fill'), $r('sys.symbol.bolt'), 6)
+              this.navItem('OpenClaw', $r('sys.symbol.gearshape_fill'), $r('sys.symbol.gearshape'), 7)
+              this.navItem('技能', $r('sys.symbol.wand_and_stars'), $r('sys.symbol.wand_and_stars'), 8)
+              this.navItem('终端', $r('sys.symbol.doc_plaintext'), $r('sys.symbol.doc_plaintext'), 9)
+              this.navItem('文件库', $r('sys.symbol.folder_fill'), $r('sys.symbol.folder'), 10)
             }
             .width('100%')
             .padding({ left: 8, right: 8, top: 8, bottom: 8 })
@@ -189,16 +191,18 @@ struct Index {
             } else if (this.currentTab === 2) {
               CalendarPage()
             } else if (this.currentTab === 3) {
-              NotesPage()
+              ProjectsPage()
             } else if (this.currentTab === 4) {
-              ScheduledTasksPage()
+              NotesPage()
             } else if (this.currentTab === 5) {
-              ModelsPage()
+              ScheduledTasksPage()
             } else if (this.currentTab === 6) {
-              OpenClawPage()
+              ModelsPage()
             } else if (this.currentTab === 7) {
-              SkillsPage()
+              OpenClawPage()
             } else if (this.currentTab === 8) {
+              SkillsPage()
+            } else if (this.currentTab === 9) {
               TerminalPage()
             } else {
               FilesPage()

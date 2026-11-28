@@ -73,7 +73,8 @@
 分组侧边栏已落地（详见第 1 节）。设计要点（保留备查）：
 
 - **首页**（保留，总览仪表盘：后端状态/今日日程/审批速览）
-- **工作站**：Agent、日历（月视图+计划条）、笔记（新）、任务（2026-11-28 用户改名，原「定时任务」，入口 `timer` 图标）
+- **工作站**：Agent、日历（月视图+路线图+右侧任务栏）、**项目（新，2026-11-28）**、笔记、任务
+- **项目功能 ✅（2026-11-28 晚）**：`model/Project.ets` 共享数据模型（AppStorage key `gnx_projects`，JSON；Project 类 id/name/desc/color/startDate/endDate/byAgent；ProjectStore.ensureSeeded/load/save，parseDate/formatDate/formatShort 工具）。「项目」页（ProjectsPage）：项目卡列表（色条+名称+Agent 分配徽章+内容+日期段+删除）+ 右上角 + 展开新建表单（名称/内容 TextInput、6 色预设色板、开始/结束日期 `getUIContext().showDatePickerDialog`、取消/添加）；数据存 AppStorage。日历页：路线图条改读项目数据（跨月钳制 barStartDay/barEndDay，条色 = 项目自定义色，白字项目名）；**右侧可收纳游戏风任务栏**（questExpanded 状态，展开 264px/收起 52px，毛玻璃背景 backdropBlur 30，任务条目 = 色条+名称+Agent 徽章+内容+日期段，250ms 动画）；日历内容 maxWidth 720 居中。**下一步**：项目数据落 Hub 后端持久化 + 默认由 Agent 分配（ROADMAP Phase 3 已记）。
 - **资源**：大模型（Provider 管理）、OpenClaw 控制、技能、终端、文件库（原「文件」）
 
 三个已确认设计点：
