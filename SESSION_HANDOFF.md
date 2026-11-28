@@ -88,7 +88,7 @@
 1. ~~导航重构~~ ✅ 已完成（2026-11-28 晚，见第 1/6 节）。
 2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期）、会话列表 UI、Provider 错误分类细化；后端迁移 Mac mini 后写真实 OpenClaw 适配器。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
 3. 日历：甘特条接真实任务数据；月视图点日期查看当日日程（可做）。
-4. 仓库同步：**工作流已定（见第 5 节），脚本已就绪**（`tools/github_sync.js`，本地逻辑已验证 57 文件）。**等用户提供 write PAT → 跑首次同步**（会把 docs 更新（含 ROADMAP 新想法池）+ 全部代码推上去）；此后每次修改后同步一次。DECISIONS 需补记 bundle name、UI 方向、终端/联邦新范围等决策（推送时一并处理）。
+4. 仓库同步：**首次同步已完成（2026-11-28，commit `061d770`，43 个文件）**：docs/ROADMAP.md（新想法池）+ 全部代码（entry/、backend/、tools/、SESSION_HANDOFF、根配置）已推送至 `Natsuho-1947/Gravity-Nexus` main 分支。远端独有文件未动（assets/brand 品牌 logo 素材、knowledge/DISCUSSIONS.md、.deveco skill — 本地快照没有它们，不影响）。**此后每次修改后跑**：`GNX_GITHUB_TOKEN=<write PAT> node tools/github_sync.js "commit msg"`（write PAT 用户已在会话中提供，**只从 env 传，不落盘**）。DECISIONS 需补记 bundle name、UI 方向、终端/联邦新范围等决策（下次同步一并推送）。
 5. 可选：GPT API 生成品牌化 SVG 图标（用户提供 API）。
 6. 可选：设置页支持调节卡片毛玻璃强度（blur + 透明度），用户已提出需求。
 7. ClashBox 证书续签（2027-11）。
