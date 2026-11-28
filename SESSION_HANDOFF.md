@@ -130,3 +130,5 @@ curl -s http://127.0.0.1:8765/health
 - raw.githubusercontent 有时超时：改用 GitHub API + base64 解码。
 - 增量构建异常时删 `.hvigor` 和 `build` 目录重来。
 - 本机即目标设备（DevEco Code 跑在同一台 Fold S 上）：UI 自动化勿点自身窗口、勿杀自身进程；`verify_ui` 仅在用户显式要求时使用。
+- **UI 像素测量工作流（2026-11-29 验证有效）**：应用窗口化运行、常被终端盖住/最小化 → `hdc shell aa force-stop com.gravity.nexus && hdc shell aa start -b com.gravity.nexus -a EntryAbility` 拉前台（aa start 对已在跑的 ability 不会恢复最小化窗口，必须先 force-stop）；`hdc shell uitest dumpLayout -p /data/local/tmp/layout.json` 拿组件精确 bounds（区分 hostWindowId）+ `hdc shell uitest screenCap -p xxx.png` 截图 + Node PNG 解码脚本量像素（模板：`/data/storage/el2/base/temp/deveco/searchbar_measure2.js`）。
+- **ArkTS 布局坑（追加 2026-11-29）**：① `TextInput .fontSize()` **不作用于 placeholder**，要 `.placeholderFont({size})`，否则 placeholder 恒 ~14fp——搜索栏"字缩不小"的根因；② **Scroll 内容小于视口时默认垂直居中**，要靠顶需 `.align(Alignment.Top)`（任务栏已修）；③ 自定义组件实例不能链式 width/height（TeamPage 聊天卡改内联玻璃样式）；④ ArkUI 点击事件会冒泡到父容器，整卡 onClick + 内部按钮的组合要拆成收起/展开两个独立分支（ProjectsPage 已按此重构）。
