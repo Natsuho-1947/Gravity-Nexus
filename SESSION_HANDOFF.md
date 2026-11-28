@@ -13,6 +13,10 @@
 - **日历月视图 ✅（2026-11-28 晚，已按用户反馈二次修正）**：CalendarPage——月网格（周一为首列，一~日表头）、上/下月切换（chevron 圆按钮）、今日金色高亮、`计划视图` Toggle。**计划条直接叠加在日历网格上**（路线图/甘特式，用户明确：不要下方独立百分比条，要能直观看到行程从几号开始到几号结束、具体做什么）：每个计划按起止日横跨对应日期列，跨周时按周分段延续，首段显示名称（白色小字，溢出省略），项目=金色 `gnx_accent`、日程=绿色 `gnx_success`。实现：WeekRow 类（days/startDay/endDay）+ 列定位 colOfDay()（leadingBlanks 换算）+ 段偏移/宽度百分比（每列 1/7，与日期格 layoutWeight(1) 对齐）。示例数据 planBars() 相对展示月生成，后接真实数据源。
 - 应用包名 `com.gravity.nexus`；签名配置已重新生成。
 - **项目/任务卡迭代 ✅（2026-11-28 深夜）**：任务卡紧凑化（36px 单行：色条+名称+日期，点击展开全部设置：Mac 色板 8 色、名称/日期/备注可编辑、隐藏开关）；隐藏任务收进任务栏底部「已隐藏」区（eye 图标恢复）；色板选中环 bug 已修（选中态必须用 Stack 叠加不能 Column）。ForEach key 含 color/cc/hidden/expandedId 但**不含 name/desc**（避免 TextInput 光标跳动）。
+- **抄送已发送名单机制 ✅（2026-11-29 凌晨）**：`cc: string[]`（待发送勾选）+ `ccSent: string[]`（已发送锁定）；收纳卡片即发送（collapseCard：新勾选并入 ccSent、清空 cc、fire-and-forget 同步 /agent/tasks）；已发送联系人在下拉中锁定（色点+勾+「已发送」标签，点击无效），可继续追加新联系人再发送；紧凑卡/大卡带 paperplane 已抄送标记。旧数据迁移：cc 单字符串→数组、ccSent boolean true→当时 cc 名单。
+- **项目页大卡同款操作 ✅**：ProjectsPage 卡片点开展开全设置（色板/名称/内容/日期/抄送多选/隐藏/删除，尺寸比任务栏大一圈）；整卡点击展开，chevron 收纳；因事件冒泡拆成 collapsedCard/expandedCard 两个 @Builder 分支。
+- **搜索栏最终形态 ✅（用户已确认）**：pill 28vp 高，placeholder 10fp（渲染约 20px，`.placeholderFont`），点进去输入文字 14fp（渲染约 28px，`.fontSize`），放大镜图标 10fp 垂直居中（像素测量对齐：文字 412/图标 413/胶囊 413.5）；上下留空 12vp。
+- 今日（2026-11-29 凌晨）commit：`4c7fe68`（抄送多选+项目大卡）、`6147b82`（ccSent 名单机制）、`ad3ec23`/`3f3c6e2`（搜索栏迭代+任务栏靠顶）、`34d6d7d`（placeholderFont 根因修复）、`86646d7`/`ee95576`/`cc76377`（字号定稿 20/28px）、`564ebeb`（handoff 补记）。
 - **团队 + 搜索 + Agent 任务同步 ✅（2026-11-28 深夜）**：
   - `model/Contact.ets`（Contact {id,name,title} + ContactStore，AppStorage `gnx_contacts`，种子：王总/李工/小陈）。
   - Project 模型扩展 `cc`（抄送联系人 id 数组）+ `hidden`；load() 内 falsy 检查做旧数据迁移（避免 ts2367）。PRESET_COLORS = 8 色 Mac 风格色板。
@@ -26,7 +30,8 @@
 ## 2. 待验证 / Awaiting User Verification
 
 - 团队 + 搜索 + Agent 任务同步版本 ✅ 已部署（2026-11-29 00:59，workspace status fetched: 2026-11-28T16:59:56.772Z）。用户可过一遍：侧边栏搜索（搜项目/联系人、收起态搜索图标）、团队页（添加联系人、点开聊天、发消息）、群组占位页、日历任务栏抄送下拉、任务卡展开/隐藏/恢复。
-- 已推送 commit：`061d770`（首同步）、`6655891`、`55eaa60`（项目功能）、`6d779a3`（紧凑任务卡）、`0c60a13`（任务卡全设置）、`021ea53`（团队+搜索+agent tasks 切片，10 文件）。
+- 抄送名单机制 + 项目大卡 + 搜索栏字号 ✅ 已部署并逐项经用户确认（2026-11-29 凌晨，最新部署验证 17:40:06Z）。
+- 已推送 commit：`061d770`（首同步）、`6655891`、`55eaa60`（项目功能）、`6d779a3`（紧凑任务卡）、`0c60a13`（任务卡全设置）、`021ea53`（团队+搜索+agent tasks 切片，10 文件）、`4c7fe68`…`cc76377`（2026-11-29 凌晨系列，见第 1 节）。
 - 后端曾于 2026-11-28 深夜崩溃一次（ERR_HTTP_HEADERS_SENT，日志被重启覆盖无法定位）；已加 `process.on('uncaughtException')` 崩溃日志保活（server.js 顶部），再崩可从 server.log 定位。若复现，重点查 send() 双写路径。
 
 ## 3. 路径 / Paths
