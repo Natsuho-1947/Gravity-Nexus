@@ -1,5 +1,5 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 
 class WeekRow {
@@ -298,11 +298,18 @@ export struct CalendarPage {
     });
   }
 
-  // 收纳卡片：勾选了抄送即自动发送（ccSent 锁定，不可撤回）
+  // 收纳卡片：新勾选的抄送目标自动发送（并入 ccSent 锁定，不可撤回；可再追加新人）
   private collapseCard(p: Project): void {
-    if (!p.ccSent && p.cc.length > 0) {
+    const fresh: string[] = [];
+    for (const name of p.cc) {
+      if (p.ccSent.indexOf(name) < 0) {
+        fresh.push(name);
+      }
+    }
+    if (fresh.length > 0) {
       this.mutateProject(p.id, (t: Project) => {
-        t.ccSent = true;
+        t.ccSent = t.ccSent.concat(fresh);
+        t.cc = [];
       });
     }
     this.ccPickerId = '';
@@ -434,13 +441,13 @@ export struct CalendarPage {
             t.desc = v;
           }))
 
-        // 抄送目标：可多选联系人；收纳卡片后自动发送给 TA 们的 GNX，不可撤回
-        if (p.ccSent) {
+        // 抄送目标：可多选联系人；收纳卡片后自动发送给 TA 们的 GNX；已发送的不可再选
+        if (p.ccSent.length > 0) {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.paperplane'))
               .fontSize(10)
               .fontColor([$r('app.color.gnx_accent')])
-            Text('已抄送 ' + ccLabel(p))
+            Text('已抄送 ' + ccSentLabel(p))
               .fontSize(10)
               .fontColor($r('app.color.gnx_text_primary'))
               .maxLines(1)
@@ -455,68 +462,78 @@ export struct CalendarPage {
           .height(28)
           .borderRadius(8)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        } else {
-          Row({ space: 8 }) {
-            Text('抄送')
-              .fontSize(10)
-              .fontColor($r('app.color.gnx_text_secondary'))
-            Row({ space: 4 }) {
-              Text(p.cc.length === 0 ? '选择联系人（可多选）' : ccLabel(p))
-                .fontSize(10)
-                .fontColor(p.cc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              SymbolGlyph(this.ccPickerId === p.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-                .fontSize(9)
-                .fontColor([$r('app.color.gnx_text_tertiary')])
-            }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
-            })
-          }
-          .width('100%')
+        }
 
-          if (this.ccPickerId === p.id) {
-            Column({ space: 4 }) {
-              ForEach(this.contacts, (c: Contact) => {
-                Row({ space: 8 }) {
-                  Circle({ width: 6, height: 6 })
-                    .fill(p.cc.indexOf(c.name) >= 0 ? p.color : $r('app.color.gnx_glass_border'))
-                  Text(c.name)
-                    .fontSize(10)
-                    .fontColor($r('app.color.gnx_text_primary'))
-                    .layoutWeight(1)
-                    .maxLines(1)
+        Row({ space: 8 }) {
+          Text('抄送')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          Row({ space: 4 }) {
+            Text(p.cc.length === 0
+              ? (p.ccSent.length > 0 ? '追加联系人' : '选择联系人（可多选）') : ccLabel(p))
+              .fontSize(10)
+              .fontColor(p.cc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph(this.ccPickerId === p.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+              .fontSize(9)
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+          }
+          .padding({ left: 10, right: 10 })
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
+          })
+        }
+        .width('100%')
+
+        if (this.ccPickerId === p.id) {
+          Column({ space: 4 }) {
+            ForEach(this.contacts, (c: Contact) => {
+              Row({ space: 8 }) {
+                Circle({ width: 6, height: 6 })
+                  .fill(p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0
+                    ? p.color : $r('app.color.gnx_glass_border'))
+                Text(c.name)
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                  .maxLines(1)
+                if (p.ccSent.indexOf(c.name) >= 0) {
+                  Text('已发送')
+                    .fontSize(8)
+                    .fontColor($r('app.color.gnx_accent'))
+                } else {
                   Text(c.title)
                     .fontSize(9)
                     .fontColor($r('app.color.gnx_text_tertiary'))
-                  if (p.cc.indexOf(c.name) >= 0) {
-                    SymbolGlyph($r('sys.symbol.checkmark'))
-                      .fontSize(11)
-                      .fontColor([$r('app.color.gnx_accent')])
-                  }
                 }
-                .width('100%')
-                .height(28)
-                .padding({ left: 10, right: 10 })
-                .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                .onClick(() => {
+                if (p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(11)
+                    .fontColor([$r('app.color.gnx_accent')])
+                }
+              }
+              .width('100%')
+              .height(28)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                if (p.ccSent.indexOf(c.name) < 0) {
                   this.toggleCc(p, c.name);
-                })
-              }, (c: Contact) => c.id + '-' + c.name + '-' + (p.cc.indexOf(c.name) >= 0))
-              Text('收纳卡片后自动发送给 TA 们的 GNX，发送后不可撤回')
-                .fontSize(8)
-                .fontColor($r('app.color.gnx_text_tertiary'))
-                .width('100%')
-            }
-            .width('100%')
+                }
+              })
+            }, (c: Contact) => c.id + '-' + c.name + '-' + (p.cc.indexOf(c.name) >= 0) + '-' + (p.ccSent.indexOf(c.name) >= 0))
+            Text('收纳卡片后自动发送，已发送的联系人不可再选')
+              .fontSize(8)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
           }
+          .width('100%')
         }
 
         Row() {
@@ -556,7 +573,7 @@ export struct CalendarPage {
         Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
           .fontSize(9)
           .fontColor($r('app.color.gnx_text_tertiary'))
-        if (p.ccSent) {
+        if (p.ccSent.length > 0) {
           SymbolGlyph($r('sys.symbol.paperplane'))
             .fontSize(10)
             .fontColor([$r('app.color.gnx_accent')])
@@ -665,7 +682,7 @@ export struct CalendarPage {
           Column({ space: 10 }) {
             ForEach(this.visibleProjects(), (p: Project) => {
               this.questItem(p)
-            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.cc.join(',') + '-' + p.ccSent + '-' + (this.questExpandedId === p.id) + '-' + (this.ccPickerId === p.id))
+            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + (this.questExpandedId === p.id) + '-' + (this.ccPickerId === p.id))
 
             if (this.visibleProjects().length === 0 && this.hiddenProjects().length === 0) {
               Text('暂无任务')

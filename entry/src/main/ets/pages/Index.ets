@@ -119,7 +119,7 @@ struct Index {
             .fontSize(11)
             .fontColor([$r('app.color.gnx_text_tertiary')])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
-            .fontSize(11)
+            .fontSize(10)
             .fontColor($r('app.color.gnx_text_primary'))
             .placeholderColor($r('app.color.gnx_text_tertiary'))
             .backgroundColor(Color.Transparent)
@@ -182,7 +182,7 @@ struct Index {
         }
       }
       .width('100%')
-      .padding({ left: 8, right: 8, top: 10 })
+      .padding({ left: 8, right: 8, top: 12, bottom: 12 })
     } else {
       Row() {
         SymbolGlyph($r('sys.symbol.magnifyingglass'))
