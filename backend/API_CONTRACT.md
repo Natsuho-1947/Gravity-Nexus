@@ -1,6 +1,9 @@
 # GNX Workspace API Contract (Prototype v0.2)
 # GNX Workspace API 契约（原型 v0.2）
 
+> **Superseded / 已被取代**: canonical contracts now live in [`packages/api-contracts/`](../packages/api-contracts/) (workspace-api, agent-hub, task-sync v0.3). This file remains as the reference for the currently deployed v0.2.x prototype behavior and will be retired once v0.3 lands.
+> **权威契约已迁移**至 [`packages/api-contracts/`](../packages/api-contracts/)（workspace-api、agent-hub、task-sync v0.3）。本文件仅作为当前已部署 v0.2.x 原型行为的参考，v0.3 落地后退役。
+
 Status: **Working assumption** — this contract covers the Phase 1 prototype only. It will be superseded by the full workspace API design.
 状态：**Working assumption（工作假设）**——本契约仅覆盖 Phase 1 原型，后续将被完整的工作空间 API 设计取代。
 

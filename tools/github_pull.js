@@ -10,11 +10,12 @@
  *
  * Behavior:
  * - Downloads remote-only files (within the snapshot scope: root *.md,
- *   docs/**, knowledge/**) into the snapshot.
+ *   docs/**, knowledge/**, packages/**) into the snapshot.
  * - Files that exist locally but differ from remote are LISTED but NOT
  *   overwritten unless --force is given (protects unpushed local edits;
  *   use --force after confirming no local-only changes are needed).
- * - .deveco / assets and other paths outside snapshot scope are ignored.
+ * - .deveco / assets / apps / tests / infrastructure and other paths outside
+ *   snapshot scope are ignored (owned by GPT / Mac teammate).
  */
 'use strict';
 
@@ -75,7 +76,7 @@ function inScope(repoPath) {
   }
   const top = parts[0];
   if (parts.length === 1) return top === 'README.md' || top === 'AGENTS.md';
-  return top === 'docs' || top === 'knowledge';
+  return top === 'docs' || top === 'knowledge' || top === 'packages';
 }
 
 async function fetchFile(repoPath, localPath) {

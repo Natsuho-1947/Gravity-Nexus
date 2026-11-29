@@ -1,0 +1,52 @@
+# Workspace API — Core Endpoints
+# Workspace API — 核心接口
+
+Contract version: **1.0** (deployed since backend v0.1.0-phase1; unchanged through v0.2.2).
+契约版本：**1.0**（自后端 v0.1.0-phase1 起部署，至 v0.2.2 未变）。
+
+Transport, auth, and error envelope conventions are defined in [README.md](README.md) and apply to every GNX endpoint.
+传输、鉴权与错误封装约定见 [README.md](README.md)，适用于所有 GNX 接口。
+
+## `GET /health` — liveness probe / 存活探测
+
+Unauthenticated. 无需鉴权。
+
+Response `200`:
+```json
+{ "status": "ok" }
+```
+
+Notes: no version or time fields by design — it must stay answerable even when the rest of the API is degraded. Clients use it for connection-state checks and manual retry.
+说明：刻意不含版本与时间字段——即使 API 其余部分降级也必须能应答。客户端用它做连接状态检查与手动重试。
+
+## `GET /workspace/status` — workspace summary / 工作空间概要
+
+Requires Bearer auth. 需 Bearer 鉴权。
+
+Response `200`:
+```json
+{
+  "workspaceName": "Gravity Nexus",
+  "version": "0.2.2-phase2",
+  "phase": "phase2-prototype",
+  "serverTime": "2026-11-28T08:00:00.000Z"
+}
+```
+
+Field semantics / 字段语义:
+
+- `workspaceName` — display name of the workspace; stable string.
+  工作空间显示名；稳定字符串。
+- `version` — backend implementation version, for diagnostics only. **Not** the contract version; do not branch client logic on it.
+  后端实现版本号，仅供诊断。**不是**契约版本；客户端逻辑不得依赖它分支。
+- `phase` — lifecycle label (`phase1-prototype` | `phase2-prototype` | …), display only.
+  生命周期标签，仅用于展示。
+- `serverTime` — server clock in ISO 8601 UTC. For display and rough skew estimation; never a conflict-resolution input (see task-sync.md §Conflict rules / 严禁用于冲突判定，见 task-sync.md 冲突规则一节)。
+
+Errors: `401 UNAUTHORIZED`, `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`.
+错误：`401 UNAUTHORIZED`、`404 NOT_FOUND`、`405 METHOD_NOT_ALLOWED`。
+
+## Client display requirements / 客户端展示要求
+
+The Home page shows: connection state (`connecting` | `online` | `offline`), `workspaceName`, `phase`, `serverTime`. Tapping the status card retries `GET /workspace/status`.
+首页展示：连接状态（`connecting` / `online` / `offline`）、`workspaceName`、`phase`、`serverTime`。点击状态卡片重试 `GET /workspace/status`。

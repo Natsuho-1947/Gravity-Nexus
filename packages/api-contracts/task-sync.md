@@ -1,0 +1,157 @@
+# Task Sync API — Revision-Aware Synchronization
+# 任务同步 API — 版本感知同步
+
+Contract version: **0.3** — design finalized, backend/client implementation in progress (D-021 step ②, see `docs/SYNC_AND_AUDIT_SPEC.md`).
+契约版本：**0.3** — 设计定稿，后端/客户端实施中（D-021 第②步，见 `docs/SYNC_AND_AUDIT_SPEC.md`）。
+
+Supersedes the v0.2.2 "full replacement, last-write-wins" semantics of `POST /agent/tasks` (now deprecated, see §Legacy endpoint).
+取代 v0.2.2 `POST /agent/tasks` 的「全量替换、后写覆盖」语义（该接口已废弃，见「废弃接口」一节）。
+
+## 1. Principles / 原则
+
+1. **Client-canonical (D-019)**: the GNX client persists workspace records canonically; the backend registry is a mirror the agent reads for context, plus the entry point for agent→client proposals.
+   **客户端权威（D-019）**：GNX 客户端权威持久化工作空间记录；后端登记表是供 Agent 读取上下文的镜像，也是 Agent→客户端 提案的下发入口。
+2. **Offline-first**: local edits are persisted locally before any sync is attempted. Sync failure never blocks or reverts local writes.
+   **离线优先**：本地修改先落盘，再尝试同步。同步失败绝不阻塞或回滚本地写入。
+3. **Revision decides, never timestamps**: an operation applies only when the stored record's `revision` equals the operation's `baseRev`. Clock skew is never a conflict input.
+   **版本判定，绝不用时间戳**：仅当服务端记录的 `revision` 等于操作的 `baseRev` 时才应用。时钟偏差永不参与冲突判定。
+4. **Idempotent delivery**: every operation carries a unique `opId`; the server remembers processed ids and answers duplicates without re-applying. Retries are always safe.
+   **幂等投递**：每个操作携带唯一 `opId`；服务端记住已处理的 id，对重复投递不重复应用。重试永远安全。
+5. **Explicit conflicts**: when revisions do not line up, the server answers `conflict` with the current record. Clients surface this to the user (keep local / use incoming / merge / decide later) — never silently overwrite (SYNC_AND_AUDIT_SPEC §3).
+   **显式冲突**：版本对不上时服务端返回 `conflict` 及当前记录。客户端必须交由用户处理（保留本地/采用远端/手动合并/稍后处理）——绝不静默覆盖（SYNC_AND_AUDIT_SPEC 第 3 节）。
+
+## 2. Task record / 任务记录
+
+Every task in the registry carries provenance fields alongside user data. Canonical shape (unknown-field-tolerant):
+登记表中每条任务在业务字段外携带来源字段。权威结构（宽容未知字段）：
+
+```json
+{
+  "id": "p-1",
+  "name": "…", "desc": "…", "color": "#B8860B",
+  "startDate": "2026-11-24", "endDate": "2026-12-05",
+  "byAgent": false, "cc": ["王总"], "ccSent": ["王总"], "hidden": false,
+  "revision": 3,
+  "origin": "user",
+  "lastModifiedBy": "user",
+  "updatedAt": "2026-11-29T12:00:00.000Z",
+  "deleted": false
+}
+```
+
+- `revision`: integer ≥ 1, +1 on every accepted change. The only conflict-resolution input.
+  整数 ≥ 1，每次被接受的变更 +1。唯一的冲突判定依据。
+- `origin`: who created the record — `user | agent | system`. Distinct from `lastModifiedBy` (who changed it last): a user-created schedule rescheduled by the agent keeps `origin: "user"`.
+  记录创建者。区别于 `lastModifiedBy`（最后修改者）：用户建的日程被 Agent 改期，`origin` 仍为 `"user"`。
+- `deleted`: tombstone flag. Deleted records stay in the registry as tombstones so other devices can detect "deleted remotely" conflicts; pruned by the retention policy (SYNC_AND_AUDIT_SPEC step ⑥).
+  墓碑标记。删除的记录以墓碑形式留在登记表中，让其他设备能检测「远端已删除」冲突；由留存策略清理（SYNC_AND_AUDIT_SPEC 第⑥步）。
+- `updatedAt`: display only. `byAgent`/`cc`/`ccSent`/`hidden`: business fields, synced as data.
+  仅用于展示。`byAgent`/`cc`/`ccSent`/`hidden` 为业务字段，按数据同步。
+
+## 3. Registry state / 登记表状态
+
+- `registryRev`: monotonic integer, +1 on every accepted operation. Persisted with the registry; never reset.
+  单调递增整数，每次接受的操�作 +1。随登记表落盘，绝不重置。
+- `syncedAt`: ISO timestamp of the last accepted change (display only).
+  最近一次接受变更的时间戳（仅展示）。
+- `processedOpIds`: bounded set of recently processed operation ids (idempotency window, last 500; older duplicates simply re-apply if their `baseRev` still matches — harmless because revision checks make re-application a no-op conflict).
+  最近已处理操作 id 的有界集合（幂等窗口，最近 500 条；更早的重复 id 若 `baseRev` 仍匹配则重放也无害——版本检查使其成为无效果的冲突）。
+
+## 4. `POST /agent/tasks/ops` — submit operations / 提交操作
+
+Requires Bearer auth. Body limit 64KB. 需 Bearer 鉴权，请求体上限 64KB。
+
+Request / 请求:
+```json
+{
+  "deviceId": "4f0e…",
+  "ops": [
+    { "opId": "9a1b…", "opType": "upsert", "entityId": "p-1",
+      "baseRev": 2, "newRev": 3, "actor": "user",
+      "createdAt": "2026-11-29T12:00:00.000Z",
+      "payload": { "id": "p-1", "name": "…", "revision": 3, "origin": "user", "…": "…" } },
+    { "opId": "8c2d…", "opType": "delete", "entityId": "p-2",
+      "baseRev": 5, "newRev": 6, "actor": "user",
+      "createdAt": "2026-11-29T12:01:00.000Z", "payload": null }
+  ]
+}
+```
+
+Per-op validation and outcome / 逐条校验与结果:
+
+| Condition / 条件 | Result / 结果 |
+|---|---|
+| `opId` already processed / 已处理过 | `duplicate` — no re-apply / 不重复应用 |
+| Malformed op (bad `opType`, missing `entityId`/`opId`/`baseRev`) / 结构非法 | `invalid` — skipped, batch continues / 跳过，其余照常 |
+| `upsert`, no stored record, `baseRev == 0` / 无记录且 baseRev 为 0 | `applied` — record created with `newRev` / 以 newRev 创建 |
+| `upsert`, stored `revision == baseRev` / 记录版本等于 baseRev | `applied` — record replaced, `revision := newRev` / 替换记录，版本置为 newRev |
+| `upsert`, stored `revision != baseRev` / 版本不匹配 | `conflict` — response carries `currentRev` + `currentRecord` / 返回当前版本与当前记录 |
+| `delete`, stored `revision == baseRev` | `applied` — tombstone with `revision := newRev`, `deleted: true` / 置墓碑 |
+| `delete`, stored `revision != baseRev` | `conflict` |
+
+`payload` is the complete task record for `upsert` (including its provenance fields); `null`/omitted for `delete`. The server stores it as-is after revision bookkeeping — it is a mirror, not a validator (D-019).
+`payload` 为 `upsert` 的完整任务记录（含来源字段）；`delete` 时为 `null` 或省略。版本记账后服务端原样存储——它是镜像，不做业务校验（D-019）。
+
+Response `200` — one result per op, same order:
+```json
+{
+  "results": [
+    { "opId": "9a1b…", "status": "applied", "entityId": "p-1", "revision": 3 },
+    { "opId": "8c2d…", "status": "conflict", "entityId": "p-2", "revision": 7,
+      "currentRecord": { "id": "p-2", "revision": 7, "…": "…" } }
+  ],
+  "registryRev": 42
+}
+```
+
+Errors: `401 UNAUTHORIZED`, `405 METHOD_NOT_ALLOWED`, `413 BODY_TOO_LARGE`. An empty `ops` array is valid and returns an empty `results` array (useful as a cheap `registryRev` poll).
+错误：`401`、`405`、`413`。空 `ops` 数组合法，返回空 `results`（可当作廉价的 `registryRev` 轮询）。
+
+## 5. `GET /agent/tasks` — read the registry / 读取登记表
+
+Requires Bearer auth. 需 Bearer 鉴权。
+
+Response `200`:
+```json
+{
+  "tasks": [ { "id": "p-1", "revision": 3, "deleted": false, "…": "…" } ],
+  "registryRev": 42,
+  "syncedAt": "2026-11-29T12:01:00.000Z"
+}
+```
+
+Includes tombstones (`deleted: true`) so clients can detect remote deletions during down-sync. `registryRev` lets a client skip processing when nothing changed remotely.
+包含墓碑（`deleted: true`），让客户端在下行同步时能发现远端删除。`registryRev` 让客户端在远端无变化时跳过处理。
+
+## 6. Legacy endpoint / 废弃接口
+
+`POST /agent/tasks` (v0.2.2 full replacement) is **deprecated as of contract 0.3**. During the transition it keeps working: the whole list is replaced, every record gets `revision: 1` (or keeps its existing revision if provided), `deleted: false`, and `registryRev` increments once. It will be removed after the HarmonyOS client ships `/ops`; the macOS client must not build on it.
+`POST /agent/tasks`（v0.2.2 全量替换）**自契约 0.3 起废弃**。过渡期保持可用：整表替换，每条记录 `revision: 1`（若携带则保留），`deleted: false`，`registryRev` 加一。HarmonyOS 客户端切换到 `/ops` 后移除；macOS 客户端不得基于它开发。
+
+## 7. Client algorithm / 客户端算法
+
+Up-sync (outbox drain) / 上行（发件箱投递）:
+1. Every local mutation appends an op (with fresh `opId`, `baseRev` = pre-change revision, `newRev` = post-change revision) to a persistent local outbox. Offline-safe by construction.
+   每次本地修改向持久化发件箱追加一条操作（新 `opId`、`baseRev`=改前版本、`newRev`=改后版本）。天然离线安全。
+2. Drain: `POST /agent/tasks/ops` with the pending batch. Remove ops answered `applied`/`duplicate` from the outbox. Mark the entity **conflicted** on `conflict` and keep the op quarantined until the user resolves (step ③ UI: keep local / use incoming / merge / decide later).
+   投递：批量提交待发操作。`applied`/`duplicate` 的操作出队。`conflict` 的操作隔离保留，实体标记为冲突态，等用户处理（第③步 UI：保留本地/采用远端/合并/稍后处理）。
+
+Down-sync (agent→client, D-019: client persists canonically) / 下行（Agent→客户端，客户端权威入库）:
+1. On app start (and before exposing agent-assigned work), `GET /agent/tasks`; compare `registryRev` to the last seen value to skip unchanged pulls.
+   应用启动时（以及展示 Agent 分配的工作前）拉取；对比上次见到的 `registryRev`，无变化则跳过。
+2. Per task / 逐条合并:
+   - No local record → import as-is (`origin: "agent"` records become locally canonical; tombstones are ignored).
+     本地无记录 → 原样导入（`origin: "agent"` 的记录自此成为本地权威；墓碑忽略）。
+   - Local `revision` ≥ remote, or pending local ops exist → keep local; the pending op will reconcile via up-sync.
+     本地版本 ≥ 远端、或发件箱有该实体的待发操作 → 保留本地，待发操作会在上行时对账。
+   - Remote `revision` > local, no pending ops → take remote (record + audit locally).
+     远端版本更高且无待发操作 → 采用远端（入库并记审计）。
+   - Remote is a tombstone of a record the client still holds → treat as a deletion proposal, surface for user confirmation.
+     远端是本地仍持有记录的墓碑 → 视为删除提案，交用户确认。
+3. User direct edits always outrank unapproved agent proposals on conflicting fields (SYNC_AND_AUDIT_SPEC §4).
+     冲突字段上，用户的直接编辑始终优先于未批准的 Agent 提案（SYNC_AND_AUDIT_SPEC 第 4 节）。
+
+## 8. Sync states / 同步状态
+
+Per entity: `synced` (outbox empty, no conflict) | `pending` (ops queued or in flight) | `conflicted` (needs user resolution). Persisted locally; surfaced as UI badges (step ③).
+每实体三态：`synced`（发件箱空、无冲突）| `pending`（已入队或投递中）| `conflicted`（待用户处理）。本地持久化，第③步以 UI 徽标呈现。
