@@ -20,8 +20,14 @@ export struct CalendarPage {
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
-  @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片缩放原点）
+  @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片起飞/回落点）
   @State tapY: number = 0;
+  @State cardCX: number = 0; // 卡片中心坐标（vp，动画驱动）
+  @State cardCY: number = 0;
+  @State cardScale: number = 1;
+  private pageW: number = -1; // 页面尺寸（vp，openDay 时测量；-1 = 测量失败）
+  private pageH: number = -1;
+  private closeTimer: number = -1; // 关闭动画计时器句柄
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -177,16 +183,7 @@ export struct CalendarPage {
     .justifyContent(FlexAlign.Center)
     .onClick((event: ClickEvent) => {
       if (day > 0) {
-        try {
-          const ui = this.getUIContext();
-          const rect = ui.getComponentUtils().getRectangleById('calRoot');
-          this.tapX = ui.px2vp(event.windowX - rect.windowOffset.x);
-          this.tapY = ui.px2vp(event.windowY - rect.windowOffset.y);
-        } catch (err) {
-          this.tapX = 0;
-          this.tapY = 0;
-        }
-        this.selectedDate = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
+        this.openDay(event, day);
       }
     })
   }
@@ -209,6 +206,60 @@ export struct CalendarPage {
     return this.selectedDate === formatDate(new Date());
   }
 
+  // 打开当日详情：卡片从点选日期格起飞（初始在点击处缩小态），挂载后动画飞至页面中心放大
+  private openDay(event: ClickEvent, day: number): void {
+    if (this.closeTimer >= 0) {
+      clearTimeout(this.closeTimer);
+      this.closeTimer = -1;
+    }
+    try {
+      const ui = this.getUIContext();
+      const rect = ui.getComponentUtils().getRectangleById('calRoot');
+      this.pageW = ui.px2vp(rect.size.width);
+      this.pageH = ui.px2vp(rect.size.height);
+      this.tapX = ui.px2vp(event.windowX - rect.windowOffset.x);
+      this.tapY = ui.px2vp(event.windowY - rect.windowOffset.y);
+    } catch (err) {
+      this.pageW = -1;
+      this.pageH = -1;
+      this.tapX = 0;
+      this.tapY = 0;
+    }
+    this.cardCX = this.tapX;
+    this.cardCY = this.tapY;
+    this.cardScale = 0.35;
+    const date: string = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
+    this.selectedDate = date;
+    // 等首帧渲染出缩小态后再起飞，避免动画被跳过
+    setTimeout(() => {
+      if (this.selectedDate === date && this.closeTimer < 0) {
+        this.getUIContext().animateTo({ duration: 250, curve: Curve.Smooth }, () => {
+          if (this.pageW > 0) {
+            this.cardCX = this.pageW / 2;
+            this.cardCY = this.pageH / 2;
+          }
+          this.cardScale = 1;
+        });
+      }
+    }, 30);
+  }
+
+  // 关闭当日详情：卡片缩回点选的日期格，动画结束后卸载
+  private closeDay(): void {
+    if (this.selectedDate === '' || this.closeTimer >= 0) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 250, curve: Curve.Smooth }, () => {
+      this.cardCX = this.tapX;
+      this.cardCY = this.tapY;
+      this.cardScale = 0.35;
+    });
+    this.closeTimer = setTimeout(() => {
+      this.closeTimer = -1;
+      this.selectedDate = '';
+    }, 260);
+  }
+
   // 当日详情浮层：毛玻璃暗层淡入 + 卡片从点选日期位置放大浮现
   // 注：①不用 bindContentCover —— 模态层内 backdropBlur 采样不到底下页面（实测无毛玻璃）
   //    ②不要给卡片包全屏 wrapper —— 会拦截 scrim 的空白点击；
@@ -223,16 +274,13 @@ export struct CalendarPage {
         .backdropBlur(20)
         .transition(TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.Smooth }))
         .onClick(() => {
-          this.selectedDate = '';
+          this.closeDay();
         })
 
       this.dayCard()
     }
     .width('100%')
     .height('100%')
-    .transition(TransitionEffect.scale({ x: 0.5, y: 0.5, centerX: this.tapX, centerY: this.tapY })
-      .combine(TransitionEffect.OPACITY)
-      .animation({ duration: 250, curve: Curve.Smooth }))
   }
 
   // 当日详情卡片（毛玻璃）
@@ -264,7 +312,7 @@ export struct CalendarPage {
           .borderRadius(13)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .onClick(() => {
-            this.selectedDate = '';
+            this.closeDay();
           })
         }
         .width('100%')
@@ -340,6 +388,9 @@ export struct CalendarPage {
       .backdropBlur(30)
       .borderWidth(0.5)
       .borderColor($r('app.color.gnx_glass_border'))
+      .markAnchor({ x: '50%', y: '50%' })
+      .position({ x: this.cardCX, y: this.cardCY })
+      .scale({ x: this.cardScale, y: this.cardScale })
   }
 
   // 叠在日历上的项目路线条段：横跨起始日到结束日的列
