@@ -59,11 +59,30 @@ export class ActivityEvent {
   }
 }
 
+// D-021③：冲突记录——服务端判冲突（edit）或远端墓碑到达（delete）时生成，
+// localJson/remoteJson 为冲突双方快照，用户四选一后消除。
+export class ConflictItem {
+  entityId: string = '';
+  kind: string = ''; // 'edit' | 'delete'
+  localJson: string = ''; // 冲突时的本地快照
+  remoteJson: string = ''; // 远端 currentRecord / 墓碑快照
+  createdAt: string = '';
+
+  constructor(entityId: string, kind: string, localJson: string, remoteJson: string, createdAt: string) {
+    this.entityId = entityId;
+    this.kind = kind;
+    this.localJson = localJson;
+    this.remoteJson = remoteJson;
+    this.createdAt = createdAt;
+  }
+}
+
 export class SyncStore {
   private static readonly OUTBOX_KEY = 'gnx_outbox';
   private static readonly ACTIVITY_KEY = 'gnx_activity';
   private static readonly DEVICE_KEY = 'gnx_device_id';
   private static readonly REGISTRY_REV_KEY = 'gnx_last_registry_rev';
+  private static readonly CONFLICTS_KEY = 'gnx_conflicts';
   private static readonly ACTIVITY_CAP = 500; // 环形上限，防无限增长
 
   static init(): void {
@@ -71,6 +90,7 @@ export class SyncStore {
     PersistentStorage.persistProp<string>(SyncStore.ACTIVITY_KEY, '');
     PersistentStorage.persistProp<string>(SyncStore.DEVICE_KEY, '');
     PersistentStorage.persistProp<number>(SyncStore.REGISTRY_REV_KEY, -1);
+    PersistentStorage.persistProp<string>(SyncStore.CONFLICTS_KEY, '');
     if (SyncStore.deviceId() === '') {
       AppStorage.setOrCreate<string>(SyncStore.DEVICE_KEY, util.generateRandomUUID(true));
     }
@@ -152,5 +172,53 @@ export class SyncStore {
 
   static setLastSeenRegistryRev(rev: number): void {
     AppStorage.setOrCreate<number>(SyncStore.REGISTRY_REV_KEY, rev);
+  }
+
+  // ---- D-021③：冲突列表 ----
+
+  static conflicts(): ConflictItem[] {
+    const text: string | undefined = AppStorage.get<string>(SyncStore.CONFLICTS_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    return JSON.parse(text) as ConflictItem[];
+  }
+
+  // 同实体去重：新冲突覆盖旧记录，避免重复投递/重复下行时列表膨胀
+  static addOrReplaceConflict(item: ConflictItem): void {
+    const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== item.entityId);
+    list.push(item);
+    AppStorage.setOrCreate<string>(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
+  }
+
+  static removeConflict(entityId: string): void {
+    const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== entityId);
+    AppStorage.setOrCreate<string>(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
+  }
+
+  static conflictFor(entityId: string): ConflictItem | null {
+    for (const c of SyncStore.conflicts()) {
+      if (c.entityId === entityId) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  // 该实体是否存在任何 Outbox 条目（含冲突隔离态）——下行遇墓碑时判断是否需要生成冲突
+  static hasOutboxFor(entityId: string): boolean {
+    for (const e of SyncStore.outbox()) {
+      if (e.entityId === entityId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 移除某实体全部冲突隔离条目（解决冲突时清理，被解决动作取代）
+  static removeConflictedEntriesFor(entityId: string): void {
+    const list: OutboxEntry[] = SyncStore.outbox()
+      .filter((e: OutboxEntry) => !(e.conflicted && e.entityId === entityId));
+    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 }

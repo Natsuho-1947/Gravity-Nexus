@@ -7,7 +7,7 @@
  */
 
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
-import { OutboxEntry, ActivityEvent, SyncStore } from './Sync';
+import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
 
 // D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
 class SyncOp {
@@ -189,7 +189,9 @@ export class ProjectStore {
     ProjectStore.drainOutbox();
   }
 
-  // D-021：修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写
+  // D-021：修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写。
+  // 冲突感知：该实体存在未决冲突时，本地修改基于远端版本 rebase（保留本地=用户主动编辑即表态），
+  // 旧冲突与隔离条目一并清除。
   static updateOne(id: string, actor: string, mutate: (p: Project) => void): void {
     const list: Project[] = ProjectStore.load();
     for (const p of list) {
@@ -202,19 +204,27 @@ export class ProjectStore {
       if (changed.length === 0) {
         return;
       }
-      const baseRev: number = p.revision;
+      const conflict: ConflictItem | null = SyncStore.conflictFor(id);
+      let baseRev: number = p.revision;
+      if (conflict !== null) {
+        baseRev = ProjectStore.remoteRevOf(conflict);
+      }
       p.revision = baseRev + 1;
       p.lastModifiedBy = actor;
       p.updatedAt = new Date().toISOString();
       AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
       ProjectStore.enqueueOp(p, 'upsert', baseRev, p.revision, actor);
       ProjectStore.recordEvent(actor, 'update', p, changed);
+      if (conflict !== null) {
+        SyncStore.removeConflictedEntriesFor(id);
+        SyncStore.removeConflict(id);
+      }
       ProjectStore.drainOutbox();
       return;
     }
   }
 
-  // D-021：删除实体——墓碑操作入 Outbox、记审计
+  // D-021：删除实体——墓碑操作入 Outbox、记审计（冲突感知：rebase 到远端版本，远端已删则顺带清冲突）
   static deleteOne(id: string, actor: string): void {
     const list: Project[] = ProjectStore.load();
     let target: Project | undefined = undefined;
@@ -229,10 +239,18 @@ export class ProjectStore {
     if (target === undefined) {
       return;
     }
-    const baseRev: number = target.revision;
+    const conflict: ConflictItem | null = SyncStore.conflictFor(id);
+    let baseRev: number = target.revision;
+    if (conflict !== null) {
+      baseRev = ProjectStore.remoteRevOf(conflict);
+    }
     AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(rest));
     ProjectStore.enqueueOp(target, 'delete', baseRev, baseRev + 1, actor);
     ProjectStore.recordEvent(actor, 'delete', target, []);
+    if (conflict !== null) {
+      SyncStore.removeConflictedEntriesFor(id);
+      SyncStore.removeConflict(id);
+    }
     ProjectStore.drainOutbox();
   }
 
@@ -266,6 +284,18 @@ export class ProjectStore {
       for (const r of results) {
         if (r.status === 'conflict') {
           conflicts.push(r.opId);
+          // D-021③：捕获冲突双方快照供冲突 UI 呈现（本地=该操作的 payload；delete 冲突则本地为空）
+          let localSnap: string = '';
+          for (const e of pending) {
+            if (e.opId === r.opId) {
+              localSnap = e.opType === 'upsert' ? e.payload : '';
+              break;
+            }
+          }
+          const remoteSnap: string = r.currentRecord !== null && r.currentRecord !== undefined
+            ? JSON.stringify(r.currentRecord) : '';
+          SyncStore.addOrReplaceConflict(new ConflictItem(r.entityId, 'edit', localSnap, remoteSnap,
+            new Date().toISOString()));
         } else {
           done.push(r.opId);
         }
@@ -298,15 +328,21 @@ export class ProjectStore {
       let changed: boolean = false;
       const remotes = reg.tasks instanceof Array ? reg.tasks : [];
       for (const r of remotes) {
-        if (r.deleted) {
-          continue; // 墓碑：本地记录保留，第③步呈现后由用户裁决
-        }
         let local: Project | undefined = undefined;
         for (const p of list) {
           if (p.id === r.id) {
             local = p;
             break;
           }
+        }
+        if (r.deleted) {
+          // D-021③：远端墓碑 + 本地记录仍在 + 无在途操作 → 删除冲突，交冲突 UI 裁决
+          // （有自己的删除在途时不算冲突，投递路径会正常处理）
+          if (local !== undefined && !SyncStore.hasOutboxFor(r.id)) {
+            SyncStore.addOrReplaceConflict(new ConflictItem(r.id, 'delete', JSON.stringify(local),
+              JSON.stringify(r), new Date().toISOString()));
+          }
+          continue;
         }
         if (local === undefined) {
           const imported: Project = ProjectStore.fromRemote(r);
@@ -327,6 +363,90 @@ export class ProjectStore {
       SyncStore.setLastSeenRegistryRev(reg.registryRev);
     }).catch(() => {
     });
+  }
+
+  // D-021③：解决冲突——保留本地。本地版本基于远端 revision rebase 后重放：
+  // 本地记录存在 → upsert 重放；本地已删除 → 删除意图保留，重放删除。
+  static resolveKeepLocal(entityId: string): void {
+    const conflict: ConflictItem | null = SyncStore.conflictFor(entityId);
+    if (conflict === null) {
+      return;
+    }
+    const remoteRev: number = ProjectStore.remoteRevOf(conflict);
+    const list: Project[] = ProjectStore.load();
+    let local: Project | undefined = undefined;
+    for (const p of list) {
+      if (p.id === entityId) {
+        local = p;
+        break;
+      }
+    }
+    if (local !== undefined) {
+      local.revision = remoteRev + 1;
+      local.lastModifiedBy = 'user';
+      local.updatedAt = new Date().toISOString();
+      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ProjectStore.enqueueOp(local, 'upsert', remoteRev, remoteRev + 1, 'user');
+      ProjectStore.recordEvent('user', 'sync', local, []);
+    } else {
+      ProjectStore.enqueueDeleteOp(entityId, remoteRev, remoteRev + 1, 'user');
+    }
+    SyncStore.removeConflictedEntriesFor(entityId);
+    SyncStore.removeConflict(entityId);
+    ProjectStore.drainOutbox();
+  }
+
+  // D-021③：解决冲突——采用远端。远端删除 → 本地同步删除（远端即权威，无需再发操作）；
+  // 远端有记录 → 覆盖本地（存在则替换字段，不存在则导入）。旧冲突与隔离条目清除。
+  static resolveTakeRemote(entityId: string): void {
+    const conflict: ConflictItem | null = SyncStore.conflictFor(entityId);
+    if (conflict === null) {
+      return;
+    }
+    const list: Project[] = ProjectStore.load();
+    let local: Project | undefined = undefined;
+    for (const p of list) {
+      if (p.id === entityId) {
+        local = p;
+        break;
+      }
+    }
+    const remote: RemoteTaskRecord | null = conflict.remoteJson !== ''
+      ? JSON.parse(conflict.remoteJson) as RemoteTaskRecord : null;
+    if (remote === null || remote.deleted) {
+      if (local !== undefined) {
+        const rest: Project[] = list.filter((p: Project) => p.id !== entityId);
+        AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(rest));
+        ProjectStore.recordEvent('user', 'delete', local, []);
+      }
+    } else if (local !== undefined) {
+      ProjectStore.applyRemote(local, remote);
+      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ProjectStore.recordEvent(remote.lastModifiedBy !== '' ? remote.lastModifiedBy : remote.origin,
+        'sync', local, []);
+    } else {
+      const imported: Project = ProjectStore.fromRemote(remote);
+      list.push(imported);
+      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ProjectStore.recordEvent(remote.origin !== '' ? remote.origin : 'agent', 'create', imported, []);
+    }
+    SyncStore.removeConflictedEntriesFor(entityId);
+    SyncStore.removeConflict(entityId);
+  }
+
+  // 冲突记录里的远端 revision（快照缺失时返回 0，rebase 退化为普通新建路径）
+  private static remoteRevOf(conflict: ConflictItem): number {
+    if (conflict.remoteJson === '') {
+      return 0;
+    }
+    const remote: RemoteTaskRecord = JSON.parse(conflict.remoteJson) as RemoteTaskRecord;
+    return remote.revision > 0 ? remote.revision : 0;
+  }
+
+  // 无本地实体时入队删除操作（保留本地=重放删除意图）
+  private static enqueueDeleteOp(entityId: string, baseRev: number, newRev: number, actor: string): void {
+    SyncStore.enqueue(new OutboxEntry(SyncStore.newId(), entityId, 'delete', baseRev, newRev,
+      '', actor, new Date().toISOString()));
   }
 
   // 远端记录 → 本地实体（显式字段拷贝，不引入 deleted 等远端专有字段）

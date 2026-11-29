@@ -1,6 +1,8 @@
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
+import { ConflictItem } from '../model/Sync';
+import { RemoteTaskRecord } from '../net/AgentClient';
 
 @Component
 export struct ProjectsPage {
@@ -14,6 +16,8 @@ export struct ProjectsPage {
   @State newEnd: string = '';
   @State expandedId: string = ''; // 展开设置的项目卡
   @State ccPickerId: string = ''; // 正在打开抄送下拉的项目
+  @State conflictPanelOpen: boolean = false; // D-021③：冲突处理面板
+  @StorageLink('gnx_conflicts') conflictsJson: string = ''; // 冲突列表（drain/downSync 异步写入，联动横幅）
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -24,6 +28,90 @@ export struct ProjectsPage {
 
   private refresh(): void {
     this.projects = ProjectStore.load();
+  }
+
+  // D-021③：从联动状态派生冲突列表（读 this.conflictsJson 保证依赖追踪）
+  private conflictList(): ConflictItem[] {
+    if (this.conflictsJson === '') {
+      return [];
+    }
+    const parsed: ConflictItem[] = JSON.parse(this.conflictsJson);
+    return parsed;
+  }
+
+  private conflictForEntity(id: string): ConflictItem | null {
+    for (const c of this.conflictList()) {
+      if (c.entityId === id) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  // 冲突涉及的本地当前记录（可能已被用户继续编辑，展示以当前为准）
+  private currentLocal(entityId: string): Project | null {
+    for (const p of this.projects) {
+      if (p.id === entityId) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  private conflictTitle(c: ConflictItem): string {
+    const local: Project | null = this.currentLocal(c.entityId);
+    if (local !== null) {
+      return local.name;
+    }
+    if (c.localJson !== '') {
+      const snap: Project = JSON.parse(c.localJson) as Project;
+      return snap.name;
+    }
+    if (c.remoteJson !== '') {
+      const r: RemoteTaskRecord = JSON.parse(c.remoteJson) as RemoteTaskRecord;
+      return r.name;
+    }
+    return c.entityId;
+  }
+
+  private conflictKindLabel(c: ConflictItem): string {
+    if (c.kind === 'delete') {
+      return '远端已删除，本地仍有记录';
+    }
+    if (c.remoteJson === '') {
+      return '本地与远端版本不一致';
+    }
+    const r: RemoteTaskRecord = JSON.parse(c.remoteJson) as RemoteTaskRecord;
+    return r.deleted ? '本地与远端删除状态不一致' : '本地与远端版本不一致';
+  }
+
+  // 四选一：保留本地（rebase 重放）
+  private resolveKeep(c: ConflictItem): void {
+    ProjectStore.resolveKeepLocal(c.entityId);
+    this.refresh();
+    if (this.conflictList().length === 0) {
+      this.conflictPanelOpen = false;
+    }
+  }
+
+  // 四选一：采用远端（覆盖/删除本地）
+  private resolveTake(c: ConflictItem): void {
+    ProjectStore.resolveTakeRemote(c.entityId);
+    this.refresh();
+    if (this.conflictList().length === 0) {
+      this.conflictPanelOpen = false;
+    }
+  }
+
+  // 四选一：手动合并——展开本地卡片直接编辑，保存时走冲突感知 rebase（保留本地语义）
+  private resolveMerge(c: ConflictItem): void {
+    this.conflictPanelOpen = false;
+    this.expandedId = c.entityId;
+  }
+
+  // 四选一：稍后处理
+  private resolveLater(): void {
+    this.conflictPanelOpen = false;
   }
 
   // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计）
@@ -199,6 +287,14 @@ export struct ProjectsPage {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
+            if (this.conflictForEntity(p.id) !== null) {
+              Text('冲突')
+                .fontSize(9)
+                .fontColor('#FF3B30')
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            }
             if (p.byAgent) {
               Text('Agent 分配')
                 .fontSize(9)
@@ -279,6 +375,14 @@ export struct ProjectsPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
+          if (this.conflictForEntity(p.id) !== null) {
+            Text('冲突')
+              .fontSize(9)
+              .fontColor('#FF3B30')
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }
           if (p.byAgent) {
             Text('Agent 分配')
               .fontSize(9)
@@ -510,6 +614,223 @@ export struct ProjectsPage {
     .width('100%')
   }
 
+  // D-021③：单条冲突卡——本地 vs 远端并排对比 + 四选一
+  @Builder
+  conflictCard(c: ConflictItem) {
+    GlassCard() {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+            .fontSize(14)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text(this.conflictTitle(c))
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+
+        Text(this.conflictKindLabel(c))
+          .fontSize(10)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+
+        // 本地版本
+        this.conflictSide(c, true)
+        // 远端版本
+        this.conflictSide(c, false)
+
+        Row({ space: 8 }) {
+          Row() {
+            Text('保留本地')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_accent'))
+          .layoutWeight(1)
+          .onClick(() => this.resolveKeep(c))
+
+          Row() {
+            Text('采用远端')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .layoutWeight(1)
+          .onClick(() => this.resolveTake(c))
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          if (this.currentLocal(c.entityId) !== null) {
+            Row() {
+              Text('手动合并')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .layoutWeight(1)
+            .onClick(() => this.resolveMerge(c))
+          }
+          Row() {
+            Text('稍后处理')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .layoutWeight(1)
+          .onClick(() => this.resolveLater())
+        }
+        .width('100%')
+      }
+      .width('100%')
+    }
+  }
+
+  // 冲突单侧展示：本地=当前记录（无则快照，再无则"已删除"）；远端=快照（墓碑则"已删除"）
+  @Builder
+  conflictSide(c: ConflictItem, isLocal: boolean) {
+    Column({ space: 4 }) {
+      Text(isLocal ? '本地版本' : '远端版本')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+
+      if (isLocal) {
+        this.localSideBody(c)
+      } else {
+        this.remoteSideBody(c)
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(10)
+    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  localSideBody(c: ConflictItem) {
+    if (this.localExists(c.entityId)) {
+      Text(this.localField(c.entityId, 'name'))
+        .fontSize(12)
+        .fontColor($r('app.color.gnx_text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.localField(c.entityId, 'desc') === '' ? '（无内容）' : this.localField(c.entityId, 'desc'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.localField(c.entityId, 'dates'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+    } else if (c.localJson !== '') {
+      Text('本地已删除（此为删除前快照）')
+        .fontSize(11)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .width('100%')
+      Text(this.conflictTitle(c))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+    } else {
+      Text('本地已删除')
+        .fontSize(11)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .width('100%')
+    }
+  }
+
+  // 本地当前记录是否存在 / 取字段（避免在 UI 里用非空断言）
+  private localExists(entityId: string): boolean {
+    return this.currentLocal(entityId) !== null;
+  }
+
+  private localField(entityId: string, field: string): string {
+    const p: Project | null = this.currentLocal(entityId);
+    if (p === null) {
+      return '';
+    }
+    if (field === 'name') {
+      return p.name;
+    }
+    if (field === 'desc') {
+      return p.desc;
+    }
+    return formatShort(p.startDate) + ' – ' + formatShort(p.endDate);
+  }
+
+  @Builder
+  remoteSideBody(c: ConflictItem) {
+    if (c.remoteJson !== '') {
+      Text(this.remoteField(c, 'name'))
+        .fontSize(12)
+        .fontColor($r('app.color.gnx_text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.remoteField(c, 'desc') === '' ? '（无内容）' : this.remoteField(c, 'desc'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.remoteField(c, 'dates'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+    } else {
+      Text('远端记录不可用')
+        .fontSize(11)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .width('100%')
+    }
+  }
+
+  // 远端字段取值（墓碑或缺失字段的容错展示）
+  private remoteField(c: ConflictItem, field: string): string {
+    if (c.remoteJson === '') {
+      return '';
+    }
+    const r: RemoteTaskRecord = JSON.parse(c.remoteJson) as RemoteTaskRecord;
+    if (r.deleted) {
+      return field === 'name' ? '（远端已删除此任务）' : '';
+    }
+    if (field === 'name') {
+      return r.name === '' ? '（未命名）' : r.name;
+    }
+    if (field === 'desc') {
+      return r.desc;
+    }
+    return formatShort(r.startDate) + ' – ' + formatShort(r.endDate);
+  }
+
   @Builder
   addForm() {
     GlassCard() {
@@ -658,9 +979,39 @@ export struct ProjectsPage {
         this.addForm()
       }
 
+      // D-021③：冲突横幅——有未决冲突时始终可见，点击展开处理面板
+      // （onClick 挂内部 Row：自定义组件不能链式 onClick）
+      if (this.conflictList().length > 0) {
+        GlassCard() {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(15)
+              .fontColor([$r('app.color.gnx_accent')])
+            Text(this.conflictList().length + ' 条同步冲突待处理')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .layoutWeight(1)
+            Text(this.conflictPanelOpen ? '收起' : '处理')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .width('100%')
+          .onClick(() => {
+            this.conflictPanelOpen = !this.conflictPanelOpen;
+          })
+        }
+      }
+
+      if (this.conflictPanelOpen) {
+        ForEach(this.conflictList(), (c: ConflictItem) => {
+          this.conflictCard(c)
+        }, (c: ConflictItem) => c.entityId + '-' + c.kind)
+      }
+
       ForEach(this.projects, (p: Project) => {
         this.projectCard(p)
-      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id))
+      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null))
 
       if (this.projects.length === 0 && !this.showForm) {
         Text('暂无项目，点右上角 + 新建')
