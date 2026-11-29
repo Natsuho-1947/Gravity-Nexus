@@ -8,8 +8,8 @@ Gravity Nexus（GNX，引枢）是一个由用户拥有的个人工作空间，�
 
 ## Project status / 项目状态
 
-This repository contains the initial product definition, architecture principles, agent operating rules, implementation roadmap, and curated project knowledge. It is a planning baseline, not yet a runnable application.  
-本仓库包含初始产品定义、架构原则、Agent 行为规则、实施路线图和经过整理的项目知识。目前它仍是规划基线，尚不是可运行的应用程序。
+This repository is a multi-platform monorepo. The HarmonyOS 7 client lives in `harmonyos7/`, the macOS client is developed independently in `mac/`, and shared backend services, product specifications, and project knowledge remain at the repository root.  
+本仓库采用多平台 monorepo 结构。HarmonyOS 7 客户端位于 `harmonyos7/`，macOS 客户端在 `mac/` 中独立开发，共享后端服务、产品规范和项目知识则保留在仓库根目录。
 
 ## Core principle / 核心原则
 
@@ -37,6 +37,14 @@ GNX 是工作空间数据的权威来源。Agent 通过明确授权、限定权�
 - [Curated chat history index / 精选讨论记录索引](knowledge/CHAT_HISTORY.md)
 - [AI contributor instructions / AI 协作者规则](AGENTS.md)
 - [DevEco Code project skill / DevEco Code 项目技能](.deveco/skills/gnx-context/SKILL.md)
+
+## Platform projects / 平台工程
+
+- [HarmonyOS 7 client / HarmonyOS 7 客户端](harmonyos7/README.md)
+- [macOS client / macOS 客户端](mac/README.md)
+
+Each platform owns its application code and build configuration. Shared APIs, data contracts, product decisions, and architecture documents are maintained at the repository root.  
+每个平台独立维护自己的应用代码与构建配置。共享 API、数据契约、产品决策和架构文档统一在仓库根目录维护。
 
 ## Initial technology direction / 初步技术方向
 

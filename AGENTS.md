@@ -114,5 +114,5 @@ These instructions apply to every AI coding agent and human contributor working 
 ## Current project stage
 ## 当前项目阶段
 
-This repository is a planning baseline. Do not invent an existing app, backend, database, deployment, or tested device integration. The first target is a HarmonyOS client for MateBook Fold S, with HarmonyOS tablet compatibility as a parallel design requirement.  
-当前仓库仍处于规划基线阶段。不得虚构已经存在的应用、后端、数据库、部署环境或经过测试的设备集成。首要目标是面向 MateBook Fold S 的 HarmonyOS 客户端，同时将 HarmonyOS 平板兼容性作为并行设计要求。
+This repository is a multi-platform monorepo. The HarmonyOS 7 application and its build configuration belong under `harmonyos7/`; the macOS application belongs under `mac/`. Shared backend services, API contracts, product specifications, and knowledge stay at the repository root unless a later confirmed architecture decision changes that boundary.  
+本仓库采用多平台 monorepo。HarmonyOS 7 应用及其构建配置统一放在 `harmonyos7/`；macOS 应用放在 `mac/`。共享后端服务、API 契约、产品规范和知识库保留在仓库根目录，除非后续有明确确认的架构决策调整这一边界。

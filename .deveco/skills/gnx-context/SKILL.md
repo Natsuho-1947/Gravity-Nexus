@@ -47,8 +47,12 @@ Its central principle is: **The user owns the workspace. Agents are collaborator
 
 ## Architecture direction / 架构方向
 
-- HarmonyOS client: ArkTS + ArkUI, Fold S first, HarmonyOS tablets also supported.  
-  HarmonyOS 客户端：采用 ArkTS + ArkUI，优先支持 Fold S，同时兼容 HarmonyOS 平板。
+- HarmonyOS 7 client: ArkTS + ArkUI, maintained under `harmonyos7/`; Fold S first, HarmonyOS tablets also supported.  
+  HarmonyOS 7 客户端：采用 ArkTS + ArkUI，工程位于 `harmonyos7/`；优先支持 Fold S，同时兼容 HarmonyOS 平板。
+- macOS client: maintained independently under `mac/`; coordinate through shared product specs and API contracts.  
+  macOS 客户端：在 `mac/` 中独立维护，通过共享产品规范和 API 契约进行协作。
+- Shared backend and documentation remain at repository root.  
+  共享后端和文档保留在仓库根目录。
 - Backend: Node.js modular monolith initially; REST and optional real-time events.  
   后端：初期采用 Node.js 模块化单体架构，提供 REST API，并按需支持实时事件。
 - PostgreSQL is the intended canonical workspace database; SQLite may support local prototypes/cache.  
