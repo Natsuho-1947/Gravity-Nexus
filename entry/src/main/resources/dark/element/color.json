@@ -79,6 +79,14 @@
     {
       "name": "gnx_scrim",
       "value": "#121C1C1E"
+    },
+    {
+      "name": "gnx_calendar_fade_solid",
+      "value": "#E6232325"
+    },
+    {
+      "name": "gnx_calendar_fade_clear",
+      "value": "#00232325"
     }
   ]
 }

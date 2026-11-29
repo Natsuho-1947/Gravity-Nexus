@@ -1,4 +1,3 @@
-import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 
@@ -8,10 +7,16 @@ class WeekRow {
   endDay: number = 0;
 }
 
+// 月份带中的一项（Swiper 里的一页）
+class MonthItem {
+  year: number = 0;
+  month: number = 0; // 1-12
+}
+
 @Component
 export struct CalendarPage {
-  @State displayYear: number = 2026;
-  @State displayMonth: number = 11; // 1-12
+  @State viewYear: number = 2026; // 浏览中的月份（拨动后头部显示）
+  @State viewMonth: number = 11; // 1-12
   @State showPlan: boolean = true;
   @State questExpanded: boolean = true;
   @State questExpandedId: string = ''; // 任务栏中展开详情的任务
@@ -26,6 +31,11 @@ export struct CalendarPage {
   private pageH: number = -1;
   private readonly CARD_W: number = 340; // 当日详情卡固定尺寸，缩放原点按此换算
   private readonly CARD_H: number = 380;
+  private months: MonthItem[] = []; // 月份带：今日 ±monthSpan 个月，居中为今日所在月
+  private swiperController: SwiperController = new SwiperController();
+  private readonly monthSpan: number = 12;
+  private readonly centerIndex: number = 12; // 今日所在月在月份带中的索引
+  private readonly peekMargin: number = 90; // 上下露出相邻月的高度（vp）
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -35,49 +45,45 @@ export struct CalendarPage {
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
     const now: Date = new Date();
-    this.displayYear = now.getFullYear();
-    this.displayMonth = now.getMonth() + 1;
+    this.viewYear = now.getFullYear();
+    this.viewMonth = now.getMonth() + 1;
+    this.months = [];
+    for (let off = -this.monthSpan; off <= this.monthSpan; off++) {
+      const d: Date = new Date(now.getFullYear(), now.getMonth() + off, 1);
+      const mi: MonthItem = new MonthItem();
+      mi.year = d.getFullYear();
+      mi.month = d.getMonth() + 1;
+      this.months.push(mi);
+    }
   }
 
-  private daysInMonth(): number {
-    return new Date(this.displayYear, this.displayMonth, 0).getDate();
+  private daysInMonth(y: number, m: number): number {
+    return new Date(y, m, 0).getDate();
   }
 
   // 周一为首列时，月初的空白数
-  private leadingBlanks(): number {
-    const wd: number = new Date(this.displayYear, this.displayMonth - 1, 1).getDay(); // 0=周日
+  private leadingBlanks(y: number, m: number): number {
+    const wd: number = new Date(y, m - 1, 1).getDay(); // 0=周日
     return (wd + 6) % 7;
   }
 
-  private isToday(day: number): boolean {
+  private isToday(y: number, m: number, day: number): boolean {
     const now: Date = new Date();
-    return now.getFullYear() === this.displayYear
-      && (now.getMonth() + 1) === this.displayMonth
+    return now.getFullYear() === y
+      && (now.getMonth() + 1) === m
       && now.getDate() === day;
   }
 
-  private monthLabel(): string {
-    return this.displayYear + ' 年 ' + this.displayMonth + ' 月';
+  // 浏览月是否为今日所在月（决定「返回今日」按钮显隐）
+  private isViewingToday(): boolean {
+    const now: Date = new Date();
+    return this.viewYear === now.getFullYear() && this.viewMonth === now.getMonth() + 1;
   }
 
-  private shiftMonth(delta: number): void {
-    let m: number = this.displayMonth + delta;
-    let y: number = this.displayYear;
-    if (m < 1) {
-      m = 12;
-      y--;
-    } else if (m > 12) {
-      m = 1;
-      y++;
-    }
-    this.displayMonth = m;
-    this.displayYear = y;
-  }
-
-  // 逐周拆分当月日期，0 表示空白
-  private weeks(): WeekRow[] {
-    const dim: number = this.daysInMonth();
-    const lead: number = this.leadingBlanks();
+  // 逐周拆分某月日期，0 表示空白
+  private weeks(y: number, m: number): WeekRow[] {
+    const dim: number = this.daysInMonth(y, m);
+    const lead: number = this.leadingBlanks(y, m);
     const total: number = lead + dim;
     const weekCount: number = Math.ceil(total / 7);
     const rows: WeekRow[] = [];
@@ -99,90 +105,91 @@ export struct CalendarPage {
     return rows;
   }
 
-  // 项目与展示月是否有交集
-  private inMonth(p: Project): boolean {
+  // 项目与某月是否有交集
+  private inMonth(p: Project, y: number, m: number): boolean {
     const start: Date = parseDate(p.startDate);
     const end: Date = parseDate(p.endDate);
-    const monthStart: Date = new Date(this.displayYear, this.displayMonth - 1, 1);
-    const monthEnd: Date = new Date(this.displayYear, this.displayMonth, 0, 23, 59, 59);
+    const monthStart: Date = new Date(y, m - 1, 1);
+    const monthEnd: Date = new Date(y, m, 0, 23, 59, 59);
     return start.getTime() <= monthEnd.getTime() && end.getTime() >= monthStart.getTime();
   }
 
-  // 当月展示的项目（隐藏的不上路线图）
-  private monthProjects(): Project[] {
-    return this.projects.filter((p: Project) => this.inMonth(p) && !p.hidden);
+  // 某月展示的项目（隐藏的不上路线图）
+  private monthProjects(y: number, m: number): Project[] {
+    return this.projects.filter((p: Project) => this.inMonth(p, y, m) && !p.hidden);
   }
 
-  // 项目条在展示月的起始日（跨月钳制到 1 号）
-  private barStartDay(p: Project): number {
+  // 项目条在某月的起始日（跨月钳制到 1 号）
+  private barStartDay(p: Project, y: number, m: number): number {
     const d: Date = parseDate(p.startDate);
-    if (d.getFullYear() < this.displayYear
-      || (d.getFullYear() === this.displayYear && d.getMonth() + 1 < this.displayMonth)) {
+    if (d.getFullYear() < y
+      || (d.getFullYear() === y && d.getMonth() + 1 < m)) {
       return 1;
     }
     return d.getDate();
   }
 
-  // 项目条在展示月的结束日（跨月钳制到月末）
-  private barEndDay(p: Project): number {
+  // 项目条在某月的结束日（跨月钳制到月末）
+  private barEndDay(p: Project, y: number, m: number): number {
     const d: Date = parseDate(p.endDate);
-    const dim: number = this.daysInMonth();
-    if (d.getFullYear() > this.displayYear
-      || (d.getFullYear() === this.displayYear && d.getMonth() + 1 > this.displayMonth)) {
+    const dim: number = this.daysInMonth(y, m);
+    if (d.getFullYear() > y
+      || (d.getFullYear() === y && d.getMonth() + 1 > m)) {
       return dim;
     }
     return Math.min(d.getDate(), dim);
   }
 
   // 某天在周行中的列索引（0-6）
-  private colOfDay(day: number): number {
-    return (this.leadingBlanks() + day - 1) % 7;
+  private colOfDay(day: number, y: number, m: number): number {
+    return (this.leadingBlanks(y, m) + day - 1) % 7;
   }
 
-  private intersects(p: Project, row: WeekRow): boolean {
-    return row.startDay > 0 && this.barStartDay(p) <= row.endDay && this.barEndDay(p) >= row.startDay;
+  private intersects(p: Project, row: WeekRow, y: number, m: number): boolean {
+    return row.startDay > 0 && this.barStartDay(p, y, m) <= row.endDay && this.barEndDay(p, y, m) >= row.startDay;
   }
 
-  private segStart(p: Project, row: WeekRow): number {
-    return Math.max(this.barStartDay(p), row.startDay);
+  private segStart(p: Project, row: WeekRow, y: number, m: number): number {
+    return Math.max(this.barStartDay(p, y, m), row.startDay);
   }
 
-  private segEnd(p: Project, row: WeekRow): number {
-    return Math.min(this.barEndDay(p), row.endDay);
+  private segEnd(p: Project, row: WeekRow, y: number, m: number): number {
+    return Math.min(this.barEndDay(p, y, m), row.endDay);
   }
 
   // 条段左端在周行内的偏移（百分比）
-  private segLeftPct(p: Project, row: WeekRow): string {
-    return (this.colOfDay(this.segStart(p, row)) / 7 * 100).toFixed(2) + '%';
+  private segLeftPct(p: Project, row: WeekRow, y: number, m: number): string {
+    return (this.colOfDay(this.segStart(p, row, y, m), y, m) / 7 * 100).toFixed(2) + '%';
   }
 
   // 条段横跨的列宽（百分比）
-  private segWidthPct(p: Project, row: WeekRow): string {
-    const cols: number = this.colOfDay(this.segEnd(p, row)) - this.colOfDay(this.segStart(p, row)) + 1;
+  private segWidthPct(p: Project, row: WeekRow, y: number, m: number): string {
+    const cols: number = this.colOfDay(this.segEnd(p, row, y, m), y, m)
+      - this.colOfDay(this.segStart(p, row, y, m), y, m) + 1;
     return (cols / 7 * 100).toFixed(2) + '%';
   }
 
   @Builder
-  dayCell(day: number) {
+  dayCell(y: number, m: number, day: number) {
     Column() {
       if (day > 0) {
         Text(String(day))
           .fontSize(13)
-          .fontColor(this.isToday(day) ? Color.White : $r('app.color.gnx_text_primary'))
+          .fontColor(this.isToday(y, m, day) ? Color.White : $r('app.color.gnx_text_primary'))
           .width(30)
           .height(30)
           .textAlign(TextAlign.Center)
           .borderRadius(15)
-          .backgroundColor(this.isToday(day) ? $r('app.color.gnx_accent') : Color.Transparent)
+          .backgroundColor(this.isToday(y, m, day) ? $r('app.color.gnx_accent') : Color.Transparent)
       }
     }
-    .id('calDay' + day)
+    .id('calDay-' + y + '-' + m + '-' + day)
     .layoutWeight(1)
     .height(34)
     .justifyContent(FlexAlign.Center)
     .onClick(() => {
       if (day > 0) {
-        this.openDay(day);
+        this.openDay(y, m, day);
       }
     })
   }
@@ -207,12 +214,12 @@ export struct CalendarPage {
 
   // 打开当日详情：直接量日期格与页面根的位置算出缩放原点（全部走 componentUtils 的 px 坐标，
   // 自洽换算，避免 ClickEvent 坐标单位与 componentUtils 不一致导致的原点偏移）
-  private openDay(day: number): void {
+  private openDay(y: number, m: number, day: number): void {
     try {
       const ui = this.getUIContext();
       const utils = ui.getComponentUtils();
       const root = utils.getRectangleById('calRoot');
-      const cell = utils.getRectangleById('calDay' + day);
+      const cell = utils.getRectangleById('calDay-' + y + '-' + m + '-' + day);
       this.pageW = ui.px2vp(root.size.width);
       this.pageH = ui.px2vp(root.size.height);
       this.tapX = ui.px2vp(cell.windowOffset.x + cell.size.width / 2 - root.windowOffset.x);
@@ -223,7 +230,7 @@ export struct CalendarPage {
       this.tapX = 0;
       this.tapY = 0;
     }
-    this.selectedDate = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
+    this.selectedDate = formatDate(new Date(y, m - 1, day));
   }
 
   // 关闭当日详情：transition 反向缩回日期格
@@ -386,13 +393,13 @@ export struct CalendarPage {
 
   // 叠在日历上的项目路线条段：横跨起始日到结束日的列
   @Builder
-  planSegment(p: Project, row: WeekRow) {
+  planSegment(p: Project, row: WeekRow, y: number, m: number) {
     Row() {
       Column()
-        .width(this.segLeftPct(p, row))
+        .width(this.segLeftPct(p, row, y, m))
         .height('100%')
       Row() {
-        if (this.barStartDay(p) >= row.startDay) {
+        if (this.barStartDay(p, y, m) >= row.startDay) {
           Text(p.name)
             .fontSize(8)
             .fontColor(Color.White)
@@ -402,7 +409,7 @@ export struct CalendarPage {
             .width('100%')
         }
       }
-      .width(this.segWidthPct(p, row))
+      .width(this.segWidthPct(p, row, y, m))
       .height(12)
       .borderRadius(3)
       .backgroundColor(p.color)
@@ -413,22 +420,45 @@ export struct CalendarPage {
   }
 
   @Builder
-  weekBlock(row: WeekRow) {
+  weekBlock(y: number, m: number, row: WeekRow) {
     Column({ space: 2 }) {
       Row() {
         ForEach(row.days, (day: number) => {
-          this.dayCell(day)
-        }, (day: number, idx: number) => this.displayMonth + '-' + idx + '-' + day)
+          this.dayCell(y, m, day)
+        }, (day: number, idx: number) => y + '-' + m + '-' + idx + '-' + day)
       }
       .width('100%')
 
       if (this.showPlan) {
-        ForEach(this.monthProjects(), (p: Project) => {
-          if (this.intersects(p, row)) {
-            this.planSegment(p, row)
+        ForEach(this.monthProjects(y, m), (p: Project) => {
+          if (this.intersects(p, row, y, m)) {
+            this.planSegment(p, row, y, m)
           }
-        }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color + '-' + this.displayYear + '-' + this.displayMonth + '-' + row.startDay)
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color + '-' + y + '-' + m + '-' + row.startDay)
       }
+    }
+    .width('100%')
+  }
+
+  // 月份带中的一页：周标题 + 逐周日期与计划条
+  @Builder
+  monthItem(mi: MonthItem) {
+    Column() {
+      Row() {
+        ForEach(this.weekLabels, (label: string) => {
+          Text(label)
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+        }, (label: string) => label)
+      }
+      .width('100%')
+      .margin({ bottom: 4 })
+
+      ForEach(this.weeks(mi.year, mi.month), (row: WeekRow) => {
+        this.weekBlock(mi.year, mi.month, row)
+      }, (row: WeekRow) => mi.year + '-' + mi.month + '-r' + row.startDay)
     }
     .width('100%')
   }
@@ -923,8 +953,7 @@ export struct CalendarPage {
   build() {
     Stack() {
       Row() {
-      Scroll() {
-        Column({ space: 14 }) {
+        Column() {
           Row({ space: 12 }) {
             Text('日历')
               .fontSize(28)
@@ -948,85 +977,135 @@ export struct CalendarPage {
           .width('100%')
           .margin({ top: 28, bottom: 8 })
 
-          GlassCard() {
-            Column({ space: 8 }) {
-              Row() {
-                Text(this.monthLabel())
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                Blank()
-                Row({ space: 4 }) {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.chevron_left'))
-                      .fontSize(14)
-                      .fontColor([$r('app.color.gnx_text_secondary')])
-                  }
-                  .width(26)
-                  .height(26)
-                  .justifyContent(FlexAlign.Center)
-                  .borderRadius(13)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                  .onClick(() => this.shiftMonth(-1))
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.chevron_right'))
-                      .fontSize(14)
-                      .fontColor([$r('app.color.gnx_text_secondary')])
-                  }
-                  .width(26)
-                  .height(26)
-                  .justifyContent(FlexAlign.Center)
-                  .borderRadius(13)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                  .onClick(() => this.shiftMonth(1))
+          // 月历卡（内联玻璃样式，填充剩余高度；月份带可上下拨动）
+          Column() {
+            Row() {
+              Text(this.viewYear + ' 年 ' + this.viewMonth + ' 月')
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_text_primary'))
+              Blank()
+              if (!this.isViewingToday()) {
+                Row() {
+                  Text('返回今日')
+                    .fontSize(10)
+                    .fontColor($r('app.color.gnx_accent'))
                 }
+                .padding({ left: 10, right: 10 })
+                .height(26)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(13)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .onClick(() => {
+                  this.swiperController.changeIndex(this.centerIndex, true);
+                })
               }
-              .width('100%')
-
               Row() {
-                ForEach(this.weekLabels, (label: string) => {
-                  Text(label)
-                    .fontSize(11)
-                    .fontColor($r('app.color.gnx_text_tertiary'))
-                    .layoutWeight(1)
-                    .textAlign(TextAlign.Center)
-                }, (label: string) => label)
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(14)
+                  .fontColor([$r('app.color.gnx_text_secondary')])
               }
-              .width('100%')
-
-              ForEach(this.weeks(), (row: WeekRow) => {
-                this.weekBlock(row)
-              }, (row: WeekRow) => this.displayYear + '-' + this.displayMonth + '-r' + row.startDay)
+              .width(26)
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(13)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                this.swiperController.showPrevious();
+              })
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(14)
+                  .fontColor([$r('app.color.gnx_text_secondary')])
+              }
+              .width(26)
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(13)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                this.swiperController.showNext();
+              })
             }
             .width('100%')
-            .padding(16)
+            .margin({ bottom: 10 })
+
+            // 月份带：垂直 Swiper，上下露出相邻月（prevMargin/nextMargin），边缘渐隐
+            Stack({ alignContent: Alignment.TopStart }) {
+              Swiper(this.swiperController) {
+                ForEach(this.months, (mi: MonthItem) => {
+                  this.monthItem(mi)
+                }, (mi: MonthItem) => mi.year + '-' + mi.month)
+              }
+              .vertical(true)
+              .index(this.centerIndex)
+              .loop(false)
+              .indicator(false)
+              .duration(300)
+              .prevMargin(this.peekMargin)
+              .nextMargin(this.peekMargin)
+              .width('100%')
+              .height('100%')
+              .onChange((idx: number) => {
+                this.viewYear = this.months[idx].year;
+                this.viewMonth = this.months[idx].month;
+              })
+
+              // 顶缘渐隐：盖住露出的上一月尾部
+              Column()
+                .width('100%')
+                .height(this.peekMargin + 10)
+                .linearGradient({
+                  angle: 180,
+                  colors: [[$r('app.color.gnx_calendar_fade_solid'), 0], [$r('app.color.gnx_calendar_fade_clear'), 1]]
+                })
+                .hitTestBehavior(HitTestMode.None)
+
+              // 底缘渐隐：盖住露出的下一月头部
+              Column()
+                .width('100%')
+                .height(this.peekMargin + 10)
+                .linearGradient({
+                  angle: 180,
+                  colors: [[$r('app.color.gnx_calendar_fade_clear'), 0], [$r('app.color.gnx_calendar_fade_solid'), 1]]
+                })
+                .hitTestBehavior(HitTestMode.None)
+                .position({ x: 0, y: '100%' })
+                .markAnchor({ x: 0, y: '100%' })
+            }
+            .width('100%')
+            .layoutWeight(1)
           }
+          .width('100%')
+          .layoutWeight(1)
+          .padding(16)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_glass_surface'))
+          .backdropBlur(8)
+          .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+          .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
         }
         .width('100%')
-        .alignItems(HorizontalAlign.Center)
-        .padding({ left: 24, right: 24, bottom: 24 })
-      }
-      .layoutWeight(1)
-      .height('100%')
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-
-      Divider()
-        .vertical(true)
+        .layoutWeight(1)
         .height('100%')
-        .color($r('app.color.gnx_separator'))
+        .padding({ left: 24, right: 24, bottom: 24 })
 
-      this.questPanel()
+        Divider()
+          .vertical(true)
+          .height('100%')
+          .color($r('app.color.gnx_separator'))
+
+        this.questPanel()
+      }
+      .width('100%')
+      .height('100%')
+
+      if (this.selectedDate !== '') {
+        this.dayOverlay()
+      }
     }
+    .id('calRoot')
     .width('100%')
     .height('100%')
-
-    if (this.selectedDate !== '') {
-      this.dayOverlay()
-    }
-  }
-  .id('calRoot')
-  .width('100%')
-  .height('100%')
   }
 }
