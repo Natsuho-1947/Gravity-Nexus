@@ -210,7 +210,9 @@ export struct CalendarPage {
   }
 
   // 当日详情浮层：毛玻璃暗层淡入 + 卡片从点选日期位置放大浮现
-  // 注：不用 bindContentCover —— 模态层内 backdropBlur 采样不到底下页面（实测无毛玻璃）
+  // 注：①不用 bindContentCover —— 模态层内 backdropBlur 采样不到底下页面（实测无毛玻璃）
+  //    ②不要给卡片包全屏 wrapper —— 会拦截 scrim 的空白点击；
+  //      卡片与 scrim 为兄弟节点：点卡片只测卡片（不透传），点空白落 scrim 关闭
   @Builder
   dayOverlay() {
     Stack() {
@@ -224,17 +226,13 @@ export struct CalendarPage {
           this.selectedDate = '';
         })
 
-      Stack() {
-        this.dayCard()
-      }
-      .width('100%')
-      .height('100%')
-      .transition(TransitionEffect.scale({ x: 0.5, y: 0.5, centerX: this.tapX, centerY: this.tapY })
-        .combine(TransitionEffect.OPACITY)
-        .animation({ duration: 250, curve: Curve.Smooth }))
+      this.dayCard()
     }
     .width('100%')
     .height('100%')
+    .transition(TransitionEffect.scale({ x: 0.5, y: 0.5, centerX: this.tapX, centerY: this.tapY })
+      .combine(TransitionEffect.OPACITY)
+      .animation({ duration: 250, curve: Curve.Smooth }))
   }
 
   // 当日详情卡片（毛玻璃）
@@ -342,7 +340,6 @@ export struct CalendarPage {
       .backdropBlur(30)
       .borderWidth(0.5)
       .borderColor($r('app.color.gnx_glass_border'))
-      .hitTestBehavior(HitTestMode.Block)
   }
 
   // 叠在日历上的项目路线条段：横跨起始日到结束日的列
