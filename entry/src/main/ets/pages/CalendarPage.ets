@@ -20,6 +20,8 @@ export struct CalendarPage {
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
+  @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片缩放原点）
+  @State tapY: number = 0;
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -173,8 +175,17 @@ export struct CalendarPage {
     .layoutWeight(1)
     .height(34)
     .justifyContent(FlexAlign.Center)
-    .onClick(() => {
+    .onClick((event: ClickEvent) => {
       if (day > 0) {
+        try {
+          const ui = this.getUIContext();
+          const rect = ui.getComponentUtils().getRectangleById('calRoot');
+          this.tapX = ui.px2vp(event.windowX - rect.windowOffset.x);
+          this.tapY = ui.px2vp(event.windowY - rect.windowOffset.y);
+        } catch (err) {
+          this.tapX = 0;
+          this.tapY = 0;
+        }
         this.selectedDate = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
       }
     })
@@ -198,20 +209,38 @@ export struct CalendarPage {
     return this.selectedDate === formatDate(new Date());
   }
 
-  // 全屏模态：当日项目清单（毛玻璃卡居中，点背景或关闭按钮收起）
+  // 当日详情浮层：毛玻璃暗层淡入 + 卡片从点选日期位置放大浮现
+  // 注：不用 bindContentCover —— 模态层内 backdropBlur 采样不到底下页面（实测无毛玻璃）
   @Builder
-  dayCover() {
+  dayOverlay() {
     Stack() {
       Column()
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.gnx_scrim'))
         .backdropBlur(20)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.Smooth }))
         .onClick(() => {
           this.selectedDate = '';
         })
 
-      Column() {
+      Stack() {
+        this.dayCard()
+      }
+      .width('100%')
+      .height('100%')
+      .transition(TransitionEffect.scale({ x: 0.5, y: 0.5, centerX: this.tapX, centerY: this.tapY })
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 250, curve: Curve.Smooth }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // 当日详情卡片（毛玻璃）
+  @Builder
+  dayCard() {
+    Column() {
         Row({ space: 8 }) {
           Text(this.dayTitle())
             .fontSize(16)
@@ -314,9 +343,6 @@ export struct CalendarPage {
       .borderWidth(0.5)
       .borderColor($r('app.color.gnx_glass_border'))
       .hitTestBehavior(HitTestMode.Block)
-    }
-    .width('100%')
-    .height('100%')
   }
 
   // 叠在日历上的项目路线条段：横跨起始日到结束日的列
@@ -856,7 +882,8 @@ export struct CalendarPage {
   }
 
   build() {
-    Row() {
+    Stack() {
+      Row() {
       Scroll() {
         Column({ space: 14 }) {
           Row({ space: 12 }) {
@@ -934,12 +961,6 @@ export struct CalendarPage {
             }
             .width('100%')
             .padding(16)
-            .bindContentCover(this.selectedDate !== '', this.dayCover(), {
-              modalTransition: ModalTransition.ALPHA,
-              onDisappear: () => {
-                this.selectedDate = '';
-              }
-            })
           }
         }
         .width('100%')
@@ -961,5 +982,13 @@ export struct CalendarPage {
     }
     .width('100%')
     .height('100%')
+
+    if (this.selectedDate !== '') {
+      this.dayOverlay()
+    }
+  }
+  .id('calRoot')
+  .width('100%')
+  .height('100%')
   }
 }
