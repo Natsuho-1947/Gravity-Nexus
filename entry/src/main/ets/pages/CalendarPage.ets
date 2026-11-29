@@ -36,6 +36,8 @@ export struct CalendarPage {
   private readonly monthSpan: number = 12;
   private readonly centerIndex: number = 12; // 今日所在月在月份带中的索引
   @State private swiperH: number = 0; // 月份带可视高度（vp），随窗口大小变化
+  @State private pageMoving: boolean = false; // 拖动/翻页动画进行中：隐藏相邻月预览，避免滑动时同一月出现两次
+  private touchStartY: number = -1; // 触摸起点（windowY，vp），位移超阈值才算拖动
 
   // 全屏/大窗口用宽行距大字号；小窗口保持紧凑行距
   private isWide(): boolean {
@@ -86,6 +88,9 @@ export struct CalendarPage {
 
   // 相邻月预览周数：窗口越高露出越多，最多半月（其余靠边缘渐隐不可见），矮窗口退到 0 只看当月
   private previewWeeks(): number {
+    if (this.pageMoving) {
+      return 0;
+    }
     if (this.swiperH <= 0) {
       return 1;
     }
@@ -530,7 +535,7 @@ export struct CalendarPage {
   // 相邻月预览条：ghost 单元格减淡显示（无 calDay id，避免影响当日详情缩放原点测量）
   @Builder
   monthPreview(target: MonthItem, tail: boolean) {
-    Column({ space: 2 }) {
+    Column({ space: this.blockSpace() }) {
       ForEach(this.previewRows(target, tail), (row: WeekRow) => {
         this.weekBlock(target.year, target.month, row, true)
       }, (row: WeekRow) => target.year + '-' + target.month + (tail ? '-t' : '-h') + row.startDay)
@@ -538,6 +543,7 @@ export struct CalendarPage {
     .width('100%')
     .opacity(0.6)
     .margin(tail ? { bottom: this.previewGap() } : { top: this.previewGap() })
+    .transition(TransitionEffect.OPACITY.animation({ duration: 150, curve: Curve.Smooth }))
   }
 
   // 月份带中的一页：上月尾几周 + 当月（逐周日期计划条，星期标题统一置顶在卡片上）+ 下月头几周，整簇垂直居中
@@ -1158,6 +1164,23 @@ export struct CalendarPage {
               .id('calStrip')
               .onAreaChange(() => {
                 this.syncStripHeight();
+              })
+              .onTouch((event: TouchEvent) => {
+                // 位移超阈值才算拖动（点击日期格的轻微抖动不隐藏预览）
+                if (event.type === TouchType.Down) {
+                  this.touchStartY = event.touches[0].windowY;
+                } else if (event.type === TouchType.Move && this.touchStartY >= 0
+                  && Math.abs(event.touches[0].windowY - this.touchStartY) > 8) {
+                  this.pageMoving = true;
+                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                  this.touchStartY = -1;
+                }
+              })
+              .onAnimationStart((_: number, __: number) => {
+                this.pageMoving = true;
+              })
+              .onAnimationEnd((_: number) => {
+                this.pageMoving = false;
               })
               .onChange((idx: number) => {
                 this.viewYear = this.months[idx].year;
