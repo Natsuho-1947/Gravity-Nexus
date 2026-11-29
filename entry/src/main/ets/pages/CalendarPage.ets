@@ -19,6 +19,7 @@ export struct CalendarPage {
   @State ccPickerId: string = ''; // 正在打开抄送下拉的任务
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
+  @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -172,6 +173,150 @@ export struct CalendarPage {
     .layoutWeight(1)
     .height(34)
     .justifyContent(FlexAlign.Center)
+    .onClick(() => {
+      if (day > 0) {
+        this.selectedDate = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
+      }
+    })
+  }
+
+  // 当日详情：点选日期当天的未隐藏项目
+  private dayProjects(): Project[] {
+    const d: string = this.selectedDate;
+    return this.projects.filter((p: Project) => !p.hidden && p.startDate <= d && p.endDate >= d);
+  }
+
+  // '2026-11-29' -> '11 月 29 日 · 周日'
+  private dayTitle(): string {
+    const parts: string[] = this.selectedDate.split('-');
+    const dt: Date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    return Number(parts[1]) + ' 月 ' + Number(parts[2]) + ' 日 · 周'
+      + this.weekLabels[(dt.getDay() + 6) % 7];
+  }
+
+  private selectedIsToday(): boolean {
+    return this.selectedDate === formatDate(new Date());
+  }
+
+  // 全屏模态：当日项目清单（毛玻璃卡居中，点背景或关闭按钮收起）
+  @Builder
+  dayCover() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#66000000')
+        .backdropBlur(20)
+        .onClick(() => {
+          this.selectedDate = '';
+        })
+
+      Column() {
+        Row({ space: 8 }) {
+          Text(this.dayTitle())
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+          if (this.selectedIsToday()) {
+            Text('今日')
+              .fontSize(9)
+              .fontColor(Color.White)
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_accent'))
+          }
+          Blank()
+          Row() {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(13)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(26)
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.selectedDate = '';
+          })
+        }
+        .width('100%')
+
+        Divider()
+          .color($r('app.color.gnx_separator'))
+          .margin({ top: 12, bottom: 4 })
+
+        if (this.dayProjects().length === 0) {
+          Text('当日暂无项目安排')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .margin({ top: 12, bottom: 12 })
+        } else {
+          Scroll() {
+            Column({ space: 12 }) {
+              ForEach(this.dayProjects(), (p: Project) => {
+                Row({ space: 10 }) {
+                  Circle({ width: 10, height: 10 })
+                    .fill(p.color)
+                    .margin({ top: 3 })
+                  Column({ space: 4 }) {
+                    Row({ space: 6 }) {
+                      Text(p.name)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.gnx_text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      if (p.byAgent) {
+                        Text('Agent')
+                          .fontSize(8)
+                          .fontColor($r('app.color.gnx_accent'))
+                      }
+                      if (p.ccSent.length > 0) {
+                        SymbolGlyph($r('sys.symbol.paperplane'))
+                          .fontSize(10)
+                          .fontColor([$r('app.color.gnx_accent')])
+                      }
+                    }
+                    .width('100%')
+                    Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate)
+                      + (p.desc !== '' ? ' · ' + p.desc : ''))
+                      .fontSize(10)
+                      .fontColor($r('app.color.gnx_text_secondary'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              }, (p: Project) => p.id + '-' + p.name + '-' + p.desc + '-' + p.color
+                + '-' + p.startDate + '-' + p.endDate + '-' + p.byAgent + '-' + p.ccSent.join(','))
+            }
+            .width('100%')
+            .padding({ top: 8, bottom: 4 })
+          }
+          .constraintSize({ maxHeight: 320 })
+          .width('100%')
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+        }
+      }
+      .width(340)
+      .padding(16)
+      .borderRadius(16)
+      .backgroundColor($r('app.color.gnx_glass_surface'))
+      .backdropBlur(30)
+      .borderWidth(0.5)
+      .borderColor($r('app.color.gnx_glass_border'))
+      .hitTestBehavior(HitTestMode.Block)
+    }
+    .width('100%')
+    .height('100%')
   }
 
   // 叠在日历上的项目路线条段：横跨起始日到结束日的列
@@ -789,6 +934,12 @@ export struct CalendarPage {
             }
             .width('100%')
             .padding(16)
+            .bindContentCover(this.selectedDate !== '', this.dayCover(), {
+              modalTransition: ModalTransition.DEFAULT,
+              onDisappear: () => {
+                this.selectedDate = '';
+              }
+            })
           }
         }
         .width('100%')
