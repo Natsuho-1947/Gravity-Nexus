@@ -111,3 +111,50 @@ Event payloads (`data:` lines) / 事件负载：
   Provider 超时（20 秒）或抛错时，Hub 依次发出 `error`、`task.update{failed}`、`message.failed`，且只释放一次忙标记。客户端可重新发消息重试；旧尝试不会留下未记录的副作用。
 - Events emitted while no SSE stream is connected are queued and flushed on the next connect, so a reconnecting client does not miss deltas.
   无流连接期间产生的事件会先排队，待下次连接建立后补发，重连的客户端不会丢失增量。
+
+---
+
+## v0.2.1 — Agent task registry / Agent 任务登记
+
+Status: **Working assumption** — the client pushes its full task/project list so the agent knows the user's plan. This is the precursor to Phase 3 "projects persisted in the Hub backend" (ROADMAP); once persistence lands, this contract will be revised.
+状态：**工作假设**——客户端全量推送自己的任务/项目清单，让 Agent 感知用户的工作安排。这是 Phase 3「项目数据落 Hub 后端持久化」的前置；持久化落地后本契约将修订。
+
+Semantics / 语义：
+
+- **Full replacement, last-write-wins.** Every `POST` replaces the entire registry; there is no per-item update. The client fires this on every local save (fire-and-forget; silent failure does not block local writes).
+  **全量替换，后写覆盖。** 每次 `POST` 整体替换登记表，无单条更新。客户端每次本地保存都会触发（fire-and-forget，同步失败静默、不阻塞本地写入）。
+- **In-memory only.** The registry is lost on server restart. Persistence arrives with the Phase 3 backend work.
+  **仅内存存储。** 服务重启即丢失。持久化随 Phase 3 后端工作落地。
+- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `active`, `cc` (string[]), `ccSent` (string[]), `hidden`. The server does not validate or transform fields — it is a registry, not a source of truth (yet).
+  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`active`、`cc`（string[]）、`ccSent`（string[]）、`hidden`。服务端不校验、不转换字段——它是登记表，尚不是权威数据源。
+
+### `POST /agent/tasks` — full-sync tasks / 全量同步任务
+
+Requires Bearer auth. 需 Bearer 鉴权。
+
+Request (body limit 64KB / 请求体上限 64KB):
+```json
+{ "tasks": [ { "id": "p-1", "name": "...", "desc": "", "color": "#B8860B",
+  "startDate": "2026-11-24", "endDate": "2026-12-05", "active": true,
+  "cc": ["王总"], "ccSent": ["王总"], "hidden": false } ] }
+```
+
+Response `200`:
+```json
+{ "ok": true, "count": 3, "syncedAt": "2026-11-28T09:30:00.000Z" }
+```
+
+Errors: `401 UNAUTHORIZED`, `405 METHOD_NOT_ALLOWED`, `413 BODY_TOO_LARGE` (body exceeds 64KB; malformed JSON is tolerated and results in an empty registry / JSON 解析失败按空清单处理).
+错误：`401 UNAUTHORIZED`、`405 METHOD_NOT_ALLOWED`、`413 BODY_TOO_LARGE`（超 64KB；JSON 解析失败按空清单处理）。
+
+### `GET /agent/tasks` — read the synced registry / 读取已同步的登记表
+
+Requires Bearer auth. 需 Bearer 鉴权。
+
+Response `200`:
+```json
+{ "tasks": [ … ], "syncedAt": "2026-11-28T09:30:00.000Z" }
+```
+
+`syncedAt` is `null` if nothing has been synced since server start.
+服务启动后从未同步过则 `syncedAt` 为 `null`。
