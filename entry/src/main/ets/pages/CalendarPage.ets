@@ -176,12 +176,13 @@ export struct CalendarPage {
           .backgroundColor(this.isToday(day) ? $r('app.color.gnx_accent') : Color.Transparent)
       }
     }
+    .id('calDay' + day)
     .layoutWeight(1)
     .height(34)
     .justifyContent(FlexAlign.Center)
-    .onClick((event: ClickEvent) => {
+    .onClick(() => {
       if (day > 0) {
-        this.openDay(event, day);
+        this.openDay(day);
       }
     })
   }
@@ -204,15 +205,18 @@ export struct CalendarPage {
     return this.selectedDate === formatDate(new Date());
   }
 
-  // 打开当日详情：测量点击点与页面尺寸，供卡片 transition 计算缩放原点（钉在日期格上）
-  private openDay(event: ClickEvent, day: number): void {
+  // 打开当日详情：直接量日期格与页面根的位置算出缩放原点（全部走 componentUtils 的 px 坐标，
+  // 自洽换算，避免 ClickEvent 坐标单位与 componentUtils 不一致导致的原点偏移）
+  private openDay(day: number): void {
     try {
       const ui = this.getUIContext();
-      const rect = ui.getComponentUtils().getRectangleById('calRoot');
-      this.pageW = ui.px2vp(rect.size.width);
-      this.pageH = ui.px2vp(rect.size.height);
-      this.tapX = ui.px2vp(event.windowX - rect.windowOffset.x);
-      this.tapY = ui.px2vp(event.windowY - rect.windowOffset.y);
+      const utils = ui.getComponentUtils();
+      const root = utils.getRectangleById('calRoot');
+      const cell = utils.getRectangleById('calDay' + day);
+      this.pageW = ui.px2vp(root.size.width);
+      this.pageH = ui.px2vp(root.size.height);
+      this.tapX = ui.px2vp(cell.windowOffset.x + cell.size.width / 2 - root.windowOffset.x);
+      this.tapY = ui.px2vp(cell.windowOffset.y + cell.size.height / 2 - root.windowOffset.y);
     } catch (err) {
       this.pageW = -1;
       this.pageH = -1;
