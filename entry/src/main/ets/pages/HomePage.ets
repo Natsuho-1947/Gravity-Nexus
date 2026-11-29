@@ -1,19 +1,34 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
+import { Project, ProjectStore, formatDate, formatShort } from '../model/Project';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
 
 @Component
 export struct HomePage {
+  onOpenTab: (tab: number) => void = (_: number) => {
+  }; // 点击卡片跳转到指定侧栏页（由 Index 注入）
   @State connState: number = 0; // 0 connecting / 1 online / 2 offline
   @State statusName: string = '';
   @State statusPhase: string = '';
   @State statusTime: string = '';
+  @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
+  @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
 
   aboutToAppear(): void {
     this.refreshStatus();
+    this.loadProjects();
+  }
+
+  // 首页每次切入都会重建（条件渲染），此时重读最新项目数据保证同步
+  private loadProjects(): void {
+    ProjectStore.ensureSeeded();
+    const today: string = formatDate(new Date());
+    const visible: Project[] = ProjectStore.load().filter((p: Project) => !p.hidden);
+    this.todayProjects = visible.filter((p: Project) => p.startDate <= today && p.endDate >= today);
+    this.openProjects = visible.filter((p: Project) => p.endDate >= today);
   }
 
   private refreshStatus(): void {
@@ -102,6 +117,141 @@ export struct HomePage {
     }
   }
 
+  // 行程条目：色点 + 名称 + 起止日期
+  @Builder
+  scheduleRow(p: Project) {
+    Row({ space: 10 }) {
+      Circle({ width: 10, height: 10 })
+        .fill(p.color)
+      Text(p.name)
+        .fontSize(15)
+        .fontColor($r('app.color.gnx_text_primary'))
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
+        .fontSize(12)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+    }
+    .width('100%')
+    .height(46)
+    .padding({ left: 12, right: 12 })
+    .borderRadius(10)
+    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+  }
+
+  // 今日行程大卡：列出今天的行程，点开跳日历并打开今日详情
+  @Builder
+  scheduleCard() {
+    GlassCard() {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.clock'))
+            .fontSize(22)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text('今日行程')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .layoutWeight(1)
+          Text(this.todayProjects.length > 0 ? this.todayProjects.length + ' 个行程' : '')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .width('100%')
+
+        if (this.todayProjects.length === 0) {
+          Text('暂无日程')
+            .fontSize(14)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width('100%')
+            .padding({ top: 6, bottom: 6 })
+        } else {
+          ForEach(this.todayProjects.slice(0, 4), (p: Project) => {
+            this.scheduleRow(p)
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
+          if (this.todayProjects.length > 4) {
+            Text('还有 ' + (this.todayProjects.length - 4) + ' 个行程未展示')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          }
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .onClick(() => {
+        AppStorage.setOrCreate<string>('gnx_pending_day', formatDate(new Date()));
+        this.onOpenTab(2);
+      })
+    }
+  }
+
+  // 待办大卡：列出尚未结束的任务，点开跳项目页
+  @Builder
+  todoCard() {
+    GlassCard() {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.list_checkmark'))
+            .fontSize(22)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text('待办任务')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .layoutWeight(1)
+          Text(this.openProjects.length > 0 ? this.openProjects.length + ' 个任务' : '')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .width('100%')
+
+        if (this.openProjects.length === 0) {
+          Text('暂无任务')
+            .fontSize(14)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width('100%')
+            .padding({ top: 6, bottom: 6 })
+        } else {
+          ForEach(this.openProjects.slice(0, 4), (p: Project) => {
+            Row({ space: 10 }) {
+              Circle({ width: 10, height: 10 })
+                .fill(p.color)
+              Text(p.name)
+                .fontSize(15)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            .width('100%')
+            .height(46)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color)
+          if (this.openProjects.length > 4) {
+            Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          }
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .onClick(() => {
+        this.onOpenTab(3);
+      })
+    }
+  }
+
   build() {
     Column({ space: 12 }) {
       Text('首页')
@@ -111,27 +261,18 @@ export struct HomePage {
         .width('100%')
         .margin({ top: 28, bottom: 8 })
 
+      this.scheduleCard()
+      this.todoCard()
+
+      // 优先级最低的两个信息位：审批在前、后端状态在后
       Row({ space: 12 }) {
-        Column() {
-          this.statusTile()
-        }
-        .layoutWeight(1)
-
-        Column() {
-          this.infoTile($r('sys.symbol.clock'), '今日日程', '暂无日程')
-        }
-        .layoutWeight(1)
-      }
-      .width('100%')
-
-      Row({ space: 12 }) {
-        Column() {
-          this.infoTile($r('sys.symbol.list_checkmark'), '待办任务', '暂无任务')
-        }
-        .layoutWeight(1)
-
         Column() {
           this.infoTile($r('sys.symbol.seal'), '待审批', '暂无待审批事项')
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.statusTile()
         }
         .layoutWeight(1)
       }

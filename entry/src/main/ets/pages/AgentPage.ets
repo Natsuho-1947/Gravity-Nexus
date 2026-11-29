@@ -1,6 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { http } from '@kit.NetworkKit';
-import { AgentClient, AgentMessage, AgentStreamEvent } from '../net/AgentClient';
+import { AgentClient, AgentMessage, AgentSessionSummary, AgentStreamEvent } from '../net/AgentClient';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -13,19 +13,56 @@ export struct AgentPage {
   @State sessionId: string = '';
   @State providerName: string = '';
   @State errorMsg: string = '';
+  @State sessionsOpen: boolean = false; // 会话列表面板开关
+  @State sessionList: AgentSessionSummary[] = []; // Hub 上的全部会话
   private scroller: Scroller = new Scroller();
   private streamClient: http.HttpRequest | null = null;
   private connecting: boolean = false;
 
   aboutToAppear(): void {
     this.initSession();
+    this.refreshSessions();
   }
 
   aboutToDisappear(): void {
+    this.closeStream();
+  }
+
+  private closeStream(): void {
     if (this.streamClient !== null) {
       this.streamClient.destroy();
       this.streamClient = null;
     }
+  }
+
+  // 拉取 Hub 会话列表（失败静默，保留旧值）
+  private refreshSessions(): void {
+    AgentClient.fetchSessions()
+      .then((list: AgentSessionSummary[]) => {
+        this.sessionList = list;
+      })
+      .catch(() => {
+      });
+  }
+
+  private toggleSessions(): void {
+    this.sessionsOpen = !this.sessionsOpen;
+    if (this.sessionsOpen) {
+      this.refreshSessions();
+    }
+  }
+
+  // 切换会话：关旧流 → 记忆新 id → 拉历史并重开事件流
+  private switchSession(id: string): void {
+    this.sessionsOpen = false;
+    if (id === this.sessionId) {
+      return;
+    }
+    this.closeStream();
+    this.taskState = 'idle';
+    this.errorMsg = '';
+    AppStorage.setOrCreate<string>('gnx_agent_session_id', id);
+    this.connectSession(id);
   }
 
   private initSession(): void {
@@ -55,6 +92,7 @@ export struct AgentPage {
 
   private createNewSession(): void {
     this.errorMsg = '';
+    this.sessionsOpen = false;
     this.connecting = true;
     AgentClient.createSession()
       .then((info) => {
@@ -62,8 +100,10 @@ export struct AgentPage {
         this.sessionId = info.sessionId;
         this.providerName = info.provider;
         this.messages = [];
+        this.taskState = 'idle';
         this.connecting = false;
         this.openStream(info.sessionId);
+        this.refreshSessions();
       })
       .catch((err: Error) => {
         this.connecting = false;
@@ -136,21 +176,66 @@ export struct AgentPage {
       });
   }
 
-  private taskLabel(): string {
-    if (this.taskState === 'queued' || this.taskState === 'running') {
+  private taskStateLabel(state: string): string {
+    if (state === 'queued' || state === 'running') {
       return '处理中…';
     }
-    if (this.taskState === 'failed') {
+    if (state === 'failed') {
       return '失败';
     }
-    if (this.taskState === 'succeeded') {
+    if (state === 'succeeded') {
       return '已完成';
     }
     return '空闲';
   }
 
+  private taskLabel(): string {
+    return this.taskStateLabel(this.taskState);
+  }
+
+  // '2026-11-29T09:00:00.000Z' -> '11.29 17:00'（本地时区）
+  private sessionTimeLabel(iso: string): string {
+    const d: Date = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
+      return iso;
+    }
+    const mm: number = d.getMonth() + 1;
+    const dd: number = d.getDate();
+    const hh: number = d.getHours();
+    const mi: number = d.getMinutes();
+    return (mm < 10 ? '0' + mm : '' + mm) + '.' + (dd < 10 ? '0' + dd : '' + dd)
+      + ' ' + (hh < 10 ? '0' + hh : '' + hh) + ':' + (mi < 10 ? '0' + mi : '' + mi);
+  }
+
   private canSend(): boolean {
     return this.sessionId !== '' && this.taskState !== 'queued' && this.taskState !== 'running';
+  }
+
+  @Builder
+  sessionRow(s: AgentSessionSummary) {
+    Row({ space: 10 }) {
+      SymbolGlyph($r('sys.symbol.message'))
+        .fontSize(14)
+        .fontColor([s.sessionId === this.sessionId ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+      Column({ space: 2 }) {
+        Text(this.sessionTimeLabel(s.createdAt))
+          .fontSize(13)
+          .fontColor($r('app.color.gnx_text_primary'))
+        Text(s.messageCount + ' 条消息 · ' + this.taskStateLabel(s.taskState))
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height(50)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(10)
+    .backgroundColor(s.sessionId === this.sessionId ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .onClick(() => {
+      this.switchSession(s.sessionId);
+    })
   }
 
   @Builder
@@ -204,8 +289,83 @@ export struct AgentPage {
           .fontSize(12)
           .fontColor(this.taskState === 'failed' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
         Blank()
+        Row({ space: 8 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(14)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(26)
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.createNewSession();
+          })
+          Row() {
+            SymbolGlyph($r('sys.symbol.list_bullet'))
+              .fontSize(14)
+              .fontColor([this.sessionsOpen ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+          }
+          .width(26)
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.toggleSessions();
+          })
+        }
       }
       .width('100%')
+
+      // 会话列表面板：列出 Hub 上全部会话，点击切换，当前会话高亮
+      if (this.sessionsOpen) {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('会话列表')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .layoutWeight(1)
+            Text(this.sessionList.length + ' 个会话')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+          }
+          .width('100%')
+
+          if (this.sessionList.length === 0) {
+            Text('暂无会话')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ top: 8, bottom: 8 })
+          } else {
+            Scroll() {
+              Column({ space: 6 }) {
+                ForEach(this.sessionList.slice().reverse(), (s: AgentSessionSummary) => {
+                  this.sessionRow(s)
+                }, (s: AgentSessionSummary) => s.sessionId + '-' + s.messageCount + '-' + s.taskState)
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .constraintSize({ maxHeight: 280 })
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .align(Alignment.Top)
+          }
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(14)
+        .backgroundColor($r('app.color.gnx_glass_surface'))
+        .backdropBlur(8)
+        .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 150, curve: Curve.Smooth }))
+      }
 
       Scroll(this.scroller) {
         Column({ space: 10 }) {

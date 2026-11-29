@@ -113,6 +113,28 @@ export struct ProjectsPage {
     this.refresh();
   }
 
+  // 删除前二次确认，防止误删
+  private confirmRemove(p: Project): void {
+    this.getUIContext().showAlertDialog({
+      title: '删除项目',
+      message: '确定删除「' + p.name + '」吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.removeProject(p.id);
+        }
+      }
+    });
+  }
+
   private addProject(): void {
     if (this.newName.trim() === '' || this.newStart === '' || this.newEnd === '') {
       return;
@@ -489,7 +511,7 @@ export struct ProjectsPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(15)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.removeProject(p.id))
+        .onClick(() => this.confirmRemove(p))
       }
       .width('100%')
     }

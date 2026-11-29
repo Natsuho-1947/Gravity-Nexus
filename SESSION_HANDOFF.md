@@ -1,7 +1,7 @@
 # GNX 会话交接 / Session Handoff
 
-> 更新时间：2026-11-28 21:40 · 交接原因：上下文将满，开新会话续接。
-> Last updated: 2026-11-28 21:40. Reason: context window nearly full; new session should read this file first.
+> 更新时间：2026-11-29 · 交接原因：上下文将满，开新会话续接。
+> Last updated: 2026-11-29. Reason: context window nearly full; new session should read this file first.
 
 ## 1. 当前状态 / Current State
 
@@ -26,6 +26,11 @@
   - 日历任务栏：cc 抄送下拉（联系人勾选，提示「勾选后项目将同步给 TA 的 GNX」）。
   - 后端 v0.2.1-phase2：`POST/GET /agent/tasks`（内存 agentTasks + syncedAt，token 同 8765）。curl 已回归通过。**API_CONTRACT.md 尚未补 /agent/tasks 文档（下次同步一并补）**。
   - ProjectStore.save() 自动同步：AgentClient.syncTasks()（POST /agent/tasks，fire-and-forget 静默失败）。
+- **日历月份条重构 ✅（2026-11-29 白天，用户逐项确认）**：CalendarPage Swiper → 连续 List 月份条（25 个月在同一列表物理排列、每月只渲染一次，滑动全程无隐藏无重复；`List({ space, initialIndex, scroller })` 构造参数 + ListScroller——**本 SDK 无 .space/.initialIndex 属性**，只有构造参数）。停稳吸附居中（onScrollStop → snapToNearest 测 `monthCell-N` 矩形 → `scrollToIndex(i, true, ScrollAlign.CENTER)`，<4vp 视为已居中防循环）；onScrollIndex 实时更新头部年月；返回今日/箭头走 scrollToListIndex；开场 stripReady 透明度门控（首次 onAreaChange 居中后才显示）。月份间细线 Divider + 间距（全屏 48 / 紧凑 16，细线两侧各半）；全屏自适应一揽子（行高 50、字号 17、今日圆 38、周间隔 8、星期标题 15、头部导航按钮 34vp 组间距 10、星期标题 15）。
+- **删除二次确认 ✅（2026-11-29）**：ProjectsPage 与 CalendarPage 任务栏 removeProject 前均弹 `showAlertDialog` 确认（标题含项目名，主键取消/删除，accent 红字）。
+- **首页改版 ✅（2026-11-29，用户确认顺序）**：HomePage 今日行程/待办升级为大卡列表（每次切入从 ProjectStore 重读保证同步；条目行 = 色点+名称+日期/状态，最多 4 条超出提示；跳转：行程卡 → `gnx_pending_day` + 日历页自动开当日详情，待办卡 → 项目页；`onOpenTab` 回调由 Index 注入）。卡片优先级：行程 → 待办 → 审批 → 后端状态（后两者并排底部）。
+- **Agent 会话列表 UI ✅（2026-11-29）**：AgentClient.fetchSessions() 对接 `GET /agent/sessions`；AgentPage 头部新增 plus 新建会话 / list_bullet 会话面板开关；面板列出全部会话（时间倒序、消息数、任务状态、当前高亮），切换 = 关旧 SSE → 拉历史 → 重开流。
+- **D-020 数据边界决策 ✅（2026-11-29，见第 5 节）**：GNX↔OpenClaw 只同步结构化数据，聊天绝对隔离（背景：用户 OpenClaw 已接 QQ）。
 
 ## 2. 待验证 / Awaiting User Verification
 
@@ -77,6 +82,7 @@
   5. 客户端 workspace 地址也是配置项（现在的 baseUrl 硬编码要改）。
   此设计输入待用户确认后写入仓库 SYSTEM_ARCHITECTURE/DECISIONS（仓库同步时处理）。
   **组件划分（用户已确认，2026-11-28）**：两个 GNX 组件 + 一个第三方——① GNX 客户端（移动设备瘦客户端，即当前鸿蒙 App，将来 Mac/Windows 客户端）；② GNX 服务端 Hub（Mac mini，承载 Agent Hub/审批/会话/任务/日历/文件 + Provider 适配器）；③ OpenClaw 第三方不改（不 fork、独立升级），只写适配器对接。工程结构已对应：`backend/` = 服务端，`entry/` = 客户端，最终仓库同样一分为二。离线场景明确放弃（用户确认，类比远程控制）。
+- **D-020 GNX↔OpenClaw 数据边界（2026-11-29 用户确定）**：只同步结构化讯息（项目/任务/日程，走 `/agent/tasks` 类接口双向同步）；**聊天内容绝对隔离**——GNX 会话与 QQ 等其他 OpenClaw 通道的会话各自独立上下文，互不可见。OpenClaw 适配器必须为 GNX 开隔离会话（独立 session/记忆命名空间），结构化数据是唯一交叠点。背景：用户 OpenClaw 已接 QQ，GNX 定位为富客户端第二通道。
 - 包名 `com.gravity.nexus`（用户选定）。
 - UI 风格：Mac 风、双侧边栏导航、毛玻璃卡片；浅色纯白+金、深色黑金；两套主题跟随系统（用户选定）。
 - 图标：功能性图标一律用 HarmonyOS 系统 Symbol 矢量库（主题自适应、零资产）；**GPT 图像生成只用于品牌/插画类资产**。用户曾提议接 GPT API 生成 SVG 图标（更美感的定制图标），暂缓，留作后续可选项。
@@ -107,8 +113,8 @@
 1a. ~~API_CONTRACT 补 /agent/tasks 文档~~ ✅ 已完成（2026-11-29，commit `1774b51`；后随落盘升级为 v0.2.2 节：镜像语义/字段清单/64KB 上限）。
 1c. ~~任务登记表落盘（B 方案）~~ ✅ 已完成（2026-11-29）：`backend/data/tasks.json` 原子写 + 启动恢复 + 回归验证；**架构澄清记为 D-019**（GNX 客户端=主体与权威，后端=卫星：Agent 宿主+可插拔存储节点；A 方案「Hub 权威」被否决）；ROADMAP Phase 3 表述已改为「Agent 分配走 agent→客户端，客户端权威入库」。
 1b. ~~后端崩溃排查~~ ✅ 已闭环（2026-11-29 复核）：根因昨日已修（AGENT_ROUTE_RE 判路由，见第 6 节「已修 bug」），修后 server.log 无复现、uncaughtException 日志器在位，再崩可从 server.log 拿堆栈。
-2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期）、会话列表 UI、Provider 错误分类细化；后端迁移 Mac mini 后写真实 OpenClaw 适配器。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
-3. 日历：甘特条接真实任务数据；月视图点日期查看当日日程（可做）。
+2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期；D-020 边界下审批/委派也只走结构化通道）、Provider 错误分类细化；~~会话列表 UI~~ ✅ 已完成（2026-11-29，见第 1 节）。后端迁移 Mac mini 后写真实 OpenClaw 适配器（**必须按 D-020：GNX 隔离会话/独立记忆命名空间，仅结构化数据交叠**）。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
+3. 日历：~~甘特条接真实任务数据~~ ✅、~~月视图点日期查看当日日程~~ ✅（当日详情浮层 + 首页行程跳转交接）。
 4. 仓库同步：**首次同步已完成（2026-11-28，commit `061d770`，43 个文件）**：docs/ROADMAP.md（新想法池）+ 全部代码（entry/、backend/、tools/、SESSION_HANDOFF、根配置）已推送至 `Natsuho-1947/Gravity-Nexus` main 分支。远端独有文件未动（assets/brand 品牌 logo 素材、knowledge/DISCUSSIONS.md、.deveco skill — 本地快照没有它们，不影响）。**此后每次修改后跑**：`GNX_GITHUB_TOKEN=<write PAT> node tools/github_sync.js "commit msg"`（write PAT 用户已在会话中提供，**只从 env 传，不落盘**）。DECISIONS 需补记 bundle name、UI 方向、终端/联邦新范围等决策（下次同步一并推送）。
 5. 可选：GPT API 生成品牌化 SVG 图标（用户提供 API）。
 6. 可选：设置页支持调节卡片毛玻璃强度（blur + 透明度），用户已提出需求。

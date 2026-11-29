@@ -8,6 +8,18 @@ export interface AgentSessionInfo {
   createdAt: string;
 }
 
+export interface AgentSessionSummary {
+  sessionId: string;
+  provider: string;
+  createdAt: string;
+  messageCount: number;
+  taskState: string;
+}
+
+export interface SessionListPayload {
+  sessions: AgentSessionSummary[];
+}
+
 export interface AgentMessagePayload {
   id: string;
   role: string;
@@ -92,6 +104,14 @@ export class AgentClient {
     return AgentClient.request(http.RequestMethod.POST, '/agent/sessions', '{}')
       .then((text: string) => {
         return JSON.parse(text) as AgentSessionInfo;
+      });
+  }
+
+  static fetchSessions(): Promise<AgentSessionSummary[]> {
+    return AgentClient.request(http.RequestMethod.GET, '/agent/sessions')
+      .then((text: string) => {
+        const payload: SessionListPayload = JSON.parse(text) as SessionListPayload;
+        return payload.sessions;
       });
   }
 

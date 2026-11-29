@@ -339,7 +339,11 @@ struct Index {
         Scroll() {
           Column() {
             if (this.currentTab === 0) {
-              HomePage()
+              HomePage({
+                onOpenTab: (tab: number): void => {
+                  this.currentTab = tab;
+                }
+              })
             } else if (this.currentTab === 1) {
               AgentPage()
             } else if (this.currentTab === 2) {

@@ -7,7 +7,7 @@ class WeekRow {
   endDay: number = 0;
 }
 
-// 月份带中的一项（Swiper 里的一页）
+// 月份带中的一项（List 条带中的一格）
 class MonthItem {
   year: number = 0;
   month: number = 0; // 1-12
@@ -32,12 +32,13 @@ export struct CalendarPage {
   private readonly CARD_W: number = 340; // 当日详情卡固定尺寸，缩放原点按此换算
   private readonly CARD_H: number = 380;
   private months: MonthItem[] = []; // 月份带：今日 ±monthSpan 个月，居中为今日所在月
-  private swiperController: SwiperController = new SwiperController();
+  private listController: ListScroller = new ListScroller();
   private readonly monthSpan: number = 12;
   private readonly centerIndex: number = 12; // 今日所在月在月份带中的索引
+  private viewIndex: number = this.centerIndex; // 当前居中的月份索引（箭头步进/吸附用）
+  private initialCentered: boolean = false; // 首次布局后是否已把今日所在月居中
+  @State private stripReady: boolean = false; // 条带完成初始居中后才显示（遮住无 initialIndex 的开场跳变）
   @State private swiperH: number = 0; // 月份带可视高度（vp），随窗口大小变化
-  @State private pageMoving: boolean = false; // 拖动/翻页动画进行中：隐藏相邻月预览，避免滑动时同一月出现两次
-  private touchStartY: number = -1; // 触摸起点（windowY，vp），位移超阈值才算拖动
 
   // 全屏/大窗口用宽行距大字号；小窗口保持紧凑行距
   private isWide(): boolean {
@@ -45,19 +46,19 @@ export struct CalendarPage {
   }
 
   private dayRowH(): number {
-    return this.isWide() ? 46 : 34;
+    return this.isWide() ? 50 : 34;
   }
 
   private dayFont(): number {
-    return this.isWide() ? 15 : 13;
+    return this.isWide() ? 17 : 13;
   }
 
   private todayDiameter(): number {
-    return this.isWide() ? 36 : 30;
+    return this.isWide() ? 38 : 30;
   }
 
   private blockSpace(): number {
-    return this.isWide() ? 5 : 2;
+    return this.isWide() ? 8 : 2;
   }
 
   private segRowH(): number {
@@ -73,12 +74,27 @@ export struct CalendarPage {
   }
 
   private weekLabelFont(): number {
-    return this.isWide() ? 12 : 11;
+    return this.isWide() ? 15 : 11;
   }
 
-  // 上下月预览与当月的间距：大窗口明显隔开
-  private previewGap(): number {
-    return this.isWide() ? 32 : 12;
+  // 相邻月份的间距：细线两侧各留一半，大窗口明显隔开
+  private stripGap(): number {
+    return this.isWide() ? 48 : 16;
+  }
+
+  // 头部圆形按钮尺寸（返回今日/前后月箭头）：全屏放大
+  private headerBtnSize(): number {
+    return this.isWide() ? 34 : 26;
+  }
+
+  // 头部箭头图标字号
+  private headerIconFont(): number {
+    return this.isWide() ? 18 : 14;
+  }
+
+  // 「返回今日」文字字号
+  private backTodayFont(): number {
+    return this.isWide() ? 13 : 10;
   }
 
   // 顶/底渐隐遮罩高度（vp）：大窗口更高，把预览的外半侧渐隐掉
@@ -86,36 +102,58 @@ export struct CalendarPage {
     return this.isWide() ? 140 : 60;
   }
 
-  // 相邻月预览周数：窗口越高露出越多，最多半月（其余靠边缘渐隐不可见），矮窗口退到 0 只看当月
-  private previewWeeks(): number {
-    if (this.pageMoving) {
-      return 0;
+  // 首次布局完成后把今日所在月居中（无动画，避免开场闪现最早的月份）；完成后揭示条带
+  private centerInitially(): void {
+    if (this.initialCentered) {
+      return;
     }
-    if (this.swiperH <= 0) {
-      return 1;
+    this.initialCentered = true;
+    try {
+      this.listController.scrollToIndex(this.centerIndex, false, ScrollAlign.CENTER);
+    } finally {
+      this.stripReady = true;
     }
-    return Math.max(0, Math.min(3, Math.floor((this.swiperH / 2 - 120) / 48)));
   }
 
-  private prevMonthOf(y: number, m: number): MonthItem {
-    const mi: MonthItem = new MonthItem();
-    mi.year = m === 1 ? y - 1 : y;
-    mi.month = m === 1 ? 12 : m - 1;
-    return mi;
+  // 滚动到指定月份并居中（箭头 / 返回今日共用）
+  private scrollToListIndex(idx: number): void {
+    const target: number = Math.max(0, Math.min(this.months.length - 1, idx));
+    this.viewIndex = target;
+    this.listController.scrollToIndex(target, true, ScrollAlign.CENTER);
   }
 
-  private nextMonthOf(y: number, m: number): MonthItem {
-    const mi: MonthItem = new MonthItem();
-    mi.year = m === 12 ? y + 1 : y;
-    mi.month = m === 12 ? 1 : m + 1;
-    return mi;
-  }
-
-  // 预览行：tail=上月末尾几周，false=下月开头几周；单月最多露一半
-  private previewRows(target: MonthItem, tail: boolean): WeekRow[] {
-    const rows: WeekRow[] = this.weeks(target.year, target.month);
-    const k: number = Math.min(this.previewWeeks(), Math.ceil(rows.length / 2));
-    return tail ? rows.slice(rows.length - k) : rows.slice(0, k);
+  // 停稳后吸附：取条带中心最近的月份，未正居中则动画回中（滑到哪个月份就稳定居中）
+  private snapToNearest(): void {
+    try {
+      const utils = this.getUIContext().getComponentUtils();
+      const stripRect = utils.getRectangleById('calStrip');
+      const centerY: number = stripRect.windowOffset.y + stripRect.size.height / 2;
+      let bestIdx: number = -1;
+      let bestDist: number = Number.MAX_VALUE;
+      for (let i = 0; i < this.months.length; i++) {
+        try {
+          const cellRect = utils.getRectangleById('monthCell-' + i);
+          const dist: number = Math.abs(cellRect.windowOffset.y + cellRect.size.height / 2 - centerY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
+        } catch (e) {
+          // 懒加载尚未渲染的月份：无矩形可查，跳过
+        }
+      }
+      if (bestIdx < 0) {
+        return;
+      }
+      this.viewIndex = bestIdx;
+      this.viewYear = this.months[bestIdx].year;
+      this.viewMonth = this.months[bestIdx].month;
+      if (bestDist > 4) {
+        this.listController.scrollToIndex(bestIdx, true, ScrollAlign.CENTER);
+      }
+    } catch (err) {
+      // 测量失败时保持原位
+    }
   }
 
   // 量月份带高度（vp）：Area.height 类型为 Length（可能非 number 导致 Number() 得 NaN），改走 componentUtils 的 px 自洽换算
@@ -146,6 +184,12 @@ export struct CalendarPage {
       mi.year = d.getFullYear();
       mi.month = d.getMonth() + 1;
       this.months.push(mi);
+    }
+    // 首页「今日行程」跳转交接：直接打开指定日期的当日详情
+    const pendingDay: string | undefined = AppStorage.get<string>('gnx_pending_day');
+    if (pendingDay !== undefined && pendingDay !== '') {
+      AppStorage.setOrCreate<string>('gnx_pending_day', '');
+      this.selectedDate = pendingDay;
     }
   }
 
@@ -262,7 +306,7 @@ export struct CalendarPage {
   }
 
   @Builder
-  dayCell(y: number, m: number, day: number, ghost: boolean) {
+  dayCell(y: number, m: number, day: number) {
     Column() {
       if (day > 0) {
         Text(String(day))
@@ -275,7 +319,7 @@ export struct CalendarPage {
           .backgroundColor(this.isToday(y, m, day) ? $r('app.color.gnx_accent') : Color.Transparent)
       }
     }
-    .id((ghost ? 'ghostDay-' : 'calDay-') + y + '-' + m + '-' + day)
+    .id('calDay-' + y + '-' + m + '-' + day)
     .layoutWeight(1)
     .height(this.dayRowH())
     .justifyContent(FlexAlign.Center)
@@ -512,11 +556,11 @@ export struct CalendarPage {
   }
 
   @Builder
-  weekBlock(y: number, m: number, row: WeekRow, ghost: boolean) {
+  weekBlock(y: number, m: number, row: WeekRow) {
     Column({ space: this.blockSpace() }) {
       Row() {
         ForEach(row.days, (day: number) => {
-          this.dayCell(y, m, day, ghost)
+          this.dayCell(y, m, day)
         }, (day: number, idx: number) => y + '-' + m + '-' + idx + '-' + day)
       }
       .width('100%')
@@ -532,39 +576,24 @@ export struct CalendarPage {
     .width('100%')
   }
 
-  // 相邻月预览条：ghost 单元格减淡显示（无 calDay id，避免影响当日详情缩放原点测量）
+  // 月份带中的一格：整月逐周渲染；相邻月之间以细线分隔（间距一半在细线两侧），同条带滚动丝滑过渡
   @Builder
-  monthPreview(target: MonthItem, tail: boolean) {
-    Column({ space: this.blockSpace() }) {
-      ForEach(this.previewRows(target, tail), (row: WeekRow) => {
-        this.weekBlock(target.year, target.month, row, true)
-      }, (row: WeekRow) => target.year + '-' + target.month + (tail ? '-t' : '-h') + row.startDay)
-    }
-    .width('100%')
-    .opacity(0.6)
-    .margin(tail ? { bottom: this.previewGap() } : { top: this.previewGap() })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 150, curve: Curve.Smooth }))
-  }
-
-  // 月份带中的一页：上月尾几周 + 当月（逐周日期计划条，星期标题统一置顶在卡片上）+ 下月头几周，整簇垂直居中
-  @Builder
-  monthItem(mi: MonthItem) {
+  monthCell(mi: MonthItem, idx: number) {
     Column() {
-      if (this.previewWeeks() > 0) {
-        this.monthPreview(this.prevMonthOf(mi.year, mi.month), true)
+      if (idx > 0) {
+        Divider()
+          .color($r('app.color.gnx_separator'))
       }
-
-      ForEach(this.weeks(mi.year, mi.month), (row: WeekRow) => {
-        this.weekBlock(mi.year, mi.month, row, false)
-      }, (row: WeekRow) => mi.year + '-' + mi.month + '-r' + row.startDay)
-
-      if (this.previewWeeks() > 0) {
-        this.monthPreview(this.nextMonthOf(mi.year, mi.month), false)
+      Column() {
+        ForEach(this.weeks(mi.year, mi.month), (row: WeekRow) => {
+          this.weekBlock(mi.year, mi.month, row)
+        }, (row: WeekRow) => mi.year + '-' + mi.month + '-r' + row.startDay)
       }
+      .width('100%')
+      .padding({ top: this.stripGap() / 2, bottom: this.stripGap() / 2 })
     }
     .width('100%')
-    .justifyContent(FlexAlign.Center)
-    .clip(true)
+    .id('monthCell-' + idx)
   }
 
   private refreshProjects(list: Project[]): void {
@@ -628,6 +657,28 @@ export struct CalendarPage {
       this.questExpandedId = '';
     }
     this.refreshProjects(list);
+  }
+
+  // 删除前二次确认，防止误删
+  private confirmRemove(p: Project): void {
+    this.getUIContext().showAlertDialog({
+      title: '删除项目',
+      message: '确定删除「' + p.name + '」吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.removeProject(p.id);
+        }
+      }
+    });
   }
 
   // 抄送多选：加入/移除联系人
@@ -895,7 +946,7 @@ export struct CalendarPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.removeProject(p.id))
+          .onClick(() => this.confirmRemove(p))
         }
         .width('100%')
       }
@@ -1089,47 +1140,50 @@ export struct CalendarPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.gnx_text_primary'))
               Blank()
-              if (!this.isViewingToday()) {
-                Row() {
-                  Text('返回今日')
-                    .fontSize(10)
-                    .fontColor($r('app.color.gnx_accent'))
+              // 三个导航按钮独立成组，按钮间留间隔防误触
+              Row({ space: this.isWide() ? 10 : 6 }) {
+                if (!this.isViewingToday()) {
+                  Row() {
+                    Text('返回今日')
+                      .fontSize(this.backTodayFont())
+                      .fontColor($r('app.color.gnx_accent'))
+                  }
+                  .padding({ left: this.isWide() ? 14 : 10, right: this.isWide() ? 14 : 10 })
+                  .height(this.headerBtnSize())
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(this.headerBtnSize() / 2)
+                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .onClick(() => {
+                    this.scrollToListIndex(this.centerIndex);
+                  })
                 }
-                .padding({ left: 10, right: 10 })
-                .height(26)
+                Row() {
+                  SymbolGlyph($r('sys.symbol.chevron_left'))
+                    .fontSize(this.headerIconFont())
+                    .fontColor([$r('app.color.gnx_text_secondary')])
+                }
+                .width(this.headerBtnSize())
+                .height(this.headerBtnSize())
                 .justifyContent(FlexAlign.Center)
-                .borderRadius(13)
+                .borderRadius(this.headerBtnSize() / 2)
                 .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                .onClick(() => {
-                  this.swiperController.changeIndex(this.centerIndex, true);
-                })
+                  .onClick(() => {
+                    this.scrollToListIndex(this.viewIndex - 1);
+                  })
+                Row() {
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(this.headerIconFont())
+                    .fontColor([$r('app.color.gnx_text_secondary')])
+                }
+                .width(this.headerBtnSize())
+                .height(this.headerBtnSize())
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(this.headerBtnSize() / 2)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .onClick(() => {
+                    this.scrollToListIndex(this.viewIndex + 1);
+                  })
               }
-              Row() {
-                SymbolGlyph($r('sys.symbol.chevron_left'))
-                  .fontSize(14)
-                  .fontColor([$r('app.color.gnx_text_secondary')])
-              }
-              .width(26)
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
-              .onClick(() => {
-                this.swiperController.showPrevious();
-              })
-              Row() {
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(14)
-                  .fontColor([$r('app.color.gnx_text_secondary')])
-              }
-              .width(26)
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
-              .onClick(() => {
-                this.swiperController.showNext();
-              })
             }
             .width('100%')
             .margin({ bottom: 10 })
@@ -1147,47 +1201,40 @@ export struct CalendarPage {
             .width('100%')
             .margin({ bottom: 4 })
 
-            // 月份带：垂直 Swiper 逐月翻页（页内含相邻月预览条），卡片上下缘渐隐
+            // 月份带：连续滚动的月份列表，相邻月真实可见、滑动全程不隐藏，
+            // 停稳后自动吸附把最近月份居中，卡片上下缘渐隐
             Stack({ alignContent: Alignment.TopStart }) {
-              Swiper(this.swiperController) {
-                ForEach(this.months, (mi: MonthItem) => {
-                  this.monthItem(mi)
+              List({ initialIndex: this.centerIndex, scroller: this.listController }) {
+                ForEach(this.months, (mi: MonthItem, idx: number) => {
+                  ListItem() {
+                    this.monthCell(mi, idx)
+                  }
                 }, (mi: MonthItem) => mi.year + '-' + mi.month)
               }
-              .vertical(true)
-              .index(this.centerIndex)
-              .loop(false)
-              .indicator(false)
-              .duration(300)
+              .edgeEffect(EdgeEffect.Spring)
+              .scrollBar(BarState.Off)
               .width('100%')
               .height('100%')
+              .opacity(this.stripReady ? 1 : 0)
               .id('calStrip')
               .onAreaChange(() => {
                 this.syncStripHeight();
+                this.centerInitially();
               })
-              .onTouch((event: TouchEvent) => {
-                // 位移超阈值才算拖动（点击日期格的轻微抖动不隐藏预览）
-                if (event.type === TouchType.Down) {
-                  this.touchStartY = event.touches[0].windowY;
-                } else if (event.type === TouchType.Move && this.touchStartY >= 0
-                  && Math.abs(event.touches[0].windowY - this.touchStartY) > 8) {
-                  this.pageMoving = true;
-                } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-                  this.touchStartY = -1;
+              .onScrollIndex((first: number, last: number) => {
+                // 滑动中实时更新头部：取可视范围居中的月份
+                const mid: number = Math.round((first + last) / 2);
+                if (mid >= 0 && mid < this.months.length) {
+                  this.viewIndex = mid;
+                  this.viewYear = this.months[mid].year;
+                  this.viewMonth = this.months[mid].month;
                 }
               })
-              .onAnimationStart((_: number, __: number) => {
-                this.pageMoving = true;
-              })
-              .onAnimationEnd((_: number) => {
-                this.pageMoving = false;
-              })
-              .onChange((idx: number) => {
-                this.viewYear = this.months[idx].year;
-                this.viewMonth = this.months[idx].month;
+              .onScrollStop(() => {
+                this.snapToNearest();
               })
 
-              // 顶缘渐隐：只在边缘消隐露出的上一月尾部
+              // 顶缘渐隐：月份滚出卡片顶部时被遮罩丝滑渐隐
               Column()
                 .width('100%')
                 .height(this.fadeH())
@@ -1197,7 +1244,7 @@ export struct CalendarPage {
                 })
                 .hitTestBehavior(HitTestMode.None)
 
-              // 底缘渐隐：只在边缘消隐露出的下一月头部
+              // 底缘渐隐：月份滚出卡片底部时被遮罩丝滑渐隐
               Column()
                 .width('100%')
                 .height(this.fadeH())
