@@ -19,10 +19,11 @@ const path = require('path');
 
 const PORT = 8765;
 const TOKEN = 'gnx-dev-token'; // Prototype placeholder, not a real credential. / 原型占位符，非真实凭证。
-const API_VERSION = '0.2.2-phase2';
+const API_VERSION = '0.3.0-phase2';
 const PHASE = 'phase2-prototype';
 const PROVIDER_TIMEOUT_MS = 20000;
 const MAX_BODY_BYTES = 65536;
+const OPID_WINDOW = 500; // Idempotency window: remember the last N processed opIds. / 幂等窗口：记住最近 N 条已处理 opId。
 
 // ---------------- Agent task registry (client-canonical, backend mirror) ----------------
 // v0.2.2: the GNX client stays the canonical owner of tasks/projects (DECISIONS D-019);
@@ -39,7 +40,9 @@ function loadTasksFromDisk() {
     if (Array.isArray(parsed.tasks)) {
       agentTasks = parsed.tasks;
       agentTasksSyncedAt = typeof parsed.syncedAt === 'string' ? parsed.syncedAt : null;
-      console.log('[GNX] agent tasks restored from disk: ' + agentTasks.length + ' item(s), syncedAt=' + agentTasksSyncedAt);
+      registryRev = typeof parsed.registryRev === 'number' && parsed.registryRev > 0 ? parsed.registryRev : agentTasks.length;
+      processedOpIds = Array.isArray(parsed.processedOpIds) ? parsed.processedOpIds : [];
+      console.log('[GNX] agent tasks restored from disk: ' + agentTasks.length + ' item(s), registryRev=' + registryRev + ', syncedAt=' + agentTasksSyncedAt);
     }
   } catch (e) {
     // First run or unreadable file: start empty. / 首次运行或文件不可读：从空清单开始。
@@ -52,7 +55,12 @@ function persistTasksToDisk() {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     const tmp = TASKS_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ tasks: agentTasks, syncedAt: agentTasksSyncedAt }));
+    fs.writeFileSync(tmp, JSON.stringify({
+      tasks: agentTasks,
+      syncedAt: agentTasksSyncedAt,
+      registryRev: registryRev,
+      processedOpIds: processedOpIds,
+    }));
     fs.renameSync(tmp, TASKS_FILE); // Atomic on same filesystem. / 同文件系统下原子替换。
   } catch (e) {
     console.error('[GNX] failed to persist agent tasks: ' + (e && e.message ? e.message : String(e)));
@@ -69,10 +77,22 @@ function send(res, code, body) {
   const payload = JSON.stringify(body);
   res.writeHead(code, { 'Content-Type': 'application/json' });
   res.end(payload);
+  // Must return a truthy value: callers like handleTaskRoutes use the return
+  // value to decide whether the request was handled. Returning undefined made
+  // handled GETs fall through to the 404 catch-all and crash with
+  // ERR_HTTP_HEADERS_SENT (the intermittent crash logged since Nov 28).
+  // 必须返回真值：handleTaskRoutes 等用返回值判断请求是否已被处理。
+  // 曾返回 undefined，导致已应答的 GET 落到 404 兜底二次 writeHead，
+  // 抛 ERR_HTTP_HEADERS_SENT（即 11-28 以来记录的偶发崩溃根因）。
+  return res;
 }
 
 function sendError(res, code, errCode, message) {
-  send(res, code, { error: { code: errCode, message: message } });
+  // Must propagate send()'s truthy return so `return sendError(...)` callers
+  // correctly report the request as handled (see send() note above).
+  // 必须把 send() 的真值返回传出去，`return sendError(...)` 的调用方才能正确
+  // 报告"请求已处理"（见上方 send() 注释）。
+  return send(res, code, { error: { code: errCode, message: message } });
 }
 
 function readBody(req) {
@@ -359,19 +379,160 @@ function handleAgentRoutes(req, res, url) {
 }
 
 // ---------------- Agent task registry ----------------
-// v0.2.1: client-synced tasks/projects so the agent knows the user's plan.
-// v0.2.1: 客户端同步的任务/项目，让 Agent 感知用户的工作安排。
+// v0.3 (task-sync contract, packages/api-contracts/task-sync.md):
+// revision-aware mirror with tombstones, a monotonic registryRev, and an
+// opId idempotency window. The client stays canonical (D-019).
+// v0.3（任务同步契约，packages/api-contracts/task-sync.md）：
+// 版本感知镜像：墓碑、单调 registryRev、opId 幂等窗口。权威仍在客户端（D-019）。
 let agentTasks = [];
 let agentTasksSyncedAt = null;
+let registryRev = 0;
+let processedOpIds = [];
+
+function findTask(entityId) {
+  for (const t of agentTasks) {
+    if (t.id === entityId) {
+      return t;
+    }
+  }
+  return null;
+}
+
+// Enforce provenance defaults on records that arrive without them (legacy
+// pushes, hand-written payloads). / 为缺少来源字段的记录补默认值（旧客户端推送、手工载荷）。
+function normalizeTask(t, revision, deleted) {
+  const record = (t && typeof t === 'object') ? t : {};
+  record.revision = revision;
+  record.deleted = deleted;
+  if (typeof record.origin !== 'string' || record.origin === '') {
+    record.origin = 'user';
+  }
+  if (typeof record.lastModifiedBy !== 'string' || record.lastModifiedBy === '') {
+    record.lastModifiedBy = record.origin;
+  }
+  if (typeof record.updatedAt !== 'string') {
+    record.updatedAt = new Date().toISOString();
+  }
+  return record;
+}
+
+function rememberOpId(opId) {
+  processedOpIds.push(opId);
+  while (processedOpIds.length > OPID_WINDOW) {
+    processedOpIds.shift();
+  }
+}
+
+// POST /agent/tasks/ops — batch operations with per-op revision checks.
+// POST /agent/tasks/ops —— 批量操作，逐条按版本校验（applied/conflict/duplicate/invalid）。
+function handleTaskOps(req, res) {
+  return readBody(req)
+    .then((body) => {
+      let deviceId = '';
+      let ops = [];
+      try {
+        const parsed = JSON.parse(body);
+        if (parsed && Array.isArray(parsed.ops)) {
+          ops = parsed.ops;
+        }
+        if (parsed && typeof parsed.deviceId === 'string') {
+          deviceId = parsed.deviceId;
+        }
+      } catch (e) {
+        // fall through to empty ops / 解析失败按空操作集处理
+      }
+      const results = [];
+      let appliedCount = 0;
+      for (const op of ops) {
+        const opId = op && typeof op.opId === 'string' ? op.opId : '';
+        const entityId = op && typeof op.entityId === 'string' ? op.entityId : '';
+        const opType = op && typeof op.opType === 'string' ? op.opType : '';
+        const baseRev = op && typeof op.baseRev === 'number' && op.baseRev >= 0 ? Math.floor(op.baseRev) : -1;
+        const newRev = op && typeof op.newRev === 'number' && op.newRev >= 1 ? Math.floor(op.newRev) : -1;
+        if (opId === '' || entityId === '' || baseRev < 0 || newRev < 0 ||
+          (opType !== 'upsert' && opType !== 'delete')) {
+          results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
+          continue;
+        }
+        if (processedOpIds.indexOf(opId) >= 0) {
+          results.push({ opId: opId, entityId: entityId, status: 'duplicate', revision: 0 });
+          continue;
+        }
+        const stored = findTask(entityId);
+        const storedRev = stored === null ? 0 : (typeof stored.revision === 'number' ? stored.revision : 1);
+        if (stored !== null && storedRev === baseRev && opType === 'delete') {
+          stored.deleted = true;
+          stored.revision = newRev;
+          stored.lastModifiedBy = (op.actor === 'agent' || op.actor === 'system') ? op.actor : 'user';
+          stored.updatedAt = new Date().toISOString();
+          registryRev += 1;
+          rememberOpId(opId);
+          appliedCount += 1;
+          results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
+          continue;
+        }
+        if (stored !== null && storedRev !== baseRev) {
+          results.push({
+            opId: opId, entityId: entityId, status: 'conflict',
+            revision: storedRev, currentRev: storedRev, currentRecord: stored,
+          });
+          continue;
+        }
+        if (stored === null && baseRev !== 0) {
+          // No record but the client expected one: surface as conflict (currentRev 0).
+          // 记录不存在但客户端以为存在：按冲突返回（currentRev 0）。
+          results.push({ opId: opId, entityId: entityId, status: 'conflict', revision: 0, currentRev: 0, currentRecord: null });
+          continue;
+        }
+        if (opType === 'delete') {
+          // stored === null && baseRev === 0: nothing to delete; idempotent no-op apply.
+          // 记录不存在且 baseRev 为 0：无可删，幂等空应用。
+          registryRev += 1;
+          rememberOpId(opId);
+          appliedCount += 1;
+          results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
+          continue;
+        }
+        // opType === 'upsert' with matching base revision (or fresh create at baseRev 0).
+        const record = normalizeTask(op.payload, newRev, false);
+        record.id = entityId;
+        if (stored === null) {
+          agentTasks.push(record);
+        } else {
+          agentTasks[agentTasks.indexOf(stored)] = record;
+        }
+        registryRev += 1;
+        rememberOpId(opId);
+        appliedCount += 1;
+        results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
+      }
+      if (appliedCount > 0) {
+        agentTasksSyncedAt = new Date().toISOString();
+        persistTasksToDisk();
+        console.log('[GNX] task ops applied: ' + appliedCount + '/' + ops.length + ' op(s), registryRev=' + registryRev + ', deviceId=' + (deviceId || '?'));
+      }
+      return send(res, 200, { results: results, registryRev: registryRev });
+    })
+    .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
+}
 
 function handleTaskRoutes(req, res, url) {
+  if (url.pathname === '/agent/tasks/ops') {
+    if (req.method === 'POST') {
+      return handleTaskOps(req, res);
+    }
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use POST.');
+  }
   if (url.pathname !== '/agent/tasks') {
     return false;
   }
   if (req.method === 'GET') {
-    return send(res, 200, { tasks: agentTasks, syncedAt: agentTasksSyncedAt });
+    return send(res, 200, { tasks: agentTasks, registryRev: registryRev, syncedAt: agentTasksSyncedAt });
   }
   if (req.method === 'POST') {
+    // Deprecated legacy full-replacement sync (task-sync.md §6). Kept during
+    // the v0.3 transition; records are normalized with revision bookkeeping.
+    // 已废弃的全量替换同步（task-sync.md 第 6 节）。过渡期保留；记录补齐版本记账。
     return readBody(req)
       .then((body) => {
         let tasks = [];
@@ -383,10 +544,11 @@ function handleTaskRoutes(req, res, url) {
         } catch (e) {
           // fall through to validation below / 交由下方校验处理
         }
-        agentTasks = tasks;
+        agentTasks = tasks.map((t) => normalizeTask(t, typeof t.revision === 'number' && t.revision >= 1 ? t.revision : 1, false));
         agentTasksSyncedAt = new Date().toISOString();
-        persistTasksToDisk(); // v0.2.2: mirror survives restart / 落盘镜像，重启不丢
-        console.log('[GNX] agent tasks synced: ' + agentTasks.length + ' item(s) at ' + agentTasksSyncedAt);
+        registryRev += 1;
+        persistTasksToDisk();
+        console.log('[GNX] agent tasks synced (legacy): ' + agentTasks.length + ' item(s) at ' + agentTasksSyncedAt);
         return send(res, 200, { ok: true, count: agentTasks.length, syncedAt: agentTasksSyncedAt });
       })
       .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));

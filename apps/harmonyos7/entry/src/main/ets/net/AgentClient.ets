@@ -38,6 +38,45 @@ export interface SendMessageResult {
   taskState: string;
 }
 
+// D-021 / task-sync v0.3：远端任务记录（含来源字段与墓碑标记）
+export interface RemoteTaskRecord {
+  id: string;
+  name: string;
+  desc: string;
+  color: string;
+  startDate: string;
+  endDate: string;
+  byAgent: boolean;
+  cc: string[];
+  ccSent: string[];
+  hidden: boolean;
+  revision: number;
+  origin: string;
+  lastModifiedBy: string;
+  updatedAt: string;
+  deleted: boolean;
+}
+
+export interface TaskRegistryPayload {
+  tasks: RemoteTaskRecord[];
+  registryRev: number;
+  syncedAt: string;
+}
+
+export interface OpSubmitResult {
+  opId: string;
+  entityId: string;
+  status: string; // 'applied' | 'conflict' | 'duplicate' | 'invalid'
+  revision: number;
+  currentRev: number;
+  currentRecord: RemoteTaskRecord;
+}
+
+export interface OpsResponse {
+  results: OpSubmitResult[];
+  registryRev: number;
+}
+
 export interface AgentStreamEvent {
   type: string;
   messageId: string;
@@ -135,10 +174,20 @@ export class AgentClient {
       });
   }
 
-  // 同步任务/项目给 Agent（fire-and-forget，失败静默）
-  static syncTasks(payloadJson: string): Promise<boolean> {
-    return AgentClient.request(http.RequestMethod.POST, '/agent/tasks', payloadJson)
-      .then(() => true);
+  // D-021 / task-sync v0.3：批量提交操作（POST /agent/tasks/ops）
+  static submitOps(payloadJson: string): Promise<OpsResponse> {
+    return AgentClient.request(http.RequestMethod.POST, '/agent/tasks/ops', payloadJson)
+      .then((text: string) => {
+        return JSON.parse(text) as OpsResponse;
+      });
+  }
+
+  // D-021 / task-sync v0.3：拉取远端登记表（GET /agent/tasks，含 registryRev 与墓碑）
+  static fetchRegistry(): Promise<TaskRegistryPayload> {
+    return AgentClient.request(http.RequestMethod.GET, '/agent/tasks')
+      .then((text: string) => {
+        return JSON.parse(text) as TaskRegistryPayload;
+      });
   }
 
   static openEventStream(sessionId: string,

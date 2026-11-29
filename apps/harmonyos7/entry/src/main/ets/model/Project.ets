@@ -6,8 +6,40 @@
  * 实体版本号自增、写入持久化 Outbox、追加审计事件，离线可用、联网后补投递。
  */
 
-import { AgentClient } from '../net/AgentClient';
+import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
 import { OutboxEntry, ActivityEvent, SyncStore } from './Sync';
+
+// D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
+class SyncOp {
+  opId: string;
+  entityId: string;
+  opType: string; // 'upsert' | 'delete'
+  baseRev: number;
+  newRev: number;
+  actor: string;
+  payload: Project | null; // delete 时为 null
+
+  constructor(opId: string, entityId: string, opType: string, baseRev: number,
+    newRev: number, actor: string, payload: Project | null) {
+    this.opId = opId;
+    this.entityId = entityId;
+    this.opType = opType;
+    this.baseRev = baseRev;
+    this.newRev = newRev;
+    this.actor = actor;
+    this.payload = payload;
+  }
+}
+
+class OpsRequest {
+  deviceId: string;
+  ops: SyncOp[];
+
+  constructor(deviceId: string, ops: SyncOp[]) {
+    this.deviceId = deviceId;
+    this.ops = ops;
+  }
+}
 
 export const PRESET_COLORS: string[] =
   ['#B8860B', '#007AFF', '#34C759', '#FF9500', '#FF3B30', '#AF52DE', '#5856D6', '#8E8E93'];
@@ -137,12 +169,9 @@ export class ProjectStore {
     return parsed;
   }
 
-  // 原始整包写入（种子/兼容路径用，不入 Outbox、不记审计）
+  // 原始整包写入（种子/兼容路径用，不入 Outbox、不记审计；上行同步统一走 drainOutbox）
   static save(list: Project[]): void {
     AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
-    // 任务同步给 Agent（失败静默，不影响本地）
-    AgentClient.syncTasks(JSON.stringify({ tasks: list })).catch(() => {
-    });
   }
 
   // D-021：新建实体——版本 1、入 Outbox、记审计
@@ -211,29 +240,122 @@ export class ProjectStore {
     return SyncStore.outbox().length;
   }
 
-  // 投递：把当前 Outbox 快照对应的状态整包推给后端（第②步再改逐条版本感知），
-  // 成功即出队对应条目，失败静默留队下次变更时再试
+  // 投递：把未冲突的 Outbox 条目按 task-sync v0.3 批量提交（POST /agent/tasks/ops）。
+  // applied/duplicate/invalid → 出队（invalid 属协议错误，重投无意义，丢弃防毒丸）；
+  // conflict → 标记冲突态隔离在队列中，等第③步冲突 UI 解决；网络失败静默留队下次再试。
   static drainOutbox(): void {
     if (ProjectStore.draining) {
       return;
     }
-    const pending: OutboxEntry[] = SyncStore.outbox();
+    const pending: OutboxEntry[] = SyncStore.pendingOutbox();
     if (pending.length === 0) {
       return;
     }
     ProjectStore.draining = true;
-    const opIds: string[] = [];
+    const ops: SyncOp[] = [];
     for (const e of pending) {
-      opIds.push(e.opId);
+      const payload: Project | null = e.opType === 'upsert' ? JSON.parse(e.payload) as Project : null;
+      ops.push(new SyncOp(e.opId, e.entityId, e.opType, e.baseRev, e.newRev, e.actor, payload));
     }
-    AgentClient.syncTasks(JSON.stringify({ tasks: ProjectStore.load() })).then((ok: boolean) => {
+    const request: OpsRequest = new OpsRequest(SyncStore.deviceId(), ops);
+    AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
       ProjectStore.draining = false;
-      if (ok) {
-        SyncStore.removeDelivered(opIds);
+      const results = resp.results instanceof Array ? resp.results : [];
+      const done: string[] = [];
+      const conflicts: string[] = [];
+      for (const r of results) {
+        if (r.status === 'conflict') {
+          conflicts.push(r.opId);
+        } else {
+          done.push(r.opId);
+        }
+      }
+      SyncStore.removeDelivered(done);
+      SyncStore.markConflicted(conflicts);
+      if (resp.registryRev > 0) {
+        SyncStore.setLastSeenRegistryRev(resp.registryRev);
       }
     }).catch(() => {
       ProjectStore.draining = false;
     });
+  }
+
+  // D-021②：下行同步——拉取远端登记表，按契约第 7 节合并：
+  // 未知且非墓碑 → 导入；远端 revision 更高且本地无待投递操作 → 采纳远端；
+  // 墓碑与有 pending 操作的实体跳过（墓碑留待第③步冲突 UI 呈现）。registryRev 未变则跳过。
+  static downSync(): void {
+    AgentClient.fetchRegistry().then((reg: TaskRegistryPayload) => {
+      if (reg.registryRev === SyncStore.lastSeenRegistryRev()) {
+        return;
+      }
+      const list: Project[] = ProjectStore.load();
+      const pendingEntities: string[] = [];
+      for (const e of SyncStore.pendingOutbox()) {
+        if (pendingEntities.indexOf(e.entityId) < 0) {
+          pendingEntities.push(e.entityId);
+        }
+      }
+      let changed: boolean = false;
+      const remotes = reg.tasks instanceof Array ? reg.tasks : [];
+      for (const r of remotes) {
+        if (r.deleted) {
+          continue; // 墓碑：本地记录保留，第③步呈现后由用户裁决
+        }
+        let local: Project | undefined = undefined;
+        for (const p of list) {
+          if (p.id === r.id) {
+            local = p;
+            break;
+          }
+        }
+        if (local === undefined) {
+          const imported: Project = ProjectStore.fromRemote(r);
+          list.push(imported);
+          changed = true;
+          ProjectStore.recordEvent(r.origin !== '' ? r.origin : 'agent', 'create', imported, []);
+        } else if (pendingEntities.indexOf(r.id) < 0 && r.revision > local.revision) {
+          const before: string[] = ProjectStore.snapshotFields(local);
+          ProjectStore.applyRemote(local, r);
+          const diff: string[] = ProjectStore.diffFields(before, local);
+          changed = true;
+          ProjectStore.recordEvent(r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin, 'update', local, diff);
+        }
+      }
+      if (changed) {
+        AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      }
+      SyncStore.setLastSeenRegistryRev(reg.registryRev);
+    }).catch(() => {
+    });
+  }
+
+  // 远端记录 → 本地实体（显式字段拷贝，不引入 deleted 等远端专有字段）
+  private static fromRemote(r: RemoteTaskRecord): Project {
+    const p: Project = new Project(r.id, r.name, r.desc, r.color, r.startDate, r.endDate,
+      r.byAgent === true, r.cc instanceof Array ? r.cc.slice() : [],
+      r.ccSent instanceof Array ? r.ccSent.slice() : [], r.hidden === true);
+    p.revision = r.revision;
+    p.origin = r.origin !== '' ? r.origin : 'agent';
+    p.lastModifiedBy = r.lastModifiedBy !== '' ? r.lastModifiedBy : p.origin;
+    p.updatedAt = r.updatedAt;
+    return p;
+  }
+
+  // 采纳远端记录到既有本地实体（内容九字段 + 来源四字段）
+  private static applyRemote(p: Project, r: RemoteTaskRecord): void {
+    p.name = r.name;
+    p.desc = r.desc;
+    p.color = r.color;
+    p.startDate = r.startDate;
+    p.endDate = r.endDate;
+    p.byAgent = r.byAgent === true;
+    p.cc = r.cc instanceof Array ? r.cc.slice() : [];
+    p.ccSent = r.ccSent instanceof Array ? r.ccSent.slice() : [];
+    p.hidden = r.hidden === true;
+    p.revision = r.revision;
+    p.origin = r.origin !== '' ? r.origin : p.origin;
+    p.lastModifiedBy = r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin;
+    p.updatedAt = r.updatedAt;
   }
 
   private static snapshotFields(p: Project): string[] {

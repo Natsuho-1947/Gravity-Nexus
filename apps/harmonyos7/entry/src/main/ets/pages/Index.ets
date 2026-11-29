@@ -42,6 +42,8 @@ struct Index {
     this.searchProjects = ProjectStore.load();
     ContactStore.ensureSeeded();
     this.searchContacts = ContactStore.load();
+    ProjectStore.downSync(); // D-021②：启动时下行同步（registryRev 变化才合并，失败静默）
+    ProjectStore.drainOutbox(); // 离线期间积压的操作联网后补投递
   }
 
   private searchResults(): SearchResult[] {

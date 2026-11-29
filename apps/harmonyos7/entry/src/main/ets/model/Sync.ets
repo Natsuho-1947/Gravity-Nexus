@@ -17,6 +17,7 @@ export class OutboxEntry {
   payload: string = ''; // 完整实体 JSON（delete 时空）
   actor: string = ''; // 'user' | 'agent' | 'system'
   createdAt: string = '';
+  conflicted: boolean = false; // D-021②：服务端判冲突后置位，drain 跳过，待③冲突 UI 解决
 
   constructor(opId: string, entityId: string, opType: string, baseRev: number,
     newRev: number, payload: string, actor: string, createdAt: string) {
@@ -62,12 +63,14 @@ export class SyncStore {
   private static readonly OUTBOX_KEY = 'gnx_outbox';
   private static readonly ACTIVITY_KEY = 'gnx_activity';
   private static readonly DEVICE_KEY = 'gnx_device_id';
+  private static readonly REGISTRY_REV_KEY = 'gnx_last_registry_rev';
   private static readonly ACTIVITY_CAP = 500; // 环形上限，防无限增长
 
   static init(): void {
     PersistentStorage.persistProp<string>(SyncStore.OUTBOX_KEY, '');
     PersistentStorage.persistProp<string>(SyncStore.ACTIVITY_KEY, '');
     PersistentStorage.persistProp<string>(SyncStore.DEVICE_KEY, '');
+    PersistentStorage.persistProp<number>(SyncStore.REGISTRY_REV_KEY, -1);
     if (SyncStore.deviceId() === '') {
       AppStorage.setOrCreate<string>(SyncStore.DEVICE_KEY, util.generateRandomUUID(true));
     }
@@ -121,5 +124,33 @@ export class SyncStore {
     }
     const list: OutboxEntry[] = SyncStore.outbox().filter((e: OutboxEntry) => opIds.indexOf(e.opId) < 0);
     AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  // D-021②：待投递 = 未标记冲突的条目
+  static pendingOutbox(): OutboxEntry[] {
+    return SyncStore.outbox().filter((e: OutboxEntry) => !e.conflicted);
+  }
+
+  // D-021②：按 opId 把条目标记为冲突态（保留在队列中，drain 跳过，等冲突解决流程）
+  static markConflicted(opIds: string[]): void {
+    if (opIds.length === 0) {
+      return;
+    }
+    const list: OutboxEntry[] = SyncStore.outbox();
+    for (const entry of list) {
+      if (opIds.indexOf(entry.opId) >= 0) {
+        entry.conflicted = true;
+      }
+    }
+    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  static lastSeenRegistryRev(): number {
+    const v: number | undefined = AppStorage.get<number>(SyncStore.REGISTRY_REV_KEY);
+    return v ?? -1;
+  }
+
+  static setLastSeenRegistryRev(rev: number): void {
+    AppStorage.setOrCreate<number>(SyncStore.REGISTRY_REV_KEY, rev);
   }
 }
