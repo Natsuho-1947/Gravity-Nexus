@@ -656,7 +656,6 @@ export struct ProjectsPage {
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: 640 })
     .alignItems(HorizontalAlign.Center)
     .padding({ left: 24, right: 24, bottom: 24 })
   }

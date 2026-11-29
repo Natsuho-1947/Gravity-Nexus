@@ -278,7 +278,6 @@ export struct AgentPage {
     }
     .width('100%')
     .height('100%')
-    .constraintSize({ maxWidth: 560 })
     .padding({ left: 24, right: 24, bottom: 24 })
   }
 }

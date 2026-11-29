@@ -370,7 +370,6 @@ export struct TeamPage {
       .layoutWeight(1)
       .height('100%')
       .padding({ left: 24, right: 24, top: 28, bottom: 24 })
-      .constraintSize({ maxWidth: 720 })
     }
     .width('100%')
     .height('100%')

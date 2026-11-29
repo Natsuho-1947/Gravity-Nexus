@@ -1003,7 +1003,6 @@ export struct CalendarPage {
           }
         }
         .width('100%')
-        .constraintSize({ maxWidth: 720 })
         .alignItems(HorizontalAlign.Center)
         .padding({ left: 24, right: 24, bottom: 24 })
       }

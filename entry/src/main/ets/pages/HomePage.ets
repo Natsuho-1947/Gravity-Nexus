@@ -138,7 +138,6 @@ export struct HomePage {
       .width('100%')
     }
     .width('100%')
-    .constraintSize({ maxWidth: 560 })
     .padding({ left: 24, right: 24, bottom: 24 })
   }
 }

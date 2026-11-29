@@ -35,7 +35,6 @@ export struct FilesPage {
       .margin({ top: 32 })
     }
     .width('100%')
-    .constraintSize({ maxWidth: 560 })
     .alignItems(HorizontalAlign.Center)
     .padding({ left: 24, right: 24, bottom: 24 })
   }
