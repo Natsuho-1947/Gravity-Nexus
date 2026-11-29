@@ -31,6 +31,13 @@
 - **首页改版 ✅（2026-11-29，用户确认顺序）**：HomePage 今日行程/待办升级为大卡列表（每次切入从 ProjectStore 重读保证同步；条目行 = 色点+名称+日期/状态，最多 4 条超出提示；跳转：行程卡 → `gnx_pending_day` + 日历页自动开当日详情，待办卡 → 项目页；`onOpenTab` 回调由 Index 注入）。卡片优先级：行程 → 待办 → 审批 → 后端状态（后两者并排底部）。
 - **Agent 会话列表 UI ✅（2026-11-29）**：AgentClient.fetchSessions() 对接 `GET /agent/sessions`；AgentPage 头部新增 plus 新建会话 / list_bullet 会话面板开关；面板列出全部会话（时间倒序、消息数、任务状态、当前高亮），切换 = 关旧 SSE → 拉历史 → 重开流。
 - **D-020 数据边界决策 ✅（2026-11-29，见第 5 节）**：GNX↔OpenClaw 只同步结构化数据，聊天绝对隔离（背景：用户 OpenClaw 已接 QQ）。
+- **D-021 第①步 ✅（2026-11-29 晚，数据模型改造，用户确认方案后实施）**：
+  - **持久化地基（重大缺口修复）**：全工程原本无任何 PersistentStorage——`gnx_projects` 重启即丢、靠 ensureSeeded 重播种假数据。现 EntryAbility.onCreate 里先 `ProjectStore.initPersistence()` + `SyncStore.init()`（四个键落盘：gnx_projects / gnx_outbox / gnx_activity / gnx_device_id），重启数据保留。
+  - **新文件 `model/Sync.ets`**：OutboxEntry（opId 幂等键/entityId/opType/baseRev/newRev/payload/actor/createdAt）+ ActivityEvent（id/ts/deviceId/actor/action/entityType/entityId/entityName/changedFields/revision，500 条环形上限）+ SyncStore（PersistentStorage 落盘、deviceId 首启生成 UUID util.generateRandomUUID）。
+  - **Project 模型 +4 字段**：revision（版本号，冲突判定唯一依据，禁止时间戳判胜）、origin（创建者，区别于最后修改者）、lastModifiedBy、updatedAt（仅展示）。旧记录 load() 迁移补 revision=1。
+  - **ProjectStore 三个统一写路径**：createOne/updateOne/deleteOne（actor 参数）——updateOne 自动 diff 九字段生成 changedFields，无变化不写不升版本；每次变更入 Outbox + 追加审计事件 + drainOutbox()（整包 POST /agent/tasks，成功出队、失败留队，draining 防并发重入；第②步再改逐条版本感知）。种子数据走 save() 原始路径不入审计（origin='system'）。
+  - **调用点迁移**：ProjectsPage（addProject→createOne、mutateProject→updateOne、removeProject→deleteOne）+ CalendarPage（同款 mutateProject/removeProject，删除 refreshProjects 中间层）。所有现有操作 actor='user'；agent 来源待第②步 agent→client 同步时接入。
+  - 静态检查/构建/部署全通过（2026-11-29 晚）。
 
 ## 2. 待验证 / Awaiting User Verification
 
@@ -116,7 +123,7 @@
 1b. ~~后端崩溃排查~~ ✅ 已闭环（2026-11-29 复核）：根因昨日已修（AGENT_ROUTE_RE 判路由，见第 6 节「已修 bug」），修后 server.log 无复现、uncaughtException 日志器在位，再崩可从 server.log 拿堆栈。
 2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期；D-020 边界下审批/委派也只走结构化通道）、Provider 错误分类细化；~~会话列表 UI~~ ✅ 已完成（2026-11-29，见第 1 节）。后端迁移 Mac mini 后写真实 OpenClaw 适配器（**必须按 D-020：GNX 隔离会话/独立记忆命名空间，仅结构化数据交叠**）。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
 3. 日历：~~甘特条接真实任务数据~~ ✅、~~月视图点日期查看当日日程~~ ✅（当日详情浮层 + 首页行程跳转交接）。
-3a. **D-021 落地（新，2026-11-29 起）**：按 `docs/SYNC_AND_AUDIT_SPEC.md` 实施顺序推进——第①步数据模型改造（Project 加 revision/opId、ProjectStore 写持久化 Outbox、现有 mutation 挂审计事件）→ ②版本感知同步+冲突检测 → ③冲突 UI → ④操作历史时间线页 → ⑤JSONL 导出 → ⑥留存与并发测试。
+3a. **D-021 落地（2026-11-29 起）**：~~第①步数据模型改造（持久化地基 + revision/opId + Outbox + 审计事件 + mutate 统一写路径 + 调用点迁移）~~ ✅ 已完成（见第 1 节）。下一步 → ②版本感知同步+冲突检测（后端 /agent/tasks 改造：按 revision 逐条对比、agent→client 下行同步入口、冲突状态标记）→ ③冲突 UI → ④操作历史时间线页（数据已在 gnx_activity，只差 UI）→ ⑤JSONL 导出 → ⑥留存与并发测试。
 4. 仓库同步：**首次同步已完成（2026-11-28，commit `061d770`，43 个文件）**：docs/ROADMAP.md（新想法池）+ 全部代码（entry/、backend/、tools/、SESSION_HANDOFF、根配置）已推送至 `Natsuho-1947/Gravity-Nexus` main 分支。**每次修改后跑**：`sh tools/sync_github.sh "commit msg"`（write PAT 存于仓库外 `~/.gnx_github_token`，600 权限，2026-11-29 用户提供并已落位；脚本读取后经环境变量传给 github_sync.js，**token 绝不进仓库/文档/命令行参数**）。**推送前先拉取（2026-11-29 新增，见下）**：`sh tools/pull_docs.sh [--force]`——GPT/用户会直接在 GitHub 网页改 docs（如 `66362cc` 直接给 DECISIONS.md 加了 D-021），本地快照若不跟进，推送会用旧快照**覆盖远端新改动**（2026-11-29 实际发生过一次：`16f8e90` 冲掉了 D-021，已手动恢复并回推）。pull_docs.sh 默认只下载远端独有文件、对本地/远端不同的文件只告警不覆盖（退出码 1），确认本地无未推送修改后加 `--force` 用远端版本覆盖。快照范围外（assets/brand、.deveco skill）不拉不推，互不影响。
 5. 可选：GPT API 生成品牌化 SVG 图标（用户提供 API）。
 6. 可选：设置页支持调节卡片毛玻璃强度（blur + 透明度），用户已提出需求。

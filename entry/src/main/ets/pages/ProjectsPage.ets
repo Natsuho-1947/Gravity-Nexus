@@ -26,15 +26,9 @@ export struct ProjectsPage {
     this.projects = ProjectStore.load();
   }
 
-  // 修改单个项目并保存刷新
+  // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计）
   private mutateProject(id: string, mutate: (p: Project) => void): void {
-    const list: Project[] = ProjectStore.load();
-    for (const p of list) {
-      if (p.id === id) {
-        mutate(p);
-      }
-    }
-    ProjectStore.save(list);
+    ProjectStore.updateOne(id, 'user', mutate);
     this.refresh();
   }
 
@@ -105,11 +99,10 @@ export struct ProjectsPage {
   }
 
   private removeProject(id: string): void {
-    const list: Project[] = ProjectStore.load().filter((p: Project) => p.id !== id);
     if (this.expandedId === id) {
       this.expandedId = '';
     }
-    ProjectStore.save(list);
+    ProjectStore.deleteOne(id, 'user');
     this.refresh();
   }
 
@@ -142,10 +135,9 @@ export struct ProjectsPage {
     if (this.newEnd < this.newStart) {
       return;
     }
-    const list: Project[] = ProjectStore.load();
-    list.push(new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
-      this.newColor, this.newStart, this.newEnd, false, [], [], false));
-    ProjectStore.save(list);
+    const p: Project = new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
+      this.newColor, this.newStart, this.newEnd, false, [], [], false);
+    ProjectStore.createOne(p, 'user');
     this.newName = '';
     this.newDesc = '';
     this.newStart = '';

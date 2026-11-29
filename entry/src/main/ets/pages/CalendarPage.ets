@@ -596,20 +596,10 @@ export struct CalendarPage {
     .id('monthCell-' + idx)
   }
 
-  private refreshProjects(list: Project[]): void {
-    ProjectStore.save(list);
-    this.projects = list;
-  }
-
-  // 修改单个项目并保存刷新
+  // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计）
   private mutateProject(id: string, mutate: (p: Project) => void): void {
-    const list: Project[] = ProjectStore.load();
-    for (const p of list) {
-      if (p.id === id) {
-        mutate(p);
-      }
-    }
-    this.refreshProjects(list);
+    ProjectStore.updateOne(id, 'user', mutate);
+    this.projects = ProjectStore.load();
   }
 
   private changeProjectColor(id: string, color: string): void {
@@ -652,11 +642,11 @@ export struct CalendarPage {
   }
 
   private removeProject(id: string): void {
-    const list: Project[] = ProjectStore.load().filter((p: Project) => p.id !== id);
     if (this.questExpandedId === id) {
       this.questExpandedId = '';
     }
-    this.refreshProjects(list);
+    ProjectStore.deleteOne(id, 'user');
+    this.projects = ProjectStore.load();
   }
 
   // 删除前二次确认，防止误删

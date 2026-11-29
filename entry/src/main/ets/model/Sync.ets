@@ -1,0 +1,125 @@
+/**
+ * D-021 第①步：离线优先同步与操作审计的持久化地基。
+ * Sync foundation for D-021 step 1: durable outbox queue + append-only activity log.
+ * 数据经 PersistentStorage 落盘（key: gnx_outbox / gnx_activity / gnx_device_id），
+ * 必须在 EntryAbility.onCreate 里先调 SyncStore.init() 再访问任何数据。
+ * 审计事件只记元数据（哈希/ID/版本/字段名），不复制大内容（规格第 6 节）。
+ */
+
+import { util } from '@kit.ArkTS';
+
+export class OutboxEntry {
+  opId: string = ''; // UUID，投递幂等键
+  entityId: string = '';
+  opType: string = ''; // 'upsert' | 'delete'
+  baseRev: number = 0;
+  newRev: number = 0;
+  payload: string = ''; // 完整实体 JSON（delete 时空）
+  actor: string = ''; // 'user' | 'agent' | 'system'
+  createdAt: string = '';
+
+  constructor(opId: string, entityId: string, opType: string, baseRev: number,
+    newRev: number, payload: string, actor: string, createdAt: string) {
+    this.opId = opId;
+    this.entityId = entityId;
+    this.opType = opType;
+    this.baseRev = baseRev;
+    this.newRev = newRev;
+    this.payload = payload;
+    this.actor = actor;
+    this.createdAt = createdAt;
+  }
+}
+
+export class ActivityEvent {
+  id: string = '';
+  ts: string = ''; // ISO 时间
+  deviceId: string = '';
+  actor: string = ''; // 'user' | 'agent' | 'system'
+  action: string = ''; // 'create' | 'update' | 'delete' | 'restore' | 'sync'
+  entityType: string = 'project';
+  entityId: string = '';
+  entityName: string = '';
+  changedFields: string[] = []; // 变更字段名列表
+  revision: number = 0;
+
+  constructor(id: string, ts: string, deviceId: string, actor: string, action: string,
+    entityType: string, entityId: string, entityName: string, changedFields: string[], revision: number) {
+    this.id = id;
+    this.ts = ts;
+    this.deviceId = deviceId;
+    this.actor = actor;
+    this.action = action;
+    this.entityType = entityType;
+    this.entityId = entityId;
+    this.entityName = entityName;
+    this.changedFields = changedFields;
+    this.revision = revision;
+  }
+}
+
+export class SyncStore {
+  private static readonly OUTBOX_KEY = 'gnx_outbox';
+  private static readonly ACTIVITY_KEY = 'gnx_activity';
+  private static readonly DEVICE_KEY = 'gnx_device_id';
+  private static readonly ACTIVITY_CAP = 500; // 环形上限，防无限增长
+
+  static init(): void {
+    PersistentStorage.persistProp<string>(SyncStore.OUTBOX_KEY, '');
+    PersistentStorage.persistProp<string>(SyncStore.ACTIVITY_KEY, '');
+    PersistentStorage.persistProp<string>(SyncStore.DEVICE_KEY, '');
+    if (SyncStore.deviceId() === '') {
+      AppStorage.setOrCreate<string>(SyncStore.DEVICE_KEY, util.generateRandomUUID(true));
+    }
+  }
+
+  static deviceId(): string {
+    const v: string | undefined = AppStorage.get<string>(SyncStore.DEVICE_KEY);
+    return v ?? '';
+  }
+
+  static newId(): string {
+    return util.generateRandomUUID(true);
+  }
+
+  static outbox(): OutboxEntry[] {
+    const text: string | undefined = AppStorage.get<string>(SyncStore.OUTBOX_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    const parsed: OutboxEntry[] = JSON.parse(text);
+    return parsed;
+  }
+
+  static enqueue(entry: OutboxEntry): void {
+    const list: OutboxEntry[] = SyncStore.outbox();
+    list.push(entry);
+    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  static activity(): ActivityEvent[] {
+    const text: string | undefined = AppStorage.get<string>(SyncStore.ACTIVITY_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    const parsed: ActivityEvent[] = JSON.parse(text);
+    return parsed;
+  }
+
+  static record(event: ActivityEvent): void {
+    const list: ActivityEvent[] = SyncStore.activity();
+    list.push(event);
+    while (list.length > SyncStore.ACTIVITY_CAP) {
+      list.shift();
+    }
+    AppStorage.setOrCreate<string>(SyncStore.ACTIVITY_KEY, JSON.stringify(list));
+  }
+
+  static removeDelivered(opIds: string[]): void {
+    if (opIds.length === 0) {
+      return;
+    }
+    const list: OutboxEntry[] = SyncStore.outbox().filter((e: OutboxEntry) => opIds.indexOf(e.opId) < 0);
+    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+}
