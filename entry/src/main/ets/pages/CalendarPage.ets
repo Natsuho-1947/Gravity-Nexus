@@ -35,7 +35,47 @@ export struct CalendarPage {
   private swiperController: SwiperController = new SwiperController();
   private readonly monthSpan: number = 12;
   private readonly centerIndex: number = 12; // 今日所在月在月份带中的索引
-  private readonly peekMargin: number = 90; // 上下露出相邻月的高度（vp）
+  @State private swiperH: number = 0; // 月份带可视高度（vp），随窗口大小变化
+  private readonly fadeHeight: number = 60; // 顶/底渐隐遮罩高度（vp），只在边缘消隐
+  // 相邻月预览周数：窗口越高露出越多（全屏时上月末尾+下月开头数周同窗可见），矮窗口退到 0 只看当月
+  private previewWeeks(): number {
+    if (this.swiperH <= 0) {
+      return 1;
+    }
+    return Math.max(0, Math.min(5, Math.floor((this.swiperH / 2 - 120) / 48)));
+  }
+
+  private prevMonthOf(y: number, m: number): MonthItem {
+    const mi: MonthItem = new MonthItem();
+    mi.year = m === 1 ? y - 1 : y;
+    mi.month = m === 1 ? 12 : m - 1;
+    return mi;
+  }
+
+  private nextMonthOf(y: number, m: number): MonthItem {
+    const mi: MonthItem = new MonthItem();
+    mi.year = m === 12 ? y + 1 : y;
+    mi.month = m === 12 ? 1 : m + 1;
+    return mi;
+  }
+
+  // 预览行：tail=上月末尾几周，false=下月开头几周
+  private previewRows(target: MonthItem, tail: boolean): WeekRow[] {
+    const rows: WeekRow[] = this.weeks(target.year, target.month);
+    const k: number = this.previewWeeks();
+    return tail ? rows.slice(rows.length - k) : rows.slice(0, k);
+  }
+
+  // 量月份带高度（vp）：Area.height 类型为 Length（可能非 number 导致 Number() 得 NaN），改走 componentUtils 的 px 自洽换算
+  private syncStripHeight(): void {
+    try {
+      const ui = this.getUIContext();
+      const rect = ui.getComponentUtils().getRectangleById('calStrip');
+      this.swiperH = ui.px2vp(rect.size.height);
+    } catch (err) {
+      // 测量失败保持原值
+    }
+  }
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -170,7 +210,7 @@ export struct CalendarPage {
   }
 
   @Builder
-  dayCell(y: number, m: number, day: number) {
+  dayCell(y: number, m: number, day: number, ghost: boolean) {
     Column() {
       if (day > 0) {
         Text(String(day))
@@ -183,7 +223,7 @@ export struct CalendarPage {
           .backgroundColor(this.isToday(y, m, day) ? $r('app.color.gnx_accent') : Color.Transparent)
       }
     }
-    .id('calDay-' + y + '-' + m + '-' + day)
+    .id((ghost ? 'ghostDay-' : 'calDay-') + y + '-' + m + '-' + day)
     .layoutWeight(1)
     .height(34)
     .justifyContent(FlexAlign.Center)
@@ -420,11 +460,11 @@ export struct CalendarPage {
   }
 
   @Builder
-  weekBlock(y: number, m: number, row: WeekRow) {
+  weekBlock(y: number, m: number, row: WeekRow, ghost: boolean) {
     Column({ space: 2 }) {
       Row() {
         ForEach(row.days, (day: number) => {
-          this.dayCell(y, m, day)
+          this.dayCell(y, m, day, ghost)
         }, (day: number, idx: number) => y + '-' + m + '-' + idx + '-' + day)
       }
       .width('100%')
@@ -440,10 +480,27 @@ export struct CalendarPage {
     .width('100%')
   }
 
-  // 月份带中的一页：周标题 + 逐周日期与计划条
+  // 相邻月预览条：ghost 单元格减淡显示（无 calDay id，避免影响当日详情缩放原点测量）
+  @Builder
+  monthPreview(target: MonthItem, tail: boolean) {
+    Column({ space: 2 }) {
+      ForEach(this.previewRows(target, tail), (row: WeekRow) => {
+        this.weekBlock(target.year, target.month, row, true)
+      }, (row: WeekRow) => target.year + '-' + target.month + (tail ? '-t' : '-h') + row.startDay)
+    }
+    .width('100%')
+    .opacity(0.6)
+    .margin(tail ? { bottom: 12 } : { top: 12 })
+  }
+
+  // 月份带中的一页：上月尾几周 + 当月（周标题+逐周日期计划条）+ 下月头几周，整簇垂直居中
   @Builder
   monthItem(mi: MonthItem) {
     Column() {
+      if (this.previewWeeks() > 0) {
+        this.monthPreview(this.prevMonthOf(mi.year, mi.month), true)
+      }
+
       Row() {
         ForEach(this.weekLabels, (label: string) => {
           Text(label)
@@ -457,10 +514,16 @@ export struct CalendarPage {
       .margin({ bottom: 4 })
 
       ForEach(this.weeks(mi.year, mi.month), (row: WeekRow) => {
-        this.weekBlock(mi.year, mi.month, row)
+        this.weekBlock(mi.year, mi.month, row, false)
       }, (row: WeekRow) => mi.year + '-' + mi.month + '-r' + row.startDay)
+
+      if (this.previewWeeks() > 0) {
+        this.monthPreview(this.nextMonthOf(mi.year, mi.month), false)
+      }
     }
     .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .clip(true)
   }
 
   private refreshProjects(list: Project[]): void {
@@ -1030,7 +1093,7 @@ export struct CalendarPage {
             .width('100%')
             .margin({ bottom: 10 })
 
-            // 月份带：垂直 Swiper，上下露出相邻月（prevMargin/nextMargin），边缘渐隐
+            // 月份带：垂直 Swiper 逐月翻页（页内含相邻月预览条），卡片上下缘渐隐
             Stack({ alignContent: Alignment.TopStart }) {
               Swiper(this.swiperController) {
                 ForEach(this.months, (mi: MonthItem) => {
@@ -1042,29 +1105,31 @@ export struct CalendarPage {
               .loop(false)
               .indicator(false)
               .duration(300)
-              .prevMargin(this.peekMargin)
-              .nextMargin(this.peekMargin)
               .width('100%')
               .height('100%')
+              .id('calStrip')
+              .onAreaChange(() => {
+                this.syncStripHeight();
+              })
               .onChange((idx: number) => {
                 this.viewYear = this.months[idx].year;
                 this.viewMonth = this.months[idx].month;
               })
 
-              // 顶缘渐隐：盖住露出的上一月尾部
+              // 顶缘渐隐：只在边缘消隐露出的上一月尾部
               Column()
                 .width('100%')
-                .height(this.peekMargin + 10)
+                .height(this.fadeHeight)
                 .linearGradient({
                   angle: 180,
                   colors: [[$r('app.color.gnx_calendar_fade_solid'), 0], [$r('app.color.gnx_calendar_fade_clear'), 1]]
                 })
                 .hitTestBehavior(HitTestMode.None)
 
-              // 底缘渐隐：盖住露出的下一月头部
+              // 底缘渐隐：只在边缘消隐露出的下一月头部
               Column()
                 .width('100%')
-                .height(this.peekMargin + 10)
+                .height(this.fadeHeight)
                 .linearGradient({
                   angle: 180,
                   colors: [[$r('app.color.gnx_calendar_fade_clear'), 0], [$r('app.color.gnx_calendar_fade_solid'), 1]]
