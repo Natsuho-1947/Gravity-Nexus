@@ -301,6 +301,7 @@ struct Index {
               this.navItem('文件库', $r('sys.symbol.folder_fill'), $r('sys.symbol.folder'), 12)
             }
             .width('100%')
+            .constraintSize({ minHeight: '100%' })
             .padding({ left: 8, right: 8, top: 8, bottom: 8 })
           }
           .layoutWeight(1)
@@ -366,6 +367,7 @@ struct Index {
             }
           }
           .width('100%')
+          .constraintSize({ minHeight: '100%' })
           .alignItems(HorizontalAlign.Center)
         }
         .layoutWeight(1)
