@@ -18,6 +18,14 @@ This log separates confirmed user decisions from working directions and unresolv
 | D-008 | Fold S is the first development/runtime target / Fold S 是首要开发与运行目标 | HarmonyOS tablets must also be supported / 同时必须支持 HarmonyOS 平板 |
 | D-009 | User wants memory-conscious implementation / 用户希望控制内存与资源占用 | Fold S has 16 GB RAM; actual free storage is not yet verified / Fold S 配备 16 GB RAM；实际剩余存储空间尚未验证 |
 | D-010 | Project documentation uses paragraph-level bilingual formatting / 项目文档采用段落级双语格式 | English first, followed immediately by the corresponding Chinese translation / 英文在前，紧接对应的中文翻译 |
+| D-011 | Bundle name is com.gravity.nexus / 应用包名为 com.gravity.nexus | Confirmed at project creation, 2026-11-28 / 2026-11-28 建项时确认 |
+| D-012 | UI follows a Mac-style frosted-glass aesthetic with gold accents, in both light and dark themes / UI 采用 Mac 风格毛玻璃 + 金色点缀，浅色与深色双主题 | Light: white + #B8860B; dark: #1C1C1E + #D4AF37; follows system theme; UI copy is Chinese-primary / 浅色：白底 + #B8860B；深色：#1C1C1E + #D4AF37；跟随系统；界面文案中文为主（2026-11-28/29 用户逐项确认） |
+| D-013 | Functional icons use HarmonyOS system SymbolGlyph only; generated imagery is for brand assets only / 功能图标只用系统 SymbolGlyph；生成图像仅限品牌资产 | Symbol names verified against symbol.json, never guessed / 图标名对照 symbol.json 验证，不凭记忆猜（2026-11-28） |
+| D-014 | cc (carbon-copy) semantics: collapsing the card sends; sending is irrevocable; sent recipients are locked / 抄送语义：收纳卡片即发送；发送不可撤回；已发送名单锁定 | `cc: string[]` pending picks + `ccSent: string[]` sent list; new recipients may be appended and sent again / cc 为待发送勾选、ccSent 为已发送名单；可追加新联系人再次发送（2026-11-29 用户确认） |
+| D-015 | The task/project list auto-syncs to the agent on every local save / 每次本地保存自动把任务/项目清单同步给 Agent | Fire-and-forget `POST /agent/tasks` (API_CONTRACT v0.2.1); silent failure never blocks local writes / 失败静默、绝不阻塞本地写入（2026-11-28） |
+| D-016 | Every change is synced to the GitHub monorepo when complete / 每次修改完成后同步 GitHub 单仓 | API-based sync via `tools/github_sync.js`; token passed via environment only, never committed / 经 tools/github_sync.js API 同步；token 仅经环境变量传入，绝不入库（2026-11-28） |
+| D-017 | Prototype backend runs on-device (Fold S), then migrates to Mac mini over SSH / 原型期后端先跑在 Fold S 本机，之后经 SSH 迁移至 Mac mini | Port 8765, placeholder Bearer token; migration plan user-confirmed / 端口 8765、占位 Bearer token；迁移方式用户已确认（2026-11-28）。Resolves O-008 / 解决 O-008 |
+| D-018 | Interactive terminal and GNX↔GNX federation added to scope / 可交互终端与 GNX 联邦通讯纳入范围 | Parked in ROADMAP idea pool with design notes; scheduled into phases later / 停放于 ROADMAP 想法池并附设计笔记，后续排入阶段（2026-11-28） |
 
 ## Working technical direction (not final deployment commitments)
 ## 当前技术方向（尚非最终部署承诺）
@@ -25,7 +33,7 @@ This log separates confirmed user decisions from working directions and unresolv
 | ID | Direction / 方向 | Revisit when / 重新评估时机 |
 |---|---|---|
 | W-001 | HarmonyOS client with ArkTS + ArkUI / HarmonyOS 客户端采用 ArkTS + ArkUI | After SDK and device verification / SDK 和设备验证完成后 |
-| W-002 | Node.js Workspace API, REST + optional WebSocket / Node.js Workspace API，REST + 可选 WebSocket | During API prototype / API 原型阶段 |
+| W-002 | Node.js Workspace API, REST + SSE / Node.js Workspace API，REST + SSE | Prototype v0.2 implements SSE streaming (WebSocket unused); revisit if bidirectional push is needed / 原型 v0.2 已实现 SSE 流式（未用 WebSocket）；需要双向推送时重新评估 |
 | W-003 | PostgreSQL as intended shared canonical DB / PostgreSQL 作为计划中的共享权威数据库 | Before backend implementation / 后端实现前 |
 | W-004 | Modular monolith initially / 初期采用模块化单体架构 | Reassess with measured scale/operational needs / 根据实际规模和运维需求重新评估 |
 | W-005 | OpenClaw as first agent adapter / OpenClaw 作为首个 Agent 适配器 | During first integration / 首次集成阶段 |
@@ -33,10 +41,10 @@ This log separates confirmed user decisions from working directions and unresolv
 
 ## Open questions / 开放问题
 
-- O-001: What exact DevEco Studio / DevEco Code versions are available on Fold S?  
-  O-001：Fold S 上可用的 DevEco Studio / DevEco Code 具体版本是什么？
-- O-002: How much free disk space remains, and what are the actual SDK/toolchain requirements?  
-  O-002：设备还剩多少可用磁盘空间？SDK 和工具链的实际空间要求是多少？
+- O-001: ~~What exact DevEco Studio / DevEco Code versions are available on Fold S?~~ Partially resolved 2026-11-28: DevEco Studio + DevEco Code run on-device; build and deploy verified end-to-end (exact version numbers still unrecorded).  
+  O-001：~~Fold S 上可用的 DevEco Studio / DevEco Code 具体版本是什么？~~ 2026-11-28 部分解决：DevEco Studio + DevEco Code 可在本机运行；构建与部署已端到端验证（具体版本号尚未记录）。
+- O-002: ~~How much free disk space remains, and what are the actual SDK/toolchain requirements?~~ Partially resolved 2026-11-28: toolchain fits and works on-device; exact free-space figure still unrecorded.  
+  O-002：~~设备还剩多少可用磁盘空间？SDK 和工具链的实际空间要求是多少？~~ 2026-11-28 部分解决：工具链已在本机装下并可用；确切剩余空间数值尚未记录。
 - O-003: Which HarmonyOS Calendar Kit APIs and permissions are available on the target SDK/device?  
   O-003：目标 SDK/设备支持哪些 HarmonyOS Calendar Kit API 和权限？
 - O-004: What background execution and transfer behavior can the HarmonyOS app reliably use?  
@@ -47,8 +55,8 @@ This log separates confirmed user decisions from working directions and unresolv
   O-006：在已确认指定文件夹同步的基础上，文件同步采用选择性、全量还是混合模式？
 - O-007: What official Xiaoyi Work / Huawei Agent / A2A APIs are available to third-party apps?  
   O-007：第三方应用能够使用哪些小艺 Work / Huawei Agent / A2A 官方 API？
-- O-008: Where should the initial Workspace API and database run?  
-  O-008：初期 Workspace API 和数据库应部署在哪里？
+- O-008: ~~Where should the initial Workspace API and database run?~~ Resolved 2026-11-28 by D-017: on-device during prototype, then Mac mini over SSH.  
+  O-008：~~初期 Workspace API 和数据库应部署在哪里？~~ 2026-11-28 由 D-017 解决：原型期跑本机，之后 SSH 迁移 Mac mini。
 - O-009: Which storage protocol and desktop sync clients best fit the separate Storage Node?  
   O-009：哪种存储协议和桌面同步客户端最适合独立 Storage Node？
 
