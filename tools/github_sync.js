@@ -4,8 +4,8 @@
  * Sync local project state to github.com/Natsuho-1947/Gravity-Nexus (monorepo,
  * restructured 2026-11-29 commit df58aab, see docs/DECISIONS.md):
  *   root: docs/ + AGENTS.md + README.md + knowledge/ + backend/ + tools/ + configs
- *   harmonyos7/ ← 本脚本负责的鸿蒙客户端（entry/ + 工程根配置）
- *   mac/ ← Mac 端 teammate 维护，本脚本不触碰
+ *   apps/harmonyos7/ ← 本脚本负责的鸿蒙客户端（entry/ + 工程根配置）
+ *   apps/macos/ ← Mac 端 teammate 维护，本脚本不触碰
  *
  * Usage:
  *   GNX_GITHUB_TOKEN=<fine-grained PAT, Contents: RW> node tools/github_sync.js "commit message"
@@ -26,9 +26,9 @@ const REPO = 'Natsuho-1947/Gravity-Nexus';
 const BRANCH = process.env.GNX_BRANCH || 'main';
 const TOKEN = process.env.GNX_GITHUB_TOKEN;
 
-// 2026-11-29 仓库重构（df58aab）：鸿蒙客户端整体挪入 harmonyos7/，
-// Mac 端在 mac/（teammate 维护）。本地工程根 → 远端 harmonyos7/ 前缀。
-const HARMONY_PREFIX = 'harmonyos7/';
+// 2026-11-29 Monorepo migration: the HarmonyOS client now lives under apps/harmonyos7/.
+// The local DevEco project root remains unchanged; only the remote repository prefix changes.
+const HARMONY_PREFIX = 'apps/harmonyos7/';
 
 const PROJECT_ROOT = '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
 const DOCS_ROOT = '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
