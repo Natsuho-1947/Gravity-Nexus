@@ -75,6 +75,10 @@
     {
       "name": "gnx_schedule_bg",
       "value": "#2657C769"
+    },
+    {
+      "name": "gnx_scrim",
+      "value": "#B31C1C1E"
     }
   ]
 }

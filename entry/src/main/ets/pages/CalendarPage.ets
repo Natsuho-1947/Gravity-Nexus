@@ -205,7 +205,7 @@ export struct CalendarPage {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#66000000')
+        .backgroundColor($r('app.color.gnx_scrim'))
         .backdropBlur(20)
         .onClick(() => {
           this.selectedDate = '';
@@ -935,7 +935,7 @@ export struct CalendarPage {
             .width('100%')
             .padding(16)
             .bindContentCover(this.selectedDate !== '', this.dayCover(), {
-              modalTransition: ModalTransition.DEFAULT,
+              modalTransition: ModalTransition.ALPHA,
               onDisappear: () => {
                 this.selectedDate = '';
               }
