@@ -28,9 +28,6 @@ This log separates confirmed user decisions from working directions and unresolv
 | D-018 | Interactive terminal and GNX↔GNX federation added to scope / 可交互终端与 GNX 联邦通讯纳入范围 | Parked in ROADMAP idea pool with design notes; scheduled into phases later / 停放于 ROADMAP 想法池并附设计笔记，后续排入阶段（2026-11-28） |
 | D-019 | The GNX client is the primary carrier and canonical data owner; the backend is a satellite / GNX 客户端为主体载体与权威数据所有者，后端为卫星节点 | Clarified 2026-11-29: Mac only hosts the OpenClaw agent (and incidentally a storage node — see D-007, storage is pluggable, Windows/custom devices later). The `/agent/tasks` registry is a file-persisted backend mirror (v0.2.2), not the source of truth; agent-assigned projects will sync agent→client, with the client persisting canonically / 2026-11-29 澄清：Mac 仅作 OpenClaw Agent 宿主（顺带存储节点——见 D-007，存储可插拔，以后可换 Windows/自定义设备）。/agent/tasks 登记表为后端落盘镜像（v0.2.2）而非权威；Agent 分配的项目走 agent→客户端 方向同步，由客户端权威持久化 |
 
-
-| D-021 | Offline-first operation, explicit sync conflict resolution, and user-visible audit history / 离线优先运行、显式同步冲突解决与用户可见操作审计 | Confirmed 2026-11-29: local edits remain available offline and queue for reconnect; conflicting local/remote changes must be reviewable with Keep local / Use incoming / Manual merge / Decide later choices; a dedicated Activity History records user/Agent/device/sync actions; filtered logs can be exported for AI analysis only after user review and explicit sharing. See `docs/SYNC_AND_AUDIT_SPEC.md`. / 2026-11-29 确认：离线时可继续本地编辑并排队等待重连；本地/远端冲突必须可查看，并提供保留本地、采用远端、手动合并、稍后处理；独立操作历史记录用户/Agent/设备/同步操作；日志可筛选导出供 AI 分析，但必须经用户预览并明确分享。详见 `docs/SYNC_AND_AUDIT_SPEC.md`。 |
-
 ## Working technical direction (not final deployment commitments)
 ## 当前技术方向（尚非最终部署承诺）
 

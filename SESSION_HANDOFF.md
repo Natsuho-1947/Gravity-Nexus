@@ -83,6 +83,7 @@
   此设计输入待用户确认后写入仓库 SYSTEM_ARCHITECTURE/DECISIONS（仓库同步时处理）。
   **组件划分（用户已确认，2026-11-28）**：两个 GNX 组件 + 一个第三方——① GNX 客户端（移动设备瘦客户端，即当前鸿蒙 App，将来 Mac/Windows 客户端）；② GNX 服务端 Hub（Mac mini，承载 Agent Hub/审批/会话/任务/日历/文件 + Provider 适配器）；③ OpenClaw 第三方不改（不 fork、独立升级），只写适配器对接。工程结构已对应：`backend/` = 服务端，`entry/` = 客户端，最终仓库同样一分为二。离线场景明确放弃（用户确认，类比远程控制）。
 - **D-020 GNX↔OpenClaw 数据边界（2026-11-29 用户确定）**：只同步结构化讯息（项目/任务/日程，走 `/agent/tasks` 类接口双向同步）；**聊天内容绝对隔离**——GNX 会话与 QQ 等其他 OpenClaw 通道的会话各自独立上下文，互不可见。OpenClaw 适配器必须为 GNX 开隔离会话（独立 session/记忆命名空间），结构化数据是唯一交叠点。背景：用户 OpenClaw 已接 QQ，GNX 定位为富客户端第二通道。
+- **D-021 离线优先 + 冲突解决 + 操作审计（2026-11-29 用户与 GPT 讨论后确定，远端推送 `66362cc`/`410fba5`）**：离线可继续本地编辑并排队重连；本地/远端冲突必须可查看，提供保留本地/采用远端/手动合并/稍后处理；独立操作历史时间线（区分 origin 与 last_modified_by）；日志可筛选导出 JSONL 供 AI 分析（默认脱敏、不导出聊天——守 D-020、用户主动发起）。完整规格：仓库 `docs/SYNC_AND_AUDIT_SPEC.md`（本地无此文件，远端独有）。**实施顺序**：①事件 Schema/实体版本/操作 ID/持久化 Outbox → ②版本感知同步+冲突检测 → ③冲突 UI → ④操作历史 UI → ⑤JSONL 导出 → ⑥留存与并发测试。现状差距：ProjectStore 无版本号/无同步状态/无审计事件，操作历史页不存在；第①步为数据模型改造切入。
 - 包名 `com.gravity.nexus`（用户选定）。
 - UI 风格：Mac 风、双侧边栏导航、毛玻璃卡片；浅色纯白+金、深色黑金；两套主题跟随系统（用户选定）。
 - 图标：功能性图标一律用 HarmonyOS 系统 Symbol 矢量库（主题自适应、零资产）；**GPT 图像生成只用于品牌/插画类资产**。用户曾提议接 GPT API 生成 SVG 图标（更美感的定制图标），暂缓，留作后续可选项。
@@ -115,6 +116,7 @@
 1b. ~~后端崩溃排查~~ ✅ 已闭环（2026-11-29 复核）：根因昨日已修（AGENT_ROUTE_RE 判路由，见第 6 节「已修 bug」），修后 server.log 无复现、uncaughtException 日志器在位，再崩可从 server.log 拿堆栈。
 2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期；D-020 边界下审批/委派也只走结构化通道）、Provider 错误分类细化；~~会话列表 UI~~ ✅ 已完成（2026-11-29，见第 1 节）。后端迁移 Mac mini 后写真实 OpenClaw 适配器（**必须按 D-020：GNX 隔离会话/独立记忆命名空间，仅结构化数据交叠**）。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
 3. 日历：~~甘特条接真实任务数据~~ ✅、~~月视图点日期查看当日日程~~ ✅（当日详情浮层 + 首页行程跳转交接）。
+3a. **D-021 落地（新，2026-11-29 起）**：按 `docs/SYNC_AND_AUDIT_SPEC.md` 实施顺序推进——第①步数据模型改造（Project 加 revision/opId、ProjectStore 写持久化 Outbox、现有 mutation 挂审计事件）→ ②版本感知同步+冲突检测 → ③冲突 UI → ④操作历史时间线页 → ⑤JSONL 导出 → ⑥留存与并发测试。
 4. 仓库同步：**首次同步已完成（2026-11-28，commit `061d770`，43 个文件）**：docs/ROADMAP.md（新想法池）+ 全部代码（entry/、backend/、tools/、SESSION_HANDOFF、根配置）已推送至 `Natsuho-1947/Gravity-Nexus` main 分支。远端独有文件未动（assets/brand 品牌 logo 素材、knowledge/DISCUSSIONS.md、.deveco skill — 本地快照没有它们，不影响）。**每次修改后跑**：`sh tools/sync_github.sh "commit msg"`（write PAT 存于仓库外 `~/.gnx_github_token`，600 权限，2026-11-29 用户提供并已落位；脚本读取后经环境变量传给 github_sync.js，**token 绝不进仓库/文档/命令行参数**）。DECISIONS 需补记 bundle name、UI 方向、终端/联邦新范围、D-020 等决策（下次同步一并推送）。
 5. 可选：GPT API 生成品牌化 SVG 图标（用户提供 API）。
 6. 可选：设置页支持调节卡片毛玻璃强度（blur + 透明度），用户已提出需求。
