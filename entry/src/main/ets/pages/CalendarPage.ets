@@ -36,13 +36,60 @@ export struct CalendarPage {
   private readonly monthSpan: number = 12;
   private readonly centerIndex: number = 12; // 今日所在月在月份带中的索引
   @State private swiperH: number = 0; // 月份带可视高度（vp），随窗口大小变化
-  private readonly fadeHeight: number = 60; // 顶/底渐隐遮罩高度（vp），只在边缘消隐
-  // 相邻月预览周数：窗口越高露出越多（全屏时上月末尾+下月开头数周同窗可见），矮窗口退到 0 只看当月
+
+  // 全屏/大窗口用宽行距大字号；小窗口保持紧凑行距
+  private isWide(): boolean {
+    return this.swiperH >= 600;
+  }
+
+  private dayRowH(): number {
+    return this.isWide() ? 46 : 34;
+  }
+
+  private dayFont(): number {
+    return this.isWide() ? 15 : 13;
+  }
+
+  private todayDiameter(): number {
+    return this.isWide() ? 36 : 30;
+  }
+
+  private blockSpace(): number {
+    return this.isWide() ? 5 : 2;
+  }
+
+  private segRowH(): number {
+    return this.isWide() ? 18 : 15;
+  }
+
+  private segBarH(): number {
+    return this.isWide() ? 14 : 12;
+  }
+
+  private segFont(): number {
+    return this.isWide() ? 9 : 8;
+  }
+
+  private weekLabelFont(): number {
+    return this.isWide() ? 12 : 11;
+  }
+
+  // 上下月预览与当月的间距：大窗口明显隔开
+  private previewGap(): number {
+    return this.isWide() ? 32 : 12;
+  }
+
+  // 顶/底渐隐遮罩高度（vp）：大窗口更高，把预览的外半侧渐隐掉
+  private fadeH(): number {
+    return this.isWide() ? 140 : 60;
+  }
+
+  // 相邻月预览周数：窗口越高露出越多，最多半月（其余靠边缘渐隐不可见），矮窗口退到 0 只看当月
   private previewWeeks(): number {
     if (this.swiperH <= 0) {
       return 1;
     }
-    return Math.max(0, Math.min(5, Math.floor((this.swiperH / 2 - 120) / 48)));
+    return Math.max(0, Math.min(3, Math.floor((this.swiperH / 2 - 120) / 48)));
   }
 
   private prevMonthOf(y: number, m: number): MonthItem {
@@ -59,10 +106,10 @@ export struct CalendarPage {
     return mi;
   }
 
-  // 预览行：tail=上月末尾几周，false=下月开头几周
+  // 预览行：tail=上月末尾几周，false=下月开头几周；单月最多露一半
   private previewRows(target: MonthItem, tail: boolean): WeekRow[] {
     const rows: WeekRow[] = this.weeks(target.year, target.month);
-    const k: number = this.previewWeeks();
+    const k: number = Math.min(this.previewWeeks(), Math.ceil(rows.length / 2));
     return tail ? rows.slice(rows.length - k) : rows.slice(0, k);
   }
 
@@ -214,18 +261,18 @@ export struct CalendarPage {
     Column() {
       if (day > 0) {
         Text(String(day))
-          .fontSize(13)
+          .fontSize(this.dayFont())
           .fontColor(this.isToday(y, m, day) ? Color.White : $r('app.color.gnx_text_primary'))
-          .width(30)
-          .height(30)
+          .width(this.todayDiameter())
+          .height(this.todayDiameter())
           .textAlign(TextAlign.Center)
-          .borderRadius(15)
+          .borderRadius(this.todayDiameter() / 2)
           .backgroundColor(this.isToday(y, m, day) ? $r('app.color.gnx_accent') : Color.Transparent)
       }
     }
     .id((ghost ? 'ghostDay-' : 'calDay-') + y + '-' + m + '-' + day)
     .layoutWeight(1)
-    .height(34)
+    .height(this.dayRowH())
     .justifyContent(FlexAlign.Center)
     .onClick(() => {
       if (day > 0) {
@@ -441,7 +488,7 @@ export struct CalendarPage {
       Row() {
         if (this.barStartDay(p, y, m) >= row.startDay) {
           Text(p.name)
-            .fontSize(8)
+            .fontSize(this.segFont())
             .fontColor(Color.White)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -450,18 +497,18 @@ export struct CalendarPage {
         }
       }
       .width(this.segWidthPct(p, row, y, m))
-      .height(12)
+      .height(this.segBarH())
       .borderRadius(3)
       .backgroundColor(p.color)
       .clip(true)
     }
     .width('100%')
-    .height(15)
+    .height(this.segRowH())
   }
 
   @Builder
   weekBlock(y: number, m: number, row: WeekRow, ghost: boolean) {
-    Column({ space: 2 }) {
+    Column({ space: this.blockSpace() }) {
       Row() {
         ForEach(row.days, (day: number) => {
           this.dayCell(y, m, day, ghost)
@@ -490,28 +537,16 @@ export struct CalendarPage {
     }
     .width('100%')
     .opacity(0.6)
-    .margin(tail ? { bottom: 12 } : { top: 12 })
+    .margin(tail ? { bottom: this.previewGap() } : { top: this.previewGap() })
   }
 
-  // 月份带中的一页：上月尾几周 + 当月（周标题+逐周日期计划条）+ 下月头几周，整簇垂直居中
+  // 月份带中的一页：上月尾几周 + 当月（逐周日期计划条，星期标题统一置顶在卡片上）+ 下月头几周，整簇垂直居中
   @Builder
   monthItem(mi: MonthItem) {
     Column() {
       if (this.previewWeeks() > 0) {
         this.monthPreview(this.prevMonthOf(mi.year, mi.month), true)
       }
-
-      Row() {
-        ForEach(this.weekLabels, (label: string) => {
-          Text(label)
-            .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-            .layoutWeight(1)
-            .textAlign(TextAlign.Center)
-        }, (label: string) => label)
-      }
-      .width('100%')
-      .margin({ bottom: 4 })
 
       ForEach(this.weeks(mi.year, mi.month), (row: WeekRow) => {
         this.weekBlock(mi.year, mi.month, row, false)
@@ -1093,6 +1128,19 @@ export struct CalendarPage {
             .width('100%')
             .margin({ bottom: 10 })
 
+            // 星期标题：固定置顶，所有月份共用（列与日格对齐）
+            Row() {
+              ForEach(this.weekLabels, (label: string) => {
+                Text(label)
+                  .fontSize(this.weekLabelFont())
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.Center)
+              }, (label: string) => label)
+            }
+            .width('100%')
+            .margin({ bottom: 4 })
+
             // 月份带：垂直 Swiper 逐月翻页（页内含相邻月预览条），卡片上下缘渐隐
             Stack({ alignContent: Alignment.TopStart }) {
               Swiper(this.swiperController) {
@@ -1119,7 +1167,7 @@ export struct CalendarPage {
               // 顶缘渐隐：只在边缘消隐露出的上一月尾部
               Column()
                 .width('100%')
-                .height(this.fadeHeight)
+                .height(this.fadeH())
                 .linearGradient({
                   angle: 180,
                   colors: [[$r('app.color.gnx_calendar_fade_solid'), 0], [$r('app.color.gnx_calendar_fade_clear'), 1]]
@@ -1129,7 +1177,7 @@ export struct CalendarPage {
               // 底缘渐隐：只在边缘消隐露出的下一月头部
               Column()
                 .width('100%')
-                .height(this.fadeHeight)
+                .height(this.fadeH())
                 .linearGradient({
                   angle: 180,
                   colors: [[$r('app.color.gnx_calendar_fade_clear'), 0], [$r('app.color.gnx_calendar_fade_solid'), 1]]
