@@ -20,14 +20,12 @@ export struct CalendarPage {
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
-  @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片起飞/回落点）
+  @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片缩放原点）
   @State tapY: number = 0;
-  @State cardCX: number = 0; // 卡片中心坐标（vp，动画驱动）
-  @State cardCY: number = 0;
-  @State cardScale: number = 1;
   private pageW: number = -1; // 页面尺寸（vp，openDay 时测量；-1 = 测量失败）
   private pageH: number = -1;
-  private closeTimer: number = -1; // 关闭动画计时器句柄
+  private readonly CARD_W: number = 340; // 当日详情卡固定尺寸，缩放原点按此换算
+  private readonly CARD_H: number = 380;
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -206,12 +204,8 @@ export struct CalendarPage {
     return this.selectedDate === formatDate(new Date());
   }
 
-  // 打开当日详情：卡片从点选日期格起飞（初始在点击处缩小态），挂载后动画飞至页面中心放大
+  // 打开当日详情：测量点击点与页面尺寸，供卡片 transition 计算缩放原点（钉在日期格上）
   private openDay(event: ClickEvent, day: number): void {
-    if (this.closeTimer >= 0) {
-      clearTimeout(this.closeTimer);
-      this.closeTimer = -1;
-    }
     try {
       const ui = this.getUIContext();
       const rect = ui.getComponentUtils().getRectangleById('calRoot');
@@ -225,39 +219,27 @@ export struct CalendarPage {
       this.tapX = 0;
       this.tapY = 0;
     }
-    this.cardCX = this.tapX;
-    this.cardCY = this.tapY;
-    this.cardScale = 0.35;
-    const date: string = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
-    this.selectedDate = date;
-    // 等首帧渲染出缩小态后再起飞，避免动画被跳过
-    setTimeout(() => {
-      if (this.selectedDate === date && this.closeTimer < 0) {
-        this.getUIContext().animateTo({ duration: 250, curve: Curve.Smooth }, () => {
-          if (this.pageW > 0) {
-            this.cardCX = this.pageW / 2;
-            this.cardCY = this.pageH / 2;
-          }
-          this.cardScale = 1;
-        });
-      }
-    }, 30);
+    this.selectedDate = formatDate(new Date(this.displayYear, this.displayMonth - 1, day));
   }
 
-  // 关闭当日详情：卡片缩回点选的日期格，动画结束后卸载
+  // 关闭当日详情：transition 反向缩回日期格
   private closeDay(): void {
-    if (this.selectedDate === '' || this.closeTimer >= 0) {
-      return;
+    this.selectedDate = '';
+  }
+
+  // 卡片入场缩放原点：点选日期格在「卡片坐标系」内的位置（vp）
+  // 卡片在浮层内居中 → 卡片左上角 = 页面中心 - 半宽/半高；点击点 - 左上角 = 卡内坐标
+  // 测量失败时退化为中心缩放（centerX/Y 默认 '50%'）
+  private cardScaleOpts(): ScaleOptions {
+    if (this.pageW > 0) {
+      return {
+        x: 0.35,
+        y: 0.35,
+        centerX: this.tapX - (this.pageW - this.CARD_W) / 2,
+        centerY: this.tapY - (this.pageH - this.CARD_H) / 2
+      };
     }
-    this.getUIContext().animateTo({ duration: 250, curve: Curve.Smooth }, () => {
-      this.cardCX = this.tapX;
-      this.cardCY = this.tapY;
-      this.cardScale = 0.35;
-    });
-    this.closeTimer = setTimeout(() => {
-      this.closeTimer = -1;
-      this.selectedDate = '';
-    }, 260);
+    return { x: 0.35, y: 0.35 };
   }
 
   // 当日详情浮层：毛玻璃暗层淡入 + 卡片从点选日期位置放大浮现
@@ -322,10 +304,14 @@ export struct CalendarPage {
           .margin({ top: 12, bottom: 4 })
 
         if (this.dayProjects().length === 0) {
-          Text('当日暂无项目安排')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-            .margin({ top: 12, bottom: 12 })
+          Column() {
+            Text('当日暂无项目安排')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
         } else {
           Scroll() {
             Column({ space: 12 }) {
@@ -374,23 +360,24 @@ export struct CalendarPage {
             .width('100%')
             .padding({ top: 8, bottom: 4 })
           }
-          .constraintSize({ maxHeight: 320 })
+          .layoutWeight(1)
           .width('100%')
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
         }
       }
-      .width(340)
+      .width(this.CARD_W)
+      .height(this.CARD_H)
       .padding(16)
       .borderRadius(16)
       .backgroundColor($r('app.color.gnx_glass_surface'))
       .backdropBlur(30)
       .borderWidth(0.5)
       .borderColor($r('app.color.gnx_glass_border'))
-      .markAnchor({ x: '50%', y: '50%' })
-      .position({ x: this.cardCX, y: this.cardCY })
-      .scale({ x: this.cardScale, y: this.cardScale })
+      .transition(TransitionEffect.scale(this.cardScaleOpts())
+        .combine(TransitionEffect.OPACITY)
+        .animation({ duration: 250, curve: Curve.Smooth }))
   }
 
   // 叠在日历上的项目路线条段：横跨起始日到结束日的列
