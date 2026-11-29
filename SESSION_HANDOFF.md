@@ -51,7 +51,7 @@
 ## 4. 架构摘要 / Architecture
 
 ### 后端原型（临时，设备本地 Node v24.18.1）
-- `backend/server.js` v0.2.1-phase2：端口 **8765**；`GET /health` 免鉴权；其余需 `Authorization: Bearer gnx-dev-token`。Phase 2 Agent 接口：`POST/GET /agent/sessions`、`GET/POST /agent/sessions/{id}/messages`（202/409 忙锁）、`GET /agent/sessions/{id}/events`（SSE 流，单会话单流）、`POST/GET /agent/tasks`（任务同步，内存态）。Agent Hub 拥有会话/SSE 分发/忙跟踪/20s 超时；Provider 只 emit 事件（MockProvider 启用，OpenClawProvider 占位）。事件断流排队、重连补发。
+- `backend/server.js` v0.2.2-phase2：端口 **8765**；`GET /health` 免鉴权；其余需 `Authorization: Bearer gnx-dev-token`。Phase 2 Agent 接口：`POST/GET /agent/sessions`、`GET/POST /agent/sessions/{id}/messages`（202/409 忙锁）、`GET /agent/sessions/{id}/events`（SSE 流，单会话单流）、`POST/GET /agent/tasks`（任务同步，**v0.2.2 起落盘镜像 `backend/data/tasks.json`**：原子写 tmp+rename、启动恢复、`data/` 目录不入 git（sync 脚本 SKIP_DIRS）；**客户端为权威（D-019），登记表仅镜像**）。Agent Hub 拥有会话/SSE 分发/忙跟踪/20s 超时；Provider 只 emit 事件（MockProvider 启用，OpenClawProvider 占位）。事件断流排队、重连补发。落盘已回归验证（POST→重启→GET 原样恢复，2026-11-29）。
 - 启动：`sh backend/start.sh`（nohup，日志 backend/server.log）。**设备重启后必须重新执行**。
 - **重启/杀进程必须在本地 shell 做**（本工具 bash 就在设备上，是 20020186 用户）：`ps -ef | grep server.js | grep -v grep | awk '{print $2}' | xargs -r kill`；`hdc shell` 是受限 shell（kill 无权限、无 bash）。
 - **已修 bug（勿重蹈）**：`handleAgentRoutes` 内部 `return send(...)` 返回 undefined，外层 if 判 falsy 落到 404 二次写头 → `ERR_HTTP_HEADERS_SENT` 崩溃。已改为 `AGENT_ROUTE_RE.test()` 判路由。
@@ -104,7 +104,8 @@
 ## 7. 待办（按优先级）/ Next Steps
 
 1. ~~导航重构~~ ✅ 已完成（2026-11-28 晚，见第 1/6 节）。
-1a. ~~API_CONTRACT 补 /agent/tasks 文档~~ ✅ 已完成（2026-11-29，commit `1774b51`，v0.2.1 节：全量替换/内存态/字段清单/64KB 上限）。
+1a. ~~API_CONTRACT 补 /agent/tasks 文档~~ ✅ 已完成（2026-11-29，commit `1774b51`；后随落盘升级为 v0.2.2 节：镜像语义/字段清单/64KB 上限）。
+1c. ~~任务登记表落盘（B 方案）~~ ✅ 已完成（2026-11-29）：`backend/data/tasks.json` 原子写 + 启动恢复 + 回归验证；**架构澄清记为 D-019**（GNX 客户端=主体与权威，后端=卫星：Agent 宿主+可插拔存储节点；A 方案「Hub 权威」被否决）；ROADMAP Phase 3 表述已改为「Agent 分配走 agent→客户端，客户端权威入库」。
 1b. ~~后端崩溃排查~~ ✅ 已闭环（2026-11-29 复核）：根因昨日已修（AGENT_ROUTE_RE 判路由，见第 6 节「已修 bug」），修后 server.log 无复现、uncaughtException 日志器在位，再崩可从 server.log 拿堆栈。
 2. **Phase 2 剩余**：审批记录与委派确认（AGENT_ECOSYSTEM.md 审批生命周期）、会话列表 UI、Provider 错误分类细化；后端迁移 Mac mini 后写真实 OpenClaw 适配器。迁移方式已确认：SSH 远程登录控制 Mac mini（用户已知悉），从 Fold S 终端 `ssh user@ip` 部署 `backend/`，`node server.js` 常驻，客户端 baseUrl 改为局域网 IP。
 3. 日历：甘特条接真实任务数据；月视图点日期查看当日日程（可做）。

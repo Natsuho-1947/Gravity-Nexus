@@ -14,13 +14,50 @@
  * 在后端迁移到 Mac mini 之前，OpenClaw 保持为已注册的占位实现。
  */
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 
 const PORT = 8765;
 const TOKEN = 'gnx-dev-token'; // Prototype placeholder, not a real credential. / 原型占位符，非真实凭证。
-const API_VERSION = '0.2.1-phase2';
+const API_VERSION = '0.2.2-phase2';
 const PHASE = 'phase2-prototype';
 const PROVIDER_TIMEOUT_MS = 20000;
 const MAX_BODY_BYTES = 65536;
+
+// ---------------- Agent task registry (client-canonical, backend mirror) ----------------
+// v0.2.2: the GNX client stays the canonical owner of tasks/projects (DECISIONS D-019);
+// this registry is a file-persisted mirror so the agent keeps its context across restarts.
+// v0.2.2: GNX 客户端仍为任务/项目的权威所有者（DECISIONS D-019）；本登记表为落盘镜像，
+// 让 Agent 在服务重启后仍保有上下文。后续换 PostgreSQL。
+const DATA_DIR = path.join(__dirname, 'data');
+const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
+
+function loadTasksFromDisk() {
+  try {
+    const raw = fs.readFileSync(TASKS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed.tasks)) {
+      agentTasks = parsed.tasks;
+      agentTasksSyncedAt = typeof parsed.syncedAt === 'string' ? parsed.syncedAt : null;
+      console.log('[GNX] agent tasks restored from disk: ' + agentTasks.length + ' item(s), syncedAt=' + agentTasksSyncedAt);
+    }
+  } catch (e) {
+    // First run or unreadable file: start empty. / 首次运行或文件不可读：从空清单开始。
+  }
+}
+
+function persistTasksToDisk() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmp = TASKS_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ tasks: agentTasks, syncedAt: agentTasksSyncedAt }));
+    fs.renameSync(tmp, TASKS_FILE); // Atomic on same filesystem. / 同文件系统下原子替换。
+  } catch (e) {
+    console.error('[GNX] failed to persist agent tasks: ' + (e && e.message ? e.message : String(e)));
+  }
+}
 
 // Keep the prototype alive on unexpected errors, but always leave a trace.
 // 原型阶段遇到未捕获异常时保活，但必须留下排查线索。
@@ -348,6 +385,7 @@ function handleTaskRoutes(req, res, url) {
         }
         agentTasks = tasks;
         agentTasksSyncedAt = new Date().toISOString();
+        persistTasksToDisk(); // v0.2.2: mirror survives restart / 落盘镜像，重启不丢
         console.log('[GNX] agent tasks synced: ' + agentTasks.length + ' item(s) at ' + agentTasksSyncedAt);
         return send(res, 200, { ok: true, count: agentTasks.length, syncedAt: agentTasksSyncedAt });
       })
@@ -355,6 +393,10 @@ function handleTaskRoutes(req, res, url) {
   }
   return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');
 }
+
+// Restore the mirrored registry before the server starts accepting requests.
+// 服务开始受理请求前恢复镜像登记表。
+loadTasksFromDisk();
 
 const server = http.createServer((req, res) => {
   let url;

@@ -70,8 +70,10 @@ This roadmap is staged by risk reduction. Dates are intentionally omitted until 
   增加地点详情和地图应用跳转能力。
 - [x] Work projects (「项目」 page, 2026-11-28 demo slice): custom name/content/color/date range, stored client-side (AppStorage), rendered as calendar roadmap bars plus a collapsible game-style quest panel on the calendar's right side; shared data model across ProjectsPage, roadmap bars, and quest panel.  
   工作项目（「项目」页，2026-11-28 演示切片）：自定义名称/内容/颜色/日期，客户端存储（AppStorage），渲染为日历路线图条 + 日历右侧可收纳的游戏风任务栏；项目页、路线图、任务栏共用同一数据模型。
-- [ ] Persist projects in the Hub backend and let the agent assign them by default (colors and content user-customizable).  
-  项目数据落 Hub 后端持久化，默认由 Agent 分配（颜色与内容可由用户自定义）。
+- [x] Persist the task/project registry on the backend (2026-11-29, v0.2.2): file-persisted mirror at `backend/data/tasks.json`, restored on restart. The GNX client stays the canonical owner (DECISIONS D-019); the backend is a satellite (agent host, pluggable storage node).  
+  任务/项目登记表在后端持久化（2026-11-29，v0.2.2）：落盘镜像至 `backend/data/tasks.json`，重启恢复。GNX 客户端仍为权威所有者（DECISIONS D-019）；后端为卫星节点（Agent 宿主、可插拔存储节点）。
+- [ ] Let the agent assign projects by default: assignments flow agent → client, the client commits them canonically (colors and content user-customizable). Replaces the earlier "persist projects in the Hub backend" wording.  
+  Agent 默认分配项目：分配走 agent → 客户端 方向，由客户端权威入库（颜色与内容用户可自定义）。替代早前「项目数据落 Hub 后端」的表述。
 
 **Exit condition:** the primary restaurant-to-calendar workflow works with clear approval and no duplicate events.  
 **阶段完成条件：** 餐厅到日历的核心流程能够正常运行，审批清晰且不会产生重复事件。

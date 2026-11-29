@@ -26,6 +26,7 @@ This log separates confirmed user decisions from working directions and unresolv
 | D-016 | Every change is synced to the GitHub monorepo when complete / 每次修改完成后同步 GitHub 单仓 | API-based sync via `tools/github_sync.js`; token passed via environment only, never committed / 经 tools/github_sync.js API 同步；token 仅经环境变量传入，绝不入库（2026-11-28） |
 | D-017 | Prototype backend runs on-device (Fold S), then migrates to Mac mini over SSH / 原型期后端先跑在 Fold S 本机，之后经 SSH 迁移至 Mac mini | Port 8765, placeholder Bearer token; migration plan user-confirmed / 端口 8765、占位 Bearer token；迁移方式用户已确认（2026-11-28）。Resolves O-008 / 解决 O-008 |
 | D-018 | Interactive terminal and GNX↔GNX federation added to scope / 可交互终端与 GNX 联邦通讯纳入范围 | Parked in ROADMAP idea pool with design notes; scheduled into phases later / 停放于 ROADMAP 想法池并附设计笔记，后续排入阶段（2026-11-28） |
+| D-019 | The GNX client is the primary carrier and canonical data owner; the backend is a satellite / GNX 客户端为主体载体与权威数据所有者，后端为卫星节点 | Clarified 2026-11-29: Mac only hosts the OpenClaw agent (and incidentally a storage node — see D-007, storage is pluggable, Windows/custom devices later). The `/agent/tasks` registry is a file-persisted backend mirror (v0.2.2), not the source of truth; agent-assigned projects will sync agent→client, with the client persisting canonically / 2026-11-29 澄清：Mac 仅作 OpenClaw Agent 宿主（顺带存储节点——见 D-007，存储可插拔，以后可换 Windows/自定义设备）。/agent/tasks 登记表为后端落盘镜像（v0.2.2）而非权威；Agent 分配的项目走 agent→客户端 方向同步，由客户端权威持久化 |
 
 ## Working technical direction (not final deployment commitments)
 ## 当前技术方向（尚非最终部署承诺）

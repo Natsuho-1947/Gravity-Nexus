@@ -114,19 +114,19 @@ Event payloads (`data:` lines) / 事件负载：
 
 ---
 
-## v0.2.1 — Agent task registry / Agent 任务登记
+## v0.2.2 — Agent task registry / Agent 任务登记
 
-Status: **Working assumption** — the client pushes its full task/project list so the agent knows the user's plan. This is the precursor to Phase 3 "projects persisted in the Hub backend" (ROADMAP); once persistence lands, this contract will be revised.
-状态：**工作假设**——客户端全量推送自己的任务/项目清单，让 Agent 感知用户的工作安排。这是 Phase 3「项目数据落 Hub 后端持久化」的前置；持久化落地后本契约将修订。
+Status: **Working assumption** — the client pushes its full task/project list so the agent knows the user's plan. The GNX client remains the canonical owner of this data (DECISIONS D-019); the registry is a backend mirror for agent context, file-persisted since v0.2.2 so it survives server restarts.
+状态：**工作假设**——客户端全量推送自己的任务/项目清单，让 Agent 感知用户的工作安排。数据权威归 GNX 客户端（DECISIONS D-019）；本登记表是供 Agent 保持上下文的后端镜像，自 v0.2.2 起落盘持久化，服务重启不丢。
 
 Semantics / 语义：
 
 - **Full replacement, last-write-wins.** Every `POST` replaces the entire registry; there is no per-item update. The client fires this on every local save (fire-and-forget; silent failure does not block local writes).
   **全量替换，后写覆盖。** 每次 `POST` 整体替换登记表，无单条更新。客户端每次本地保存都会触发（fire-and-forget，同步失败静默、不阻塞本地写入）。
-- **In-memory only.** The registry is lost on server restart. Persistence arrives with the Phase 3 backend work.
-  **仅内存存储。** 服务重启即丢失。持久化随 Phase 3 后端工作落地。
-- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `active`, `cc` (string[]), `ccSent` (string[]), `hidden`. The server does not validate or transform fields — it is a registry, not a source of truth (yet).
-  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`active`、`cc`（string[]）、`ccSent`（string[]）、`hidden`。服务端不校验、不转换字段——它是登记表，尚不是权威数据源。
+- **File-persisted mirror.** The registry is persisted to `backend/data/tasks.json` (atomic write via temp file + rename) and restored on server start. It is a mirror, not the source of truth — the client stays canonical (D-019).
+  **落盘镜像。** 登记表持久化到 `backend/data/tasks.json`（临时文件 + rename 原子写），服务启动时恢复。它是镜像而非权威数据源——权威在客户端（D-019）。
+- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `byAgent`, `cc` (string[]), `ccSent` (string[]), `hidden`. The server does not validate or transform fields — it is a registry, not a source of truth.
+  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`byAgent`、`cc`（string[]）、`ccSent`（string[]）、`hidden`。服务端不校验、不转换字段——它是登记表，不是权威数据源。
 
 ### `POST /agent/tasks` — full-sync tasks / 全量同步任务
 
@@ -135,7 +135,7 @@ Requires Bearer auth. 需 Bearer 鉴权。
 Request (body limit 64KB / 请求体上限 64KB):
 ```json
 { "tasks": [ { "id": "p-1", "name": "...", "desc": "", "color": "#B8860B",
-  "startDate": "2026-11-24", "endDate": "2026-12-05", "active": true,
+  "startDate": "2026-11-24", "endDate": "2026-12-05", "byAgent": true,
   "cc": ["王总"], "ccSent": ["王总"], "hidden": false } ] }
 ```
 
@@ -156,5 +156,5 @@ Response `200`:
 { "tasks": [ … ], "syncedAt": "2026-11-28T09:30:00.000Z" }
 ```
 
-`syncedAt` is `null` if nothing has been synced since server start.
-服务启动后从未同步过则 `syncedAt` 为 `null`。
+`syncedAt` is `null` if nothing has ever been synced (the persisted file also carries it across restarts).
+`syncedAt` 若从未同步过则为 `null`（落盘文件会带着它跨重启保留）。

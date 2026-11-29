@@ -27,7 +27,7 @@ const PROJECT_ROOT = '/storage/Users/currentUser/Documents/DevEcoStudioProjects/
 const DOCS_ROOT = '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
 
 const SKIP_DIRS = new Set(['build', '.hvigor', 'oh_modules', 'node_modules', '.cxx',
-  '.deveco', '.preview', 'intermediates', 'test', '.idea', '.git', 'hvigor']);
+  '.deveco', '.preview', 'intermediates', 'test', '.idea', '.git', 'hvigor', 'data']);
 const SKIP_FILES = new Set(['local.properties', 'server.log']);
 const SKIP_EXT = new Set(['.hap', '.p12', '.p7b', '.cer', '.csr', '.log']);
 
