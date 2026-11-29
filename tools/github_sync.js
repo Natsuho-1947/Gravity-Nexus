@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 /**
  * GNX GitHub 同步脚本（免 git 二进制，走 GitHub git data API）
- * Sync local project state to github.com/Natsuho-1947/Gravity-Nexus (monorepo:
- * docs/ + AGENTS.md + README.md + knowledge/ + entry/ + backend/ + root configs).
+ * Sync local project state to github.com/Natsuho-1947/Gravity-Nexus (monorepo,
+ * restructured 2026-11-29 commit df58aab, see docs/DECISIONS.md):
+ *   root: docs/ + AGENTS.md + README.md + knowledge/ + backend/ + tools/ + configs
+ *   harmonyos7/ ← 本脚本负责的鸿蒙客户端（entry/ + 工程根配置）
+ *   mac/ ← Mac 端 teammate 维护，本脚本不触碰
  *
  * Usage:
  *   GNX_GITHUB_TOKEN=<fine-grained PAT, Contents: RW> node tools/github_sync.js "commit message"
@@ -22,6 +25,10 @@ const path = require('path');
 const REPO = 'Natsuho-1947/Gravity-Nexus';
 const BRANCH = process.env.GNX_BRANCH || 'main';
 const TOKEN = process.env.GNX_GITHUB_TOKEN;
+
+// 2026-11-29 仓库重构（df58aab）：鸿蒙客户端整体挪入 harmonyos7/，
+// Mac 端在 mac/（teammate 维护）。本地工程根 → 远端 harmonyos7/ 前缀。
+const HARMONY_PREFIX = 'harmonyos7/';
 
 const PROJECT_ROOT = '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
 const DOCS_ROOT = '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
@@ -101,15 +108,20 @@ async function main() {
   const files = [];
   // 文档快照（仓库根：README.md / AGENTS.md / docs/* / knowledge/*）
   walk(DOCS_ROOT, '', files);
-  // 项目根配置 + 交接文档
-  const rootFiles = ['SESSION_HANDOFF.md', 'build-profile.json5', 'oh-package.json5', 'hvigorfile.ts'];
+  // 项目根配置 + 交接文档（交接文档在仓库根，工程配置在 harmonyos7/ 下）
+  const rootFiles = ['SESSION_HANDOFF.md'];
   for (const f of rootFiles) {
     const p = path.join(PROJECT_ROOT, f);
     if (fs.existsSync(p)) files.push({ local: p, repoPath: f });
   }
-  // 后端 + 客户端源码
+  const harmonyRootFiles = ['build-profile.json5', 'oh-package.json5', 'hvigorfile.ts'];
+  for (const f of harmonyRootFiles) {
+    const p = path.join(PROJECT_ROOT, f);
+    if (fs.existsSync(p)) files.push({ local: p, repoPath: HARMONY_PREFIX + f });
+  }
+  // 后端 + 客户端源码 + 同步脚本（backend/tools 留仓库根共享；entry 在 harmonyos7/ 下）
   walk(path.join(PROJECT_ROOT, 'backend'), 'backend', files);
-  walk(path.join(PROJECT_ROOT, 'entry'), 'entry', files);
+  walk(path.join(PROJECT_ROOT, 'entry'), HARMONY_PREFIX + 'entry', files);
   walk(path.join(PROJECT_ROOT, 'tools'), 'tools', files);
   console.log('Local managed files: ' + files.length);
 
