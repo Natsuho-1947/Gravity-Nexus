@@ -8,8 +8,8 @@ Gravity Nexus（GNX，引枢）是一个由用户拥有的个人工作空间，�
 
 ## Project status / 项目状态
 
-This repository is a multi-platform monorepo. The HarmonyOS 7 client lives in `harmonyos7/`, the macOS client is developed independently in `mac/`, and shared backend services, product specifications, and project knowledge remain at the repository root.  
-本仓库采用多平台 monorepo 结构。HarmonyOS 7 客户端位于 `harmonyos7/`，macOS 客户端在 `mac/` 中独立开发，共享后端服务、产品规范和项目知识则保留在仓库根目录。
+This repository uses a multi-platform Monorepo structure: independent clients live under `apps/`, shared contracts and cross-platform modules under `packages/`, and repository-level tests under `tests/`. The backend remains a modular application under `backend/`.  
+本仓库采用多平台 Monorepo 结构：独立客户端位于 `apps/`，共享契约与跨平台模块位于 `packages/`，仓库级测试位于 `tests/`。后端暂时保留为 `backend/` 下的模块化应用。
 
 ## Core principle / 核心原则
 
@@ -21,39 +21,37 @@ GNX 是工作空间数据的权威来源。Agent 通过明确授权、限定权�
 
 ## Start here / 从这里开始
 
+- [Monorepo structure / Monorepo 结构](docs/MONOREPO_STRUCTURE.md)
 - [Product brief / 产品简介](docs/PRODUCT_BRIEF.md)
 - [System architecture / 系统架构](docs/SYSTEM_ARCHITECTURE.md)
 - [Agent ecosystem and approval flow / Agent 生态与审批流程](docs/AGENT_ECOSYSTEM.md)
 - [Data model / 数据模型](docs/DATA_MODEL.md)
 - [Security and permissions / 安全与权限](docs/SECURITY_AND_PERMISSIONS.md)
+- [Synchronization and audit specification / 同步与审计规范](docs/SYNC_AND_AUDIT_SPEC.md)
 - [Design guidelines / 设计规范](docs/DESIGN_GUIDELINES.md)
 - [Roadmap / 路线图](docs/ROADMAP.md)
 - [Decision log / 决策记录](docs/DECISIONS.md)
 - [Knowledge base guide / 知识库指南](knowledge/README.md)
-- [Discussion index / 讨论索引](knowledge/DISCUSSIONS.md)
-- [Design notes / 设计笔记](knowledge/DESIGN_NOTES.md)
-- [Technical research / 技术研究](knowledge/TECHNICAL_RESEARCH.md)
-- [Open questions / 待解决问题](knowledge/OPEN_QUESTIONS.md)
-- [Curated chat history index / 精选讨论记录索引](knowledge/CHAT_HISTORY.md)
 - [AI contributor instructions / AI 协作者规则](AGENTS.md)
 - [DevEco Code project skill / DevEco Code 项目技能](.deveco/skills/gnx-context/SKILL.md)
 
-## Platform projects / 平台工程
+## Applications / 客户端应用
 
-- [HarmonyOS 7 client / HarmonyOS 7 客户端](harmonyos7/README.md)
-- [macOS client / macOS 客户端](mac/README.md)
+- [HarmonyOS 7 client / HarmonyOS 7 客户端](apps/harmonyos7/README.md)
+- [macOS client / macOS 客户端](apps/macos/README.md)
 
-Each platform owns its application code and build configuration. Shared APIs, data contracts, product decisions, and architecture documents are maintained at the repository root.  
-每个平台独立维护自己的应用代码与构建配置。共享 API、数据契约、产品决策和架构文档统一在仓库根目录维护。
+Each platform owns its application code and build configuration. Platform-specific UI, system integrations, and native dependencies stay inside the corresponding app.  
+每个平台独立维护自己的应用代码与构建配置。平台专属 UI、系统集成和原生依赖保留在对应应用目录内。
 
-## Initial technology direction / 初步技术方向
+## Shared modules / 共享模块
 
-- HarmonyOS client: ArkTS + ArkUI.  
-  HarmonyOS 客户端：采用 ArkTS + ArkUI。
+The `packages/` directory is the home for technology-neutral contracts, schemas, protocol definitions, and reusable cross-platform assets. Do not force ArkTS and Swift application code into a shared runtime merely to claim code reuse.  
+`packages/` 用于存放与平台技术栈解耦的接口契约、数据 Schema、协议定义和可复用跨端资产。不要为了追求代码复用而强行让 ArkTS 与 Swift 应用代码运行在同一套运行时中。
+
+## Backend and architecture / 后端与架构
+
 - Workspace backend: Node.js, REST API, with WebSocket/event delivery where useful.  
   工作空间后端：采用 Node.js，提供 REST API，并在适用场景使用 WebSocket/事件推送。
-- Data: PostgreSQL as the intended shared source of truth; SQLite may be used for isolated local prototyping.  
-  数据层：计划以 PostgreSQL 作为共享权威数据源；独立本地原型可使用 SQLite。
 - Agent integrations: provider adapters, beginning with OpenClaw.  
   Agent 集成：通过 Provider 适配器接入，初期从 OpenClaw 开始。
 - File storage: a separate storage node with controlled APIs and synchronization clients.  
@@ -61,36 +59,41 @@ Each platform owns its application code and build configuration. Shared APIs, da
 - Deployment: start as a modular monolith; split services only when justified.  
   部署架构：初期采用模块化单体，只有在确有必要时才拆分服务。
 
-These are working decisions and constraints, not a claim that implementation or device compatibility has already been verified.  
-以上属于当前技术方向和约束，并不代表相关功能已经实现或设备兼容性已经验证。
+These are working directions, not a claim that implementation or device compatibility has already been verified.  
+以上属于当前技术方向，并不代表相关功能已经实现或设备兼容性已经验证。
 
 ## Repository structure / 仓库结构
 
 ```text
 .
+├── apps/
+│   ├── harmonyos7/       # HarmonyOS 7 client / HarmonyOS 7 客户端
+│   └── macos/            # macOS client / macOS 客户端
+├── backend/              # Modular backend / 模块化后端
+├── packages/
+│   ├── api-contracts/    # API schemas and contracts / API Schema 与契约
+│   ├── data-models/      # Shared data definitions / 共享数据定义
+│   ├── sync-protocol/    # Sync and conflict protocol / 同步与冲突协议
+│   ├── agent-protocol/   # Agent interoperability / Agent 互操作协议
+│   └── test-fixtures/    # Shared test data / 共享测试数据
+├── tests/
+│   ├── integration/      # Cross-module integration / 跨模块集成测试
+│   ├── contract/         # API and schema compatibility / API 与 Schema 兼容性测试
+│   ├── e2e/              # End-to-end tests / 端到端测试
+│   └── scenarios/        # Reusable business scenarios / 可复用业务场景
+├── infrastructure/       # CI and deployment assets / CI 与部署资产
+├── docs/                 # Product and engineering specifications / 产品与工程规范
+├── knowledge/            # Research and discussion context / 研究与讨论资料
+├── assets/               # Brand and shared assets / 品牌与共享资源
+├── tools/                # Developer utilities / 开发工具
 ├── AGENTS.md
-├── README.md
-├── docs/
-│   ├── PRODUCT_BRIEF.md
-│   ├── SYSTEM_ARCHITECTURE.md
-│   ├── AGENT_ECOSYSTEM.md
-│   ├── DATA_MODEL.md
-│   ├── SECURITY_AND_PERMISSIONS.md
-│   ├── DESIGN_GUIDELINES.md
-│   ├── ROADMAP.md
-│   └── DECISIONS.md
-├── knowledge/
-│   ├── README.md
-│   ├── DISCUSSIONS.md
-│   ├── DESIGN_NOTES.md
-│   ├── TECHNICAL_RESEARCH.md
-│   ├── OPEN_QUESTIONS.md
-│   └── CHAT_HISTORY.md
-└── .deveco/
-    └── skills/
-        └── gnx-context/
-            └── SKILL.md
+└── README.md
 ```
+
+## Test placement / 测试放置规则
+
+Unit tests stay beside the module they test. Repository-level integration, contract, end-to-end, and cross-device scenario tests live under `tests/`. A test should be placed according to the behavior boundary it verifies, not merely the language used.  
+单元测试放在被测模块附近。仓库级集成测试、契约测试、端到端测试和跨设备场景测试统一放在 `tests/`。测试位置应由它验证的行为边界决定，而不是仅由使用的编程语言决定。
 
 ## Documentation language / 文档语言
 
