@@ -134,6 +134,7 @@
 5. 可选：GPT API 生成品牌化 SVG 图标（用户提供 API）。
 6. 可选：设置页支持调节卡片毛玻璃强度（blur + 透明度），用户已提出需求。
 7. ClashBox 证书续签（2027-11）。
+8. **正式 Logo V1.2.1 集成 ✅（2026-11-30 上午）**：用户上传官方 Logo 到远端 `assets/brand/logo/`（README 注明：浅色用 #B8860B 透明底、深色用 #D4AF37，V1.2.1 为发布规格 89% 画布宽）。Illustrator 导出 SVG 内含 `<style>` CSS 类（ArkUI 不支持），新工具 `tools/inline_svg_style.js`（v2）转换：类内联为属性 + display:none 隐藏子树完整删除（栈式配对，v1 只删开标签致黑底 rect 泄漏）+ 清空组。转换后特性全在 ArkUI 支持范围（polyline/polygon/line/transform/stroke-miterlimit，无滤镜渐变文本）。已集成 `entry/src/main/resources/base/media/logo.svg`（浅色）+ `dark/media/logo.svg`（深色），删除原 logo.png 双份。构建部署通过；**浅色模式像素级验证通过**（snapshot_display 截图 + jpeg-js 解码采样：侧栏 logo 区 13.8% #B8860B 金色像素、76.1% 浅背景、零暗块）；深色版同管线转换、结构校验通过，视觉验证待设备切深色模式时确认。**本环境工具链备忘**：`snapshot_display` 仅支持 .jpeg 后缀；`power-shell wakeup` + `power-shell timeout -o 600`（防自动锁屏）；设备锁屏后 uitest/hdc 均无法解锁需人工；jpeg-js 装于 `/data/storage/el2/base/temp/deveco/imgtool/`；本会话模型不支持读图，视觉验证走"截图→Node 解码→区域像素统计"路径。
 
 ## 8. 常用命令 / Commands
 
