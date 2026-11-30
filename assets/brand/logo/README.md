@@ -18,11 +18,15 @@ English:
 - `Gravity Nexus LOGO V1.1.svg` — white plate, original scale / 白底，原始尺寸
 - `Gravity Nexus LOGO V1.0.1.svg` — black plate, mark at 116% / 黑底，主体 116%
 - `Gravity Nexus LOGO V1.1.1.svg` — white plate, mark at 116% / 白底，主体 116%
+- `Gravity Nexus LOGO V1.2 (浅色用).svg` — gold mark on transparent for light grounds, original scale / 金色标透明底（浅色用），原始尺寸
+- `Gravity Nexus LOGO V1.2.1 (浅色用).svg` — gold mark on transparent for light grounds, released scale / 金色标透明底（浅色用），发布规格
 
 ## Geometry / 几何
 
 English:
 The mark is built from two HarmonyOS-style rings probing toward each other, joined by a wormhole neck. Both released variants are verified with circular and rounded-square masks; the mark keeps clear of the mask edge.
+
+`V1.2 (浅色用)` is the gold (#B8860B) mark on a transparent ground, strokes inked in the same gold; `V1.2.1 (浅色用)` applies the released spec — mark at 89% of canvas width, centred — which is a 112.95% scale because this drawing already sits slightly wider in its canvas.
 
 中文：
 主体由两个鸿蒙 O 式光圈朝中间探头、中间以虫洞颈部相连构成。两个发布版都做过圆形与圆角方形遮罩测试，主体不贴遮罩边缘。
