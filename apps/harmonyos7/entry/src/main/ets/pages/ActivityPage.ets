@@ -156,8 +156,21 @@ export struct ActivityPage {
 
   // ---- UI 片段 ----
 
+  // 选中判定：@Builder 值传参不会随状态刷新（chipRow 曾用 current 参数，
+  // 点击后筛选生效但 chip 高亮不动——ArkUI @Builder 按值传递不追踪依赖），
+  // 必须在 builder 内直接读 @State 才会联动重渲染。
+  private isChipOn(title: string, value: string): boolean {
+    if (title === '操作者') {
+      return this.actorFilter === value;
+    }
+    if (title === '操作') {
+      return this.actionFilter === value;
+    }
+    return this.timeFilter === value;
+  }
+
   @Builder
-  chipRow(title: string, labels: string[], values: string[], current: string) {
+  chipRow(title: string, labels: string[], values: string[]) {
     Row({ space: 8 }) {
       Text(title)
         .fontSize(11)
@@ -166,11 +179,11 @@ export struct ActivityPage {
       ForEach(labels, (label: string, idx: number) => {
         Text(label)
           .fontSize(11)
-          .fontWeight(current === values[idx] ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(current === values[idx] ? Color.White : $r('app.color.gnx_text_secondary'))
+          .fontWeight(this.isChipOn(title, values[idx]) ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.isChipOn(title, values[idx]) ? Color.White : $r('app.color.gnx_text_secondary'))
           .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           .borderRadius(11)
-          .backgroundColor(current === values[idx] ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(this.isChipOn(title, values[idx]) ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
           .onClick(() => {
             if (title === '操作者') {
               this.actorFilter = values[idx];
@@ -360,9 +373,9 @@ export struct ActivityPage {
       GlassCard() {
         Column({ space: 9 }) {
           this.searchBar()
-          this.chipRow('操作者', this.actorLabels, this.actorValues, this.actorFilter)
-          this.chipRow('操作', this.actionLabels, this.actionValues, this.actionFilter)
-          this.chipRow('时间', this.timeLabels, this.timeValues, this.timeFilter)
+          this.chipRow('操作者', this.actorLabels, this.actorValues)
+          this.chipRow('操作', this.actionLabels, this.actionValues)
+          this.chipRow('时间', this.timeLabels, this.timeValues)
         }
         .width('100%')
       }
