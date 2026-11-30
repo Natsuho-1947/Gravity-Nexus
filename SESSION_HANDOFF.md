@@ -1,7 +1,7 @@
 # GNX 会话交接 / Session Handoff
 
-> 更新时间：2026-11-29 · 交接原因：上下文将满，开新会话续接。
-> Last updated: 2026-11-29. Reason: context window nearly full; new session should read this file first.
+> 更新时间：2026-12-01 · 收工记录：长文本自适应修复完成，D-021 ⑤ 待周末开工。
+> Last updated: 2026-12-01. Long-text wrap fix done; D-021 step 5 starts at the weekend.
 
 ## 1. 当前状态 / Current State
 
@@ -38,6 +38,7 @@
   - **ProjectStore 三个统一写路径**：createOne/updateOne/deleteOne（actor 参数）——updateOne 自动 diff 九字段生成 changedFields，无变化不写不升版本；每次变更入 Outbox + 追加审计事件 + drainOutbox()（整包 POST /agent/tasks，成功出队、失败留队，draining 防并发重入；第②步再改逐条版本感知）。种子数据走 save() 原始路径不入审计（origin='system'）。
   - **调用点迁移**：ProjectsPage（addProject→createOne、mutateProject→updateOne、removeProject→deleteOne）+ CalendarPage（同款 mutateProject/removeProject，删除 refreshProjects 中间层）。所有现有操作 actor='user'；agent 来源待第②步 agent→client 同步时接入。
   - 静态检查/构建/部署全通过（2026-11-29 晚）。
+- **长文本自适应修复 ✅（2026-12-01，用户逐项确认"很完美"）**：用户反馈"文字过多应该往下扩大文字区"（背景：计划卡片 desc 很长被截断），三文件 12 处统一改法——**固定行高 + maxLines 截断 → `constraintSize({minHeight})` + 加大 maxLines / `TextInput`→`TextArea` 随内容生长**。① HomePage：今日行程行/待办任务行 name `maxLines(1)→(2)`、行 `height(46)→constraintSize({minHeight:46})`；② ProjectsPage：紧凑卡/展开卡 name `maxLines(2)`、紧凑卡 desc `maxLines(2)→(4)`、展开卡 desc `TextInput→TextArea`（minHeight 38/maxHeight 160 超长内部滚动）；③ CalendarPage 任务栏：紧凑条目 name `maxLines(2)`+行 `height(36)→minHeight 36`、已隐藏条目 name `maxLines(2)`+行 `height(30)→minHeight 30`、展开态备注 `TextInput→TextArea`（minHeight 32/maxHeight 120）。用户逐屏确认：项目页 OK → 日历任务栏 OK → 收工。check_ets 干净、构建部署通过。
 
 ## 2. 待验证 / Awaiting User Verification
 
@@ -164,4 +165,4 @@ curl -s http://127.0.0.1:8765/health
 - 增量构建异常时删 `.hvigor` 和 `build` 目录重来。
 - 本机即目标设备（DevEco Code 跑在同一台 Fold S 上）：UI 自动化勿点自身窗口、勿杀自身进程；`verify_ui` 仅在用户显式要求时使用。
 - **UI 像素测量工作流（2026-11-29 验证有效）**：应用窗口化运行、常被终端盖住/最小化 → `hdc shell aa force-stop com.gravity.nexus && hdc shell aa start -b com.gravity.nexus -a EntryAbility` 拉前台（aa start 对已在跑的 ability 不会恢复最小化窗口，必须先 force-stop）；`hdc shell uitest dumpLayout -p /data/local/tmp/layout.json` 拿组件精确 bounds（区分 hostWindowId）+ `hdc shell uitest screenCap -p xxx.png` 截图 + Node PNG 解码脚本量像素（模板：`/data/storage/el2/base/temp/deveco/searchbar_measure2.js`）。
-- **ArkTS 布局坑（追加 2026-11-29）**：① `TextInput .fontSize()` **不作用于 placeholder**，要 `.placeholderFont({size})`，否则 placeholder 恒 ~14fp——搜索栏"字缩不小"的根因；② **Scroll 内容小于视口时默认垂直居中**，要靠顶需 `.align(Alignment.Top)`（任务栏已修）；③ 自定义组件实例不能链式 width/height（TeamPage 聊天卡改内联玻璃样式）；④ ArkUI 点击事件会冒泡到父容器，整卡 onClick + 内部按钮的组合要拆成收起/展开两个独立分支（ProjectsPage 已按此重构）；⑤ **`layoutWeight(1)` 子项在 Scroll 的无界高度约束内会把所在行撑满整个剩余视口**（ActivityPage 左轨连线实测单行 992px、后续行全被推出屏外，"每条占一屏"）——Scroll 内的 wrap 内容禁用 layoutWeight 拉伸，连线/填充改固定尺寸或去掉（2026-11-30 修复）；⑥ **@Builder 函数的参数按值传递，状态变化不触发 builder 内 UI 刷新**——ActivityPage 筛选 chip 曾把 `this.actorFilter` 作为 `current` 参数传入 chipRow，点击后筛选生效（列表读 @State 正常重渲）但 chip 金色高亮不动（用户反馈"按了没视觉效果"）；修复：builder 内直接读 @State（加 `isChipOn()` 判定方法，调用点去掉 current 实参），真机像素级验证通过（金色高亮 2182px 随选中 chip 移动、恢复正确）。同类问题排查线索：**builder 内直接引用 @State 的部分会刷新（如 expandedId 详情展开正常），只有经参数中转的状态会滞留**。
+- **ArkTS 布局坑（追加 2026-11-29）**：① `TextInput .fontSize()` **不作用于 placeholder**，要 `.placeholderFont({size})`，否则 placeholder 恒 ~14fp——搜索栏"字缩不小"的根因；② **Scroll 内容小于视口时默认垂直居中**，要靠顶需 `.align(Alignment.Top)`（任务栏已修）；③ 自定义组件实例不能链式 width/height（TeamPage 聊天卡改内联玻璃样式）；④ ArkUI 点击事件会冒泡到父容器，整卡 onClick + 内部按钮的组合要拆成收起/展开两个独立分支（ProjectsPage 已按此重构）；⑤ **`layoutWeight(1)` 子项在 Scroll 的无界高度约束内会把所在行撑满整个剩余视口**（ActivityPage 左轨连线实测单行 992px、后续行全被推出屏外，"每条占一屏"）——Scroll 内的 wrap 内容禁用 layoutWeight 拉伸，连线/填充改固定尺寸或去掉（2026-11-30 修复）；⑥ **@Builder 函数的参数按值传递，状态变化不触发 builder 内 UI 刷新**——ActivityPage 筛选 chip 曾把 `this.actorFilter` 作为 `current` 参数传入 chipRow，点击后筛选生效（列表读 @State 正常重渲）但 chip 金色高亮不动（用户反馈"按了没视觉效果"）；修复：builder 内直接读 @State（加 `isChipOn()` 判定方法，调用点去掉 current 实参），真机像素级验证通过（金色高亮 2182px 随选中 chip 移动、恢复正确）。同类问题排查线索：**builder 内直接引用 @State 的部分会刷新（如 expandedId 详情展开正常），只有经参数中转的状态会滞留**；⑦ **列表条目"固定行高 + maxLines"必然截断长文本**——行高用 `constraintSize({minHeight})` 而非 `height()`，文本加大 maxLines 让其折行向下扩展；单行编辑框（TextInput 固定高度）显示/编辑长内容受限，展示+编辑一体的字段改 `TextArea` + `constraintSize({minHeight, maxHeight})`（超 maxHeight 内部滚动），2026-12-01 三页 12 处统一按此修复（用户反馈"文字过多应往下扩大文字区"）。

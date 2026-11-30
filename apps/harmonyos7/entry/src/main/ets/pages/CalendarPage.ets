@@ -815,9 +815,9 @@ export struct CalendarPage {
         }
         .width('100%')
 
-        TextInput({ text: p.desc, placeholder: '备注内容' })
+        TextArea({ text: p.desc, placeholder: '备注内容' })
           .fontSize(11)
-          .height(32)
+          .constraintSize({ minHeight: 32, maxHeight: 120 })
           .padding({ left: 10, right: 10 })
           .fontColor($r('app.color.gnx_text_primary'))
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -952,7 +952,7 @@ export struct CalendarPage {
         Text(p.name)
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_primary'))
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
@@ -965,7 +965,7 @@ export struct CalendarPage {
         }
       }
       .width('100%')
-      .height(36)
+      .constraintSize({ minHeight: 36 })
       .padding({ left: 10, right: 10 })
       .borderRadius(10)
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1004,7 +1004,7 @@ export struct CalendarPage {
             Text(p.name)
               .fontSize(11)
               .fontColor($r('app.color.gnx_text_secondary'))
-              .maxLines(1)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             Row() {
@@ -1020,7 +1020,7 @@ export struct CalendarPage {
             .onClick(() => this.setHidden(p.id, false))
           }
           .width('100%')
-          .height(30)
+          .constraintSize({ minHeight: 30 })
           .padding({ left: 10, right: 6 })
           .borderRadius(8)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))

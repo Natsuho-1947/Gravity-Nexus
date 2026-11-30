@@ -284,7 +284,7 @@ export struct ProjectsPage {
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_text_primary'))
-              .maxLines(1)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             if (this.conflictForEntity(p.id) !== null) {
@@ -331,7 +331,7 @@ export struct ProjectsPage {
             Text(p.desc)
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
-              .maxLines(2)
+              .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
@@ -440,9 +440,9 @@ export struct ProjectsPage {
           t.name = v;
         }))
 
-      TextInput({ text: p.desc, placeholder: '任务内容（可选）' })
+      TextArea({ text: p.desc, placeholder: '任务内容（可选）' })
         .fontSize(13)
-        .height(38)
+        .constraintSize({ minHeight: 38, maxHeight: 160 })
         .padding({ left: 12, right: 12 })
         .fontColor($r('app.color.gnx_text_primary'))
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
