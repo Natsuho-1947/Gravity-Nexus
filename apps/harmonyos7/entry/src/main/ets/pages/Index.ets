@@ -11,6 +11,7 @@ import { OpenClawPage } from './OpenClawPage';
 import { SkillsPage } from './SkillsPage';
 import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
+import { ActivityPage } from './ActivityPage';
 import { Project, ProjectStore } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 
@@ -290,6 +291,7 @@ struct Index {
               this.navItem('项目', $r('sys.symbol.rectangle_grid_1x2'), $r('sys.symbol.rectangle_grid_1x2'), 3)
               this.navItem('笔记', $r('sys.symbol.square_and_pencil'), $r('sys.symbol.square_and_pencil'), 4)
               this.navItem('任务', $r('sys.symbol.timer'), $r('sys.symbol.timer'), 5)
+              this.navItem('操作历史', $r('sys.symbol.clock_arrow_2_circlepath_fill'), $r('sys.symbol.clock_arrow_2_circlepath'), 13)
 
               this.navSection('团队')
               this.navItem('联系人', $r('sys.symbol.person_2_fill'), $r('sys.symbol.person_2'), 6)
@@ -368,6 +370,8 @@ struct Index {
               SkillsPage()
             } else if (this.currentTab === 11) {
               TerminalPage()
+            } else if (this.currentTab === 13) {
+              ActivityPage()
             } else {
               FilesPage()
             }
