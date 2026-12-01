@@ -7,7 +7,8 @@
 - **Pull Request / PR:**
 - **Branch / 分支:**
 - **Latest commit / 最新 commit:**
-- **Review status / 审查状态:** Pending GPT / Pending Gemini / Reviewed
+- **GPT review status / GPT 审查状态:** Pending / Reviewed / Changes requested
+- **Gemini review status / Gemini 审查状态:** Not active / Pending / Reviewed / Changes requested
 
 ## 1. Work completed today / 今日完成工作
 
@@ -55,7 +56,10 @@ List the next bounded actions and dependencies.
 - Priority and next-step recommendation:
 - Specific questions:
 
-## 8. Gemini review request / 请求 Gemini 审查
+## 8. Optional Gemini review / 可选 Gemini 审查
+
+Complete this section only when Gemini has been activated and review is requested. Otherwise mark the Gemini review status above as **Not active** and leave this section blank.
+只有在 Gemini 已启用且确实请求审查时才填写本节。否则将上方 Gemini 审查状态标记为 **Not active**，并留空本节。
 
 - Independent challenge to assumptions:
 - Edge cases and failure modes:
@@ -64,10 +68,10 @@ List the next bounded actions and dependencies.
 
 ## 9. Review tracking / 审查跟踪
 
-| Reviewer | Status (Pending / Reviewed) | GitHub review/comment link | Findings addressed? |
+| Reviewer | Status | GitHub review/comment link | Findings addressed? |
 |---|---|---|---|
-| GPT | Pending | | |
-| Gemini | Pending | | |
+| GPT | Pending / Reviewed / Changes requested | | |
+| Gemini | Not active / Pending / Reviewed / Changes requested | | |
 
 ## 10. Handoff notes / 交接说明
 
