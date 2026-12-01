@@ -17,6 +17,8 @@ Every AI joining GNX must read these documents in order:
 6. [Joint debugging](JOINT_DEBUGGING.md) — escalation when work is stuck. / 联合攻坚——开发受阻时的升级机制。
 7. [Templates](templates/) — required report formats. / 模板——标准报告格式。
 8. [Daily wrap-up report](templates/DAILY_WRAPUP_REPORT.md) — mandatory end-of-day handoff and review request. / 每日收尾报告——强制每日交接与审查请求。
+9. [File management policy](FILE_MANAGEMENT_POLICY.md) — canonical file paths and upload rules. / 文件管理规范——权威文件路径与上传规则。
+10. [Weekly review policy](WEEKLY_REVIEW_POLICY.md) — protected main, current reviewer availability, and merge gates. / 每周审查规范——主分支保护、当前审查者状态与合并关口。
 
 ## Directory map / 目录结构
 
@@ -41,7 +43,7 @@ ai-collaboration/
 
 - The user is the product owner and final authority. AI roles are advisory or execution roles delegated by the user.  
   用户是产品所有者和最终决策者。AI 角色仅承担用户授予的顾问或执行职责。
-- GPT coordinates architecture and synthesizes recommendations; Gemini independently challenges assumptions; GLM implements approved work. No model is infallible.  
+- GPT coordinates architecture and reviews work; GLM implements approved work; Gemini is an optional future independent reviewer until activated by the user. No model is infallible.  
   GPT 负责架构协调与建议汇总；Gemini 独立挑战假设；GLM 实现已批准的工作。任何模型都不是绝对正确的。
 - GitHub records are the shared memory. If a decision, task, blocker, or handoff is not recorded, other agents must treat it as unknown.  
   GitHub 记录是共享记忆。未记录在 GitHub 中的决策、任务、阻塞或交接，其他 Agent 必须视为未知。
@@ -65,16 +67,22 @@ Only user-confirmed decisions belong in `docs/DECISIONS.md`. Until then, record 
 | Role | Primary responsibility | Must not |
 |---|---|---|
 | GPT | Architecture coordination, planning, synthesis, decision records | Claim user approval or invent test results |
-| Gemini | Independent technical review, research, alternative analysis | Silently change scope or treat its review as approval |
+| Gemini | Optional future independent review and research, when activated by the user | Claim a review occurred when it did not; silently change scope |
 | GLM 5.3 | Code implementation, debugging, tests, implementation reports | Expand scope or alter approved architecture without review |
 
 | 角色 | 主要职责 | 不得执行 |
 |---|---|---|
 | GPT | 架构协调、计划制定、意见汇总、决策记录 | 冒充用户批准或编造测试结果 |
-| Gemini | 独立技术审查、调研、替代方案分析 | 静默扩大范围或把审查意见当作批准 |
+| Gemini | 用户启用后的可选独立技术审查与调研 | 虚报审查；静默扩大范围 |
 | GLM 5.3 | 代码实现、调试、测试、实现报告 | 未经审查扩大范围或改变已批准架构 |
 
 ## Bilingual documentation / 双语文档
 
 New workflow documentation must follow the repository rule: English first, immediately followed by the corresponding Chinese translation. Keep both semantically aligned.
 新增工作流文档必须遵守仓库规范：英文在前，紧接对应中文翻译。两种语言必须保持语义一致。
+
+
+## Current operating phase / 当前运行阶段
+
+The active team is GPT + GLM 5.3 + the user. GPT review is required; Gemini is optional until the user subscribes, connects, and explicitly activates it. Do not block work waiting for an inactive reviewer.
+当前团队为 GPT + GLM 5.3 + 用户。GPT 审查为必需；Gemini 在用户订阅、连接并明确启用之前均为可选角色。不得因等待未启用的审查者而阻塞工作。
