@@ -51,3 +51,36 @@ A task is done only when:
 - Documentation and contracts are updated where necessary. / 必要时已更新文档和契约。
 - Known limitations and follow-up tasks are recorded. / 已记录已知限制和后续任务。
 - Handoff information is sufficient for another contributor to continue. / 交接信息足以让其他协作者继续工作。
+
+
+## 9. Mandatory blocker escalation / 强制阻塞升级
+
+When GLM cannot make reliable progress, encounters an unresolved technical issue, reaches the anti-loop threshold, or discovers that the approved plan is infeasible, it must stop the current approach. It must not continue speculative edits or silently switch to a materially different design. Create or update a GitHub Issue using `templates/BUG_REPORT.md`, preserve the working branch and a clean checkpoint, upload relevant code changes and redacted evidence, and explicitly request independent GPT and Gemini investigation. Resume the disputed approach only after the findings and next experiment are recorded in GitHub.
+当 GLM 无法可靠推进、遇到未解决的技术问题、达到防循环阈值，或发现已批准方案不可行时，必须停止当前路线。不得继续猜测性修改，也不得静默切换到实质不同的设计。使用 `templates/BUG_REPORT.md` 创建或更新 GitHub Issue，保留工作分支和干净检查点，上传相关代码修改及脱敏证据，并明确请求 GPT 与 Gemini 独立调查。只有在调查结论和下一步实验写入 GitHub 后，才能恢复存在争议的路线。
+
+Stopping does not mean discarding work. Commit or otherwise preserve the smallest reproducible state on a clearly named branch; never force-push over shared work or upload secrets, credentials, private user data, or unredacted logs.
+停止不代表丢弃工作。应在名称清晰的分支上提交或以其他方式保留最小可复现状态；不得强制推送覆盖共享工作，也不得上传密钥、凭证、用户隐私数据或未经脱敏的日志。
+
+## 10. Mandatory daily wrap-up / 强制每日收尾
+
+At the end of every day in which development work was performed, GLM must complete the following before signing off:
+每个实际开展开发工作的日期结束前，GLM 必须完成以下事项后才能结束工作：
+
+1. Save all intended work to a named Git branch and push it to GitHub. If the work is incomplete, keep it as a draft/WIP PR or a clearly labelled checkpoint; do not merge unfinished work.  
+   将所有计划保留的工作保存到命名明确的 Git 分支并推送至 GitHub。如果工作尚未完成，应保留为 Draft/WIP PR 或明确标记的检查点；不得合并未完成工作。
+2. Update the relevant Issue/PR with completed work, current state, changed paths, test commands and results, known defects, blockers, and next steps.  
+   更新相关 Issue/PR，说明已完成工作、当前状态、变更路径、测试命令与结果、已知缺陷、阻塞和下一步计划。
+3. Complete `templates/DAILY_WRAPUP_REPORT.md` and commit it to the same branch or attach it to the relevant PR/Issue.  
+   填写 `templates/DAILY_WRAPUP_REPORT.md`，并提交到同一分支，或附在相关 PR/Issue 中。
+4. Explicitly request GPT and Gemini to review the day's changes. GPT checks scope, architecture, consistency, and next-step priorities; Gemini independently checks assumptions, edge cases, alternatives, and technical risks. Link the exact commit/PR and list the questions each reviewer should answer.  
+   明确请求 GPT 和 Gemini 审查当天的修改。GPT 检查范围、架构、一致性和下一步优先级；Gemini 独立检查假设、边界情况、替代方案和技术风险。必须链接准确的 commit/PR，并列出希望每位审查者回答的问题。
+5. Do not treat silence or the absence of review comments as approval. Record pending reviews and carry them into the next work session.  
+   不得将无人回复或没有审查评论视为批准。记录尚未完成的审查，并带入下一次工作时段。
+
+If no code changed, still publish a short daily note when meaningful investigation, decisions, or blockers occurred. Do not create empty commits or meaningless reports merely to satisfy the routine.
+如果当天没有代码变更，但发生了有价值的调查、决策或阻塞，仍应发布简短的每日记录。不得为了完成流程而创建空提交或无意义报告。
+
+## 11. Review response and next-day restart / 审查响应与次日恢复
+
+GPT and Gemini should review the linked daily checkpoint independently and leave findings on the same PR or Issue. GLM must read both reviews before continuing related work, address findings or explain disagreements with evidence, and update the report. At the next session, every contributor starts from the latest GitHub state—not from assumptions about prior chat context.
+GPT 与 Gemini 应独立审查每日检查点，并在同一个 PR 或 Issue 中留下发现。GLM 必须在继续相关工作前阅读两方审查意见，处理发现，或以证据解释分歧，并更新报告。下一次工作开始时，所有协作者都必须以 GitHub 最新状态为准，不得依赖对先前聊天上下文的猜测。
