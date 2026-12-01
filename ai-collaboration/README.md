@@ -16,6 +16,7 @@ Every AI joining GNX must read these documents in order:
 5. [Role: GLM](roles/GLM.md) — implementation and verification. / GLM 职责——开发实现与验证。
 6. [Joint debugging](JOINT_DEBUGGING.md) — escalation when work is stuck. / 联合攻坚——开发受阻时的升级机制。
 7. [Templates](templates/) — required report formats. / 模板——标准报告格式。
+8. [Daily wrap-up report](templates/DAILY_WRAPUP_REPORT.md) — mandatory end-of-day handoff and review request. / 每日收尾报告——强制每日交接与审查请求。
 
 ## Directory map / 目录结构
 
