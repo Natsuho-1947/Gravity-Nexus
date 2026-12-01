@@ -100,3 +100,9 @@ These instructions apply to every AI coding agent and human contributor working 
 
 The repository uses the Monorepo boundaries documented in `docs/MONOREPO_STRUCTURE.md`. Current client roots are `apps/harmonyos7/` and `apps/macos/`; the backend remains in `backend/`.  
 仓库遵循 `docs/MONOREPO_STRUCTURE.md` 中定义的 Monorepo 边界。当前客户端工程根目录为 `apps/harmonyos7/` 和 `apps/macos/`；后端仍位于 `backend/`。
+
+## Multi-agent collaboration workflow
+## 多智能体协同开发工作流
+
+Every AI contributor must read `ai-collaboration/README.md` and the linked role-specific instructions before starting substantial work. Use GitHub Issues, Pull Requests, and review comments as the shared communication record; do not rely on private model conversations or hidden context. Follow the documented task lifecycle, escalation rules, and report templates.
+每位 AI 协作者在开始重要工作前，必须阅读 `ai-collaboration/README.md` 及其中关联的角色专属说明。使用 GitHub Issues、Pull Requests 和审查评论作为共享沟通记录；不得依赖模型私有对话或隐藏上下文。遵循文档规定的任务生命周期、升级规则和报告模板。
