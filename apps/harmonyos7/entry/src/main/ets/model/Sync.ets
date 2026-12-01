@@ -61,6 +61,29 @@ export class ActivityEvent {
   }
 }
 
+// D-021⑤：操作历史 JSONL 导出的筛选选项（镜像 ActivityPage 页面筛选状态）
+export interface ActivityExportOptions {
+  redactDeviceId: boolean; // 默认 true：完整 deviceId 缩减为 8 位前缀
+  actorFilter: string; // 'all' | 'user' | 'agent' | 'system'
+  actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'sync'
+  timeFilter: string; // 'all' | 'today' | 'week'
+  query: string; // 名称/实体 ID 搜索
+}
+
+// JSONL 首行元信息：格式版本、导出时间、条数、脱敏标记、生效筛选。
+// 之后每行一个 ActivityEvent（无 type 字段），消费方按 type==='meta' 区分首行。
+export class ExportMetaLine {
+  type: string = 'meta';
+  format: string = 'gnx.activity.export/1';
+  exportedAt: string = '';
+  count: number = 0;
+  redacted: boolean = true;
+  actorFilter: string = 'all';
+  actionFilter: string = 'all';
+  timeFilter: string = 'all';
+  query: string = '';
+}
+
 // D-021③：冲突记录——服务端判冲突（edit）或远端墓碑到达（delete）时生成，
 // localJson/remoteJson 为冲突双方快照，用户四选一后消除。
 export class ConflictItem {
@@ -222,5 +245,59 @@ export class SyncStore {
     const list: OutboxEntry[] = SyncStore.outbox()
       .filter((e: OutboxEntry) => !(e.conflicted && e.entityId === entityId));
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  // ---- D-021⑤：操作历史 JSONL 导出 ----
+
+  private static sameDay(ts: string, ref: Date): boolean {
+    const d: Date = new Date(ts);
+    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+  }
+
+  // 按页面同款筛选导出审计事件为 JSONL 文本（时间正序，旧→新）：
+  // 第一行 ExportMetaLine，之后每行一个 ActivityEvent。
+  // 脱敏开启时 deviceId 截断为 8 位前缀；事件只含元数据（ID/字段名/版本号），
+  // 不含内容与聊天（守 D-020）。activity() 每次解析全新副本，原地截断不影响存储。
+  static exportJsonl(opts: ActivityExportOptions): string {
+    const q: string = opts.query.trim().toLowerCase();
+    const now: Date = new Date();
+    const events: ActivityEvent[] = SyncStore.activity().filter((e: ActivityEvent) => {
+      if (opts.actorFilter !== 'all' && e.actor !== opts.actorFilter) {
+        return false;
+      }
+      if (opts.actionFilter !== 'all' && e.action !== opts.actionFilter) {
+        return false;
+      }
+      if (opts.timeFilter === 'today' && !SyncStore.sameDay(e.ts, now)) {
+        return false;
+      }
+      if (opts.timeFilter === 'week' && now.getTime() - new Date(e.ts).getTime() > 7 * 86400000) {
+        return false;
+      }
+      if (q !== '' && e.entityName.toLowerCase().indexOf(q) < 0 && e.entityId.toLowerCase().indexOf(q) < 0) {
+        return false;
+      }
+      return true;
+    });
+    if (opts.redactDeviceId) {
+      for (const e of events) {
+        if (e.deviceId.length > 8) {
+          e.deviceId = e.deviceId.substring(0, 8);
+        }
+      }
+    }
+    const meta: ExportMetaLine = new ExportMetaLine();
+    meta.exportedAt = now.toISOString();
+    meta.count = events.length;
+    meta.redacted = opts.redactDeviceId;
+    meta.actorFilter = opts.actorFilter;
+    meta.actionFilter = opts.actionFilter;
+    meta.timeFilter = opts.timeFilter;
+    meta.query = opts.query.trim();
+    const lines: string[] = [JSON.stringify(meta)];
+    for (const e of events) {
+      lines.push(JSON.stringify(e));
+    }
+    return lines.join('\n') + '\n';
   }
 }

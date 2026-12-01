@@ -1,5 +1,6 @@
 import { GlassCard } from '../components/GlassCard';
-import { ActivityEvent } from '../model/Sync';
+import { ActivityEvent, ActivityExportOptions, SyncStore } from '../model/Sync';
+import { picker, fileIo as fs } from '@kit.CoreFileKit';
 
 // D-021 ④：操作历史时间线——按时间倒序的审计日志（非调试控制台），
 // 支持按操作者/操作/时间筛选与名称/ID 搜索；点击条目展开详情并可筛选该实体的关联事件。
@@ -12,6 +13,11 @@ export struct ActivityPage {
   @State timeFilter: string = 'all'; // all | today | week
   @State query: string = '';
   @State expandedId: string = ''; // 展开详情的事件 ID
+  // D-021⑤：JSONL 导出面板状态
+  @State showExportPanel: boolean = false;
+  @State redactOn: boolean = true; // 脱敏默认开（D-021：默认脱敏、用户主动发起）
+  @State exporting: boolean = false;
+  @State exportMsg: string = '';
 
   private readonly actorLabels: string[] = ['全部', '用户', 'Agent', '系统'];
   private readonly actorValues: string[] = ['all', 'user', 'agent', 'system'];
@@ -152,6 +158,57 @@ export struct ActivityPage {
       return deviceId.substring(0, 8);
     }
     return deviceId;
+  }
+
+  // ---- D-021⑤：JSONL 导出 ----
+
+  private fileStamp(d: Date): string {
+    const mo: number = d.getMonth() + 1;
+    const da: number = d.getDate();
+    const hh: number = d.getHours();
+    const mi: number = d.getMinutes();
+    const moS: string = mo < 10 ? '0' + mo : '' + mo;
+    const daS: string = da < 10 ? '0' + da : '' + da;
+    const hhS: string = hh < 10 ? '0' + hh : '' + hh;
+    const miS: string = mi < 10 ? '0' + mi : '' + mi;
+    return '' + d.getFullYear() + moS + daS + '-' + hhS + miS;
+  }
+
+  private async doExport(): Promise<void> {
+    this.exporting = true;
+    this.exportMsg = '';
+    try {
+      const opts: ActivityExportOptions = {
+        redactDeviceId: this.redactOn,
+        actorFilter: this.actorFilter,
+        actionFilter: this.actionFilter,
+        timeFilter: this.timeFilter,
+        query: this.query
+      };
+      const jsonl: string = SyncStore.exportJsonl(opts);
+      const lineCount: number = jsonl.trim() === '' ? 0 : jsonl.trim().split('\n').length - 1;
+      if (lineCount === 0) {
+        this.exportMsg = '当前筛选无匹配事件，未导出';
+        this.exporting = false;
+        return;
+      }
+      const saveOpts: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      saveOpts.newFileNames = ['gnx-activity-' + this.fileStamp(new Date()) + '.jsonl'];
+      const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker();
+      const uris: Array<string> = await docPicker.save(saveOpts);
+      if (uris.length === 0) {
+        this.exportMsg = '已取消（未选择保存位置）';
+        this.exporting = false;
+        return;
+      }
+      const file = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, jsonl);
+      fs.closeSync(file);
+      this.exportMsg = '已导出 ' + lineCount + ' 条事件（' + saveOpts.newFileNames[0] + '）';
+    } catch (e) {
+      this.exportMsg = `导出失败：${e}`;
+    }
+    this.exporting = false;
   }
 
   // ---- UI 片段 ----
@@ -353,6 +410,85 @@ export struct ActivityPage {
     .padding({ top: 4 })
   }
 
+  @Builder
+  exportPanel() {
+    GlassCard() {
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('导出操作历史 · JSONL')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(12)
+            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .onClick(() => {
+              this.showExportPanel = false;
+            })
+        }
+        .width('100%')
+
+        Text('将导出当前筛选匹配的 ' + this.filtered().length + ' 条事件（按上方筛选条件）。事件仅含元数据（ID/字段名/版本号），不含内容与聊天，守 D-020。')
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+
+        Row({ space: 10 }) {
+          Column({ space: 3 }) {
+            Text('脱敏设备 ID')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_primary'))
+            Text(this.redactOn ? '已开启：设备 ID 仅保留前 8 位' : '已关闭：导出完整设备 ID')
+              .fontSize(10)
+              .fontColor(this.redactOn ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_accent'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.redactOn })
+            .selectedColor($r('app.color.gnx_accent'))
+            .width(34)
+            .height(19)
+            .onChange((isOn: boolean) => {
+              this.redactOn = isOn;
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (this.exportMsg !== '') {
+          Text(this.exportMsg)
+            .fontSize(11)
+            .fontColor(this.exportMsg.indexOf('失败') >= 0 ? $r('app.color.gnx_error') : $r('app.color.gnx_success'))
+        }
+
+        Row({ space: 10 }) {
+          Button('取消')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_secondary'))
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .height(32)
+            .onClick(() => {
+              this.showExportPanel = false;
+            })
+          Button(this.exporting ? '导出中…' : '导出')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor($r('app.color.gnx_accent'))
+            .height(32)
+            .enabled(!this.exporting)
+            .onClick(() => {
+              this.doExport();
+            })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+      }
+      .width('100%')
+    }
+  }
+
   build() {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
@@ -365,9 +501,21 @@ export struct ActivityPage {
           .fontColor($r('app.color.gnx_text_tertiary'))
           .margin({ top: 10 })
         Blank()
+        SymbolGlyph($r('sys.symbol.doc_text_badge_arrow_up'))
+          .fontSize(18)
+          .fontColor([$r('app.color.gnx_text_secondary')])
+          .onClick(() => {
+            this.showExportPanel = !this.showExportPanel;
+            this.exportMsg = '';
+          })
       }
       .width('100%')
       .margin({ top: 28, bottom: 8 })
+
+      // D-021⑤：导出面板（脱敏开关默认开，遵循当前筛选，DocumentViewPicker 保存）
+      if (this.showExportPanel) {
+        this.exportPanel()
+      }
 
       // 筛选面板：搜索 + 操作者/操作/时间三组筛选（规格第 4 节）
       GlassCard() {
