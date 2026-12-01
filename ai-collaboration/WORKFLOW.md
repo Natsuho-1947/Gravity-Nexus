@@ -9,7 +9,7 @@ Create or locate a GitHub Issue before starting non-trivial work. The Issue must
 ## 2. Triage and planning / 分诊与计划
 
 GPT reviews the request against the current product brief, architecture, roadmap, and decision log. GPT proposes a bounded implementation plan and identifies risks, dependencies, and open questions. If the task changes architecture, data contracts, permissions, sync behavior, or security boundaries, GPT must review the proposal and the user must approve it before implementation. Gemini review is optional until the user activates Gemini.
-GPT 对照当前产品简介、系统架构、路线图和决策记录审查需求。GPT 提出范围明确的实施计划，并识别风险、依赖和待解决问题。若任务涉及架构、数据契约、权限、同步行为或安全边界变更，应在实现前请求 Gemini 独立审查。
+GPT 对照当前产品简介、系统架构、路线图和决策记录审查需求。GPT 提出范围明确的实施计划，并识别风险、依赖和待解决问题。若任务涉及架构、数据契约、权限、同步行为或安全边界变更，GPT 必须审查提案，且用户必须在实现前批准。Gemini 在用户启用前为可选审查者。
 
 ## 3. Independent review / 独立审查
 
@@ -83,7 +83,7 @@ If no code changed, still publish a short daily note when meaningful investigati
 ## 11. Review response and next-day restart / 审查响应与次日恢复
 
 GPT must review the linked daily checkpoint and leave findings on the same PR or Issue. When Gemini is activated and requested, Gemini may provide an independent review. GLM must read all reviews that are actually requested and posted before continuing related work, address findings or explain disagreements with evidence, and update the report. At the next session, every contributor starts from the latest GitHub state—not from assumptions about prior chat context.
-GPT 与 Gemini 应独立审查每日检查点，并在同一个 PR 或 Issue 中留下发现。GLM 必须在继续相关工作前阅读两方审查意见，处理发现，或以证据解释分歧，并更新报告。下一次工作开始时，所有协作者都必须以 GitHub 最新状态为准，不得依赖对先前聊天上下文的猜测。
+GPT 必须审查每日检查点，并在同一个 PR 或 Issue 中留下发现。Gemini 启用并被请求时，可以提供独立审查。GLM 必须在继续相关工作前阅读所有实际请求且已发布的审查意见，处理发现，或以证据解释分歧，并更新报告。下一次工作开始时，所有协作者都必须以 GitHub 最新状态为准，不得依赖对先前聊天上下文的猜测。
 
 
 ## 12. Current review configuration / 当前审查配置
