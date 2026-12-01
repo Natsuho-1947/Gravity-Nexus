@@ -1,13 +1,14 @@
 /**
  * 项目数据模型：项目页 / 日历路线图 / 日历任务栏 共用同一份数据。
  * Project data model shared by ProjectsPage, calendar roadmap bars and quest panel.
- * 数据存 AppStorage（key: gnx_projects，JSON 字符串，经 PersistentStorage 落盘），跨页自动同步。
+ * 数据存 AppStorage（key: gnx_projects，JSON 字符串），写穿透 ReliableStore（fsync）落盘，跨页自动同步。
  * D-021 第①步：所有变更走 createOne/updateOne/deleteOne 统一写路径——
  * 实体版本号自增、写入持久化 Outbox、追加审计事件，离线可用、联网后补投递。
  */
 
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
+import { ReliableStore } from './ReliableStore';
 
 // D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
 class SyncOp {
@@ -109,6 +110,7 @@ export class ProjectStore {
   private static draining: boolean = false; // 投递去重：一次只发一轮
 
   static initPersistence(): void {
+    // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
     PersistentStorage.persistProp<string>(ProjectStore.KEY, '');
   }
 
@@ -171,7 +173,7 @@ export class ProjectStore {
 
   // 原始整包写入（种子/兼容路径用，不入 Outbox、不记审计；上行同步统一走 drainOutbox）
   static save(list: Project[]): void {
-    AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+    ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
   }
 
   // D-021：新建实体——版本 1、入 Outbox、记审计
@@ -183,7 +185,7 @@ export class ProjectStore {
     p.updatedAt = now;
     const list: Project[] = ProjectStore.load();
     list.push(p);
-    AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+    ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
     ProjectStore.enqueueOp(p, 'upsert', 0, 1, actor);
     ProjectStore.recordEvent(actor, 'create', p, []);
     ProjectStore.drainOutbox();
@@ -212,7 +214,7 @@ export class ProjectStore {
       p.revision = baseRev + 1;
       p.lastModifiedBy = actor;
       p.updatedAt = new Date().toISOString();
-      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
       ProjectStore.enqueueOp(p, 'upsert', baseRev, p.revision, actor);
       ProjectStore.recordEvent(actor, 'update', p, changed);
       if (conflict !== null) {
@@ -244,7 +246,7 @@ export class ProjectStore {
     if (conflict !== null) {
       baseRev = ProjectStore.remoteRevOf(conflict);
     }
-    AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(rest));
+    ReliableStore.setString(ProjectStore.KEY, JSON.stringify(rest));
     ProjectStore.enqueueOp(target, 'delete', baseRev, baseRev + 1, actor);
     ProjectStore.recordEvent(actor, 'delete', target, []);
     if (conflict !== null) {
@@ -358,7 +360,7 @@ export class ProjectStore {
         }
       }
       if (changed) {
-        AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+        ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
       }
       SyncStore.setLastSeenRegistryRev(reg.registryRev);
     }).catch(() => {
@@ -385,7 +387,7 @@ export class ProjectStore {
       local.revision = remoteRev + 1;
       local.lastModifiedBy = 'user';
       local.updatedAt = new Date().toISOString();
-      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
       ProjectStore.enqueueOp(local, 'upsert', remoteRev, remoteRev + 1, 'user');
       ProjectStore.recordEvent('user', 'sync', local, []);
     } else {
@@ -416,18 +418,18 @@ export class ProjectStore {
     if (remote === null || remote.deleted) {
       if (local !== undefined) {
         const rest: Project[] = list.filter((p: Project) => p.id !== entityId);
-        AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(rest));
+        ReliableStore.setString(ProjectStore.KEY, JSON.stringify(rest));
         ProjectStore.recordEvent('user', 'delete', local, []);
       }
     } else if (local !== undefined) {
       ProjectStore.applyRemote(local, remote);
-      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
       ProjectStore.recordEvent(remote.lastModifiedBy !== '' ? remote.lastModifiedBy : remote.origin,
         'sync', local, []);
     } else {
       const imported: Project = ProjectStore.fromRemote(remote);
       list.push(imported);
-      AppStorage.setOrCreate<string>(ProjectStore.KEY, JSON.stringify(list));
+      ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
       ProjectStore.recordEvent(remote.origin !== '' ? remote.origin : 'agent', 'create', imported, []);
     }
     SyncStore.removeConflictedEntriesFor(entityId);

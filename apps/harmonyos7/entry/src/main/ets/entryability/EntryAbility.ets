@@ -3,14 +3,18 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { ProjectStore } from '../model/Project';
 import { SyncStore } from '../model/Sync';
+import { ReliableStore } from '../model/ReliableStore';
 
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    // D-021：持久化地基——必须在任何 AppStorage 数据访问之前落位
+    // D-021：持久化地基——必须在任何 AppStorage 数据访问之前落位。
+    // legacy persistProp 先读旧 persistent_storage，随后 ReliableStore 以 gnx_store.json
+    // 为权威覆盖/迁移（写穿透 + fsync，进程被杀/设备重启不丢数据）。
     ProjectStore.initPersistence();
     SyncStore.init();
+    ReliableStore.init(this.context);
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {

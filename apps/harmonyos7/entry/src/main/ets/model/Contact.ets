@@ -1,8 +1,11 @@
 /**
  * 联系人数据模型：团队页（联系人列表 + 聊天卡片）、侧边栏搜索、抄送目标下拉共用。
  * Contact data model shared by TeamPage (contact list + chat card), sidebar search,
- * and the cc-target picker. 数据存 AppStorage（key: gnx_contacts，JSON 字符串）。
+ * and the cc-target picker. 数据存 AppStorage（key: gnx_contacts，JSON 字符串），
+ * 写穿透 ReliableStore（fsync）落盘，重启不丢（2026-12-01 前未持久化，历史版本重启丢联系人）。
  */
+
+import { ReliableStore } from './ReliableStore';
 
 export class Contact {
   id: string = '';
@@ -45,6 +48,6 @@ export class ContactStore {
   }
 
   static save(list: Contact[]): void {
-    AppStorage.setOrCreate<string>(ContactStore.KEY, JSON.stringify(list));
+    ReliableStore.setString(ContactStore.KEY, JSON.stringify(list));
   }
 }

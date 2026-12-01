@@ -1,12 +1,14 @@
 /**
  * D-021 第①步：离线优先同步与操作审计的持久化地基。
  * Sync foundation for D-021 step 1: durable outbox queue + append-only activity log.
- * 数据经 PersistentStorage 落盘（key: gnx_outbox / gnx_activity / gnx_device_id），
+ * 数据经 ReliableStore（fsync 写穿透，key: gnx_outbox / gnx_activity / gnx_device_id /
+ * gnx_last_registry_rev / gnx_conflicts → gnx_store.json）落盘，
  * 必须在 EntryAbility.onCreate 里先调 SyncStore.init() 再访问任何数据。
  * 审计事件只记元数据（哈希/ID/版本/字段名），不复制大内容（规格第 6 节）。
  */
 
 import { util } from '@kit.ArkTS';
+import { ReliableStore } from './ReliableStore';
 
 export class OutboxEntry {
   opId: string = ''; // UUID，投递幂等键
@@ -92,7 +94,7 @@ export class SyncStore {
     PersistentStorage.persistProp<number>(SyncStore.REGISTRY_REV_KEY, -1);
     PersistentStorage.persistProp<string>(SyncStore.CONFLICTS_KEY, '');
     if (SyncStore.deviceId() === '') {
-      AppStorage.setOrCreate<string>(SyncStore.DEVICE_KEY, util.generateRandomUUID(true));
+      ReliableStore.setString(SyncStore.DEVICE_KEY, util.generateRandomUUID(true));
     }
   }
 
@@ -117,7 +119,7 @@ export class SyncStore {
   static enqueue(entry: OutboxEntry): void {
     const list: OutboxEntry[] = SyncStore.outbox();
     list.push(entry);
-    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
   static activity(): ActivityEvent[] {
@@ -135,7 +137,7 @@ export class SyncStore {
     while (list.length > SyncStore.ACTIVITY_CAP) {
       list.shift();
     }
-    AppStorage.setOrCreate<string>(SyncStore.ACTIVITY_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.ACTIVITY_KEY, JSON.stringify(list));
   }
 
   static removeDelivered(opIds: string[]): void {
@@ -143,7 +145,7 @@ export class SyncStore {
       return;
     }
     const list: OutboxEntry[] = SyncStore.outbox().filter((e: OutboxEntry) => opIds.indexOf(e.opId) < 0);
-    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
   // D-021②：待投递 = 未标记冲突的条目
@@ -162,7 +164,7 @@ export class SyncStore {
         entry.conflicted = true;
       }
     }
-    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
   static lastSeenRegistryRev(): number {
@@ -171,7 +173,7 @@ export class SyncStore {
   }
 
   static setLastSeenRegistryRev(rev: number): void {
-    AppStorage.setOrCreate<number>(SyncStore.REGISTRY_REV_KEY, rev);
+    ReliableStore.setNumber(SyncStore.REGISTRY_REV_KEY, rev);
   }
 
   // ---- D-021③：冲突列表 ----
@@ -188,12 +190,12 @@ export class SyncStore {
   static addOrReplaceConflict(item: ConflictItem): void {
     const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== item.entityId);
     list.push(item);
-    AppStorage.setOrCreate<string>(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
   static removeConflict(entityId: string): void {
     const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== entityId);
-    AppStorage.setOrCreate<string>(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
   static conflictFor(entityId: string): ConflictItem | null {
@@ -219,6 +221,6 @@ export class SyncStore {
   static removeConflictedEntriesFor(entityId: string): void {
     const list: OutboxEntry[] = SyncStore.outbox()
       .filter((e: OutboxEntry) => !(e.conflicted && e.entityId === entityId));
-    AppStorage.setOrCreate<string>(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 }
