@@ -17,6 +17,8 @@ Every AI joining GNX must read these documents in order:
 6. [Joint debugging](JOINT_DEBUGGING.md) — escalation when work is stuck. / 联合攻坚——开发受阻时的升级机制。
 7. [Templates](templates/) — required report formats. / 模板——标准报告格式。
 8. [Daily wrap-up report](templates/DAILY_WRAPUP_REPORT.md) — mandatory end-of-day handoff and review request. / 每日收尾报告——强制每日交接与审查请求。
+9. [File management policy](FILE_MANAGEMENT_POLICY.md) — canonical paths and upload rules. / 文件管理规范——权威路径与上传规则。
+10. [Weekly review policy](WEEKLY_REVIEW_POLICY.md) — protected main and review gates. / 每周审查规范——主分支保护与审查关口。
 9. [File management policy](FILE_MANAGEMENT_POLICY.md) — canonical file paths and upload rules. / 文件管理规范——权威文件路径与上传规则。
 10. [Weekly review policy](WEEKLY_REVIEW_POLICY.md) — protected main, current reviewer availability, and merge gates. / 每周审查规范——主分支保护、当前审查者状态与合并关口。
 
@@ -28,6 +30,8 @@ ai-collaboration/
 ├── COMMUNICATION_PROTOCOL.md
 ├── WORKFLOW.md
 ├── JOINT_DEBUGGING.md
+├── FILE_MANAGEMENT_POLICY.md
+├── WEEKLY_REVIEW_POLICY.md
 ├── roles/
 │   ├── GPT.md
 │   ├── GEMINI.md
