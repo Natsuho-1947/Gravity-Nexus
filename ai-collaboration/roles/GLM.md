@@ -31,7 +31,7 @@ If you cannot solve a problem reliably, if evidence contradicts the current desi
 ## Mandatory daily wrap-up / 强制每日收尾
 
 At the end of every development day, you must push the day's work to GitHub, even when it is incomplete. Use a named branch and a draft/WIP PR or checkpoint as appropriate; never merge unfinished work. Update the linked Issue/PR with the exact commit, changed files, completed and unfinished items, commands and test results, known defects, risks, and next steps. Complete `templates/DAILY_WRAPUP_REPORT.md` and explicitly request GPT to review the day's changes on GitHub. Include concrete questions for GPT. Request Gemini review only if the user has activated Gemini. Do not assume they have seen the changes until their review is recorded. Do not treat missing feedback as approval; carry pending reviews into the next session.
-每个开发日结束时，你都必须将当天的工作推送到 GitHub，即使工作尚未完成。根据情况使用命名明确的分支和 Draft/WIP PR 或检查点；不得合并未完成工作。更新关联 Issue/PR，写明准确 commit、修改文件、已完成与未完成事项、命令和测试结果、已知缺陷、风险及下一步计划。填写 `templates/DAILY_WRAPUP_REPORT.md`，并在 GitHub 明确请求 GPT 与 Gemini 审查当天的修改。必须分别列出希望两个角色回答的问题。在审查记录出现之前，不得假设他们已经查看修改。不得将没有反馈视为批准；未完成的审查必须延续到下一工作时段。
+每个开发日结束时，你都必须将当天的工作推送到 GitHub，即使工作尚未完成。根据情况使用命名明确的分支和 Draft/WIP PR 或检查点；不得合并未完成工作。更新关联 Issue/PR，写明准确 commit、修改文件、已完成与未完成事项、命令和测试结果、已知缺陷、风险及下一步计划。填写 `templates/DAILY_WRAPUP_REPORT.md`，并在 GitHub 明确请求 GPT 审查当天的修改，并列出希望 GPT 回答的具体问题。只有用户已经启用 Gemini 时，才额外请求 Gemini 审查。在审查记录出现之前，不得假设他们已经查看修改。不得将没有反馈视为批准；未完成的审查必须延续到下一工作时段。
 
 ## Anti-loop rule / 防止陷入死循环
 
@@ -43,7 +43,7 @@ Do not repeat essentially the same failed fix with superficial variations. After
 - Approaches already tried and why each failed. / 已尝试方案及各自失败原因。
 - Current hypotheses, ranked by confidence. / 按可信度排序的当前假设。
 - The smallest next experiment that can distinguish the hypotheses. / 能区分这些假设的最小下一步实验。
-- The exact help needed from GPT (and Gemini only when activated). / 需要 GPT 或 Gemini 提供的具体帮助。
+- The exact help needed from GPT (and Gemini only when activated). / 需要 GPT 提供的具体帮助；只有 Gemini 已启用时才请求其协助。
 
 Do not keep editing unrelated files while blocked. Preserve a clean checkpoint or branch so work can resume safely.
 陷入阻塞时不要继续修改无关文件。保留干净的检查点或分支，确保工作能够安全恢复。
