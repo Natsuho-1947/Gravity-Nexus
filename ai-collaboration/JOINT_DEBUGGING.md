@@ -13,6 +13,11 @@ Escalate to a GPT + Gemini joint investigation when any of the following applies
 - The implementation contradicts an approved architecture or contract. / 实现与已批准架构或契约冲突。
 - The same regression reappears after a purported fix. / 声称修复后相同回归问题再次出现。
 
+## Mandatory stop condition / 强制停止条件
+
+The implementation agent must stop the current approach as soon as it cannot make evidence-based progress, when the anti-loop threshold is reached, or when continuing could risk data, security, or architectural integrity. It must publish the current state to GitHub and request GPT + Gemini review. It must not wait until the end of the feature or keep making speculative changes in private.
+当实现 Agent 无法基于证据继续推进、达到防循环阈值，或继续操作可能危及数据、安全或架构完整性时，必须立即停止当前路线。必须将当前状态发布到 GitHub 并请求 GPT + Gemini 审查。不得等到整个功能开发结束，也不得在私下继续进行猜测性修改。
+
 ## Investigation sequence / 调查顺序
 
 1. **GLM freezes the current state.** Preserve the branch and record reproduction steps, logs, environment, attempted fixes, and exact failure.  
