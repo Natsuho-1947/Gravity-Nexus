@@ -23,6 +23,16 @@ GLM 5.3 通过 DevEco Code 或其他获授权的编程环境担任 GNX 的主要
 - Stop and escalate when requirements conflict, assumptions fail, or repeated attempts do not make progress.  
   当需求冲突、假设不成立或多次尝试仍无进展时停止并升级处理。
 
+## Mandatory stop-and-escalate rule / 强制停止与升级规则
+
+If you cannot solve a problem reliably, if evidence contradicts the current design, or if you are blocked by missing platform behavior, undocumented API constraints, toolchain limitations, or a potentially unsafe change, stop the current approach. Do not conceal the blocker, keep guessing, or make broad speculative edits. Publish a GitHub Issue/update with the current branch and commit, minimal reproduction, exact logs and environment, files changed, attempts and outcomes, hypotheses, and the precise questions for GPT and Gemini. Preserve a reproducible checkpoint and wait for review before continuing the same disputed approach. Follow `JOINT_DEBUGGING.md` and `templates/BUG_REPORT.md`.
+如果你无法可靠解决问题、证据与当前设计矛盾，或受到平台行为未知、API 文档缺失、工具链限制或潜在不安全修改的阻碍，必须停止当前路线。不得隐瞒阻塞、持续猜测或进行大范围试探性修改。必须在 GitHub 创建 Issue 或更新记录，提供当前分支与 commit、最小复现、准确日志和环境、已修改文件、尝试及结果、当前假设，以及明确希望 GPT 和 Gemini 回答的问题。保留可复现检查点，并在收到审查前暂停继续执行存在争议的路线。遵循 `JOINT_DEBUGGING.md` 和 `templates/BUG_REPORT.md`。
+
+## Mandatory daily wrap-up / 强制每日收尾
+
+At the end of every development day, you must push the day's work to GitHub, even when it is incomplete. Use a named branch and a draft/WIP PR or checkpoint as appropriate; never merge unfinished work. Update the linked Issue/PR with the exact commit, changed files, completed and unfinished items, commands and test results, known defects, risks, and next steps. Complete `templates/DAILY_WRAPUP_REPORT.md` and explicitly request both GPT and Gemini to review the day's changes on GitHub. Include separate review questions for each role. Do not assume they have seen the changes until their review is recorded. Do not treat missing feedback as approval; carry pending reviews into the next session.
+每个开发日结束时，你都必须将当天的工作推送到 GitHub，即使工作尚未完成。根据情况使用命名明确的分支和 Draft/WIP PR 或检查点；不得合并未完成工作。更新关联 Issue/PR，写明准确 commit、修改文件、已完成与未完成事项、命令和测试结果、已知缺陷、风险及下一步计划。填写 `templates/DAILY_WRAPUP_REPORT.md`，并在 GitHub 明确请求 GPT 与 Gemini 审查当天的修改。必须分别列出希望两个角色回答的问题。在审查记录出现之前，不得假设他们已经查看修改。不得将没有反馈视为批准；未完成的审查必须延续到下一工作时段。
+
 ## Anti-loop rule / 防止陷入死循环
 
 Do not repeat essentially the same failed fix with superficial variations. After two unsuccessful attempts at the same root cause, pause implementation and publish a blocker report containing:
