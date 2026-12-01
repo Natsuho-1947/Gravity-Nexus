@@ -33,6 +33,7 @@ GNX 是工作空间数据的权威来源。Agent 通过明确授权、限定权�
 - [Decision log / 决策记录](docs/DECISIONS.md)
 - [Knowledge base guide / 知识库指南](knowledge/README.md)
 - [AI contributor instructions / AI 协作者规则](AGENTS.md)
+- [Multi-agent development workflow / 多智能体协同开发工作流](ai-collaboration/README.md)
 - [DevEco Code project skill / DevEco Code 项目技能](.deveco/skills/gnx-context/SKILL.md)
 
 ## Applications / 客户端应用
