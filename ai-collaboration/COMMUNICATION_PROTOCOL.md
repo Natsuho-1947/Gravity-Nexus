@@ -45,6 +45,14 @@ Private model chats may be used to think, but they are not project records. Do n
 When two roles disagree, neither should silently overwrite the other's position. Record both arguments, evidence, trade-offs, and the unresolved question in the same Issue or PR. GPT synthesizes a recommendation; the user decides material product or architecture questions.
 当两个角色意见不一致时，任何一方都不得静默覆盖另一方的观点。应在同一个 Issue 或 PR 中记录双方论据、证据、权衡和未解决问题。GPT 汇总并提出建议；涉及重要产品或架构的问题由用户决定。
 
+## Daily checkpoint and review request / 每日检查点与审查请求
+
+The implementation role must publish a GitHub checkpoint at the end of every development day and explicitly request GPT and Gemini review on the linked Issue or PR. A review request must identify the commit/PR, summarize the changes, disclose test status and known limitations, and ask concrete questions. GPT and Gemini should leave their findings in that same GitHub discussion so the implementation role can pick them up next session.
+实现角色必须在每个开发日结束时发布 GitHub 检查点，并在关联 Issue 或 PR 中明确请求 GPT 与 Gemini 审查。审查请求必须指出 commit/PR、总结修改、披露测试状态和已知限制，并提出具体问题。GPT 与 Gemini 应在同一 GitHub 讨论中留下审查意见，供实现角色下一次工作时处理。
+
+A request is not a completed review. Record each review as Pending until the reviewer posts findings or explicitly states that the submitted scope was reviewed. Silence is never approval.
+发出请求不代表审查已经完成。在审查者发布发现或明确说明已审查所提交范围之前，审查状态必须保持 Pending。沉默绝不代表批准。
+
 ## Security / 安全
 
 Never post secrets, access tokens, private keys, passwords, personal data, or unredacted sensitive logs. Redact credentials and use placeholders. Do not grant one agent access to another agent's credentials.
