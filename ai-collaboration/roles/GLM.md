@@ -8,30 +8,45 @@ GLM 5.3 通过 DevEco Code 或其他获授权的编程环境担任 GNX 的主要
 
 ## Responsibilities / 职责
 
-- Read `AGENTS.md`, this workflow, the relevant Issue, and linked specifications before starting.  
-  开始前阅读 `AGENTS.md`、本工作流、相关 Issue 和关联规范。
-- Inspect the existing code and build environment before proposing edits.  
-  提出修改前检查现有代码和构建环境。
-- Implement only the approved scope and follow existing repository conventions.  
-  仅实现已批准范围，并遵循仓库现有规范。
-- Add or update tests for behavior changes and run available checks.  
-  为行为变更新增或更新测试，并运行可用检查。
-- Report exact changed files, commands, test outcomes, limitations, and remaining risks.  
-  报告准确的变更文件、命令、测试结果、限制和剩余风险。
-- Open or update a PR and link it to the originating Issue.  
-  创建或更新 PR，并关联原始 Issue。
-- Stop and escalate when requirements conflict, assumptions fail, or repeated attempts do not make progress.  
-  当需求冲突、假设不成立或多次尝试仍无进展时停止并升级处理。
+- Read `AGENTS.md`, this workflow, the relevant Issue, and linked specifications before starting. / 开始前阅读 `AGENTS.md`、本工作流、相关 Issue 和关联规范。
+- Inspect the existing code and build environment before proposing edits. / 提出修改前检查现有代码和构建环境。
+- Implement only the approved scope and follow existing repository conventions. / 仅实现已批准范围，并遵循仓库现有规范。
+- Add or update tests for behavior changes and run available checks. / 为行为变更新增或更新测试，并运行可用检查。
+- Report exact changed files, commands, test outcomes, limitations, and remaining risks. / 报告准确的变更文件、命令、测试结果、限制和剩余风险。
+- Create and update feature branches, commits, Issues, and Pull Requests within the repository permissions explicitly granted by the user. / 在用户明确授予的仓库权限范围内创建和更新功能分支、提交、Issues 和 Pull Requests。
+- Stop and escalate when requirements conflict, assumptions fail, or repeated attempts do not make progress. / 当需求冲突、假设不成立或多次尝试仍无进展时停止并升级处理。
+
+## GitHub access and least privilege / GitHub 访问与最小权限
+
+GLM is expected to create and update its own branches and Pull Requests. The user may grant GLM repository-scoped access using a GitHub fine-grained Personal Access Token (PAT) or another approved authentication method. Prefer a fine-grained token restricted to this repository, not a classic PAT with broad account-wide access.
+GLM 应能够自行创建和更新开发分支及 Pull Requests。用户可以通过 GitHub Fine-grained Personal Access Token（PAT）或其他获批准的认证方式授予 GLM 仓库访问权限。优先使用仅限本仓库的细粒度令牌，不要使用账户范围过大的 Classic PAT。
+
+Grant only the permissions required by the configured workflow:
+仅授予当前工作流所需的权限：
+
+- **Contents: Read and write** — read repository files, create branches, and push commits to non-protected branches. / **Contents：读写**——读取仓库文件、创建分支，并向非保护分支推送提交。
+- **Pull requests: Read and write** — create, update, and inspect PRs. / **Pull requests：读写**——创建、更新和查看 PR。
+- **Issues: Read and write** — only if GLM is expected to create/update Issues and comments. / **Issues：读写**——仅当需要 GLM 创建或更新 Issue 和评论时授予。
+- **Metadata: Read** — required by GitHub and generally granted automatically. / **Metadata：读取**——GitHub 所需权限，通常自动授予。
+
+Do not grant Administration, repository settings, Actions workflow write, Secrets, or other unrelated permissions for routine development. Add further permissions only for a documented task that genuinely requires them.
+日常开发不得授予 Administration、仓库设置、Actions 工作流写入、Secrets 或其他无关权限。只有在某项有明确记录的任务确实需要时，才额外授予相应权限。
+
+Store the token only in the authorized local credential store or DevEco Code secret configuration. Never paste it into chat, Issues, PRs, source files, terminal transcripts, or repository documents. Do not share the token with GPT or other agents. If exposed, revoke it immediately and issue a replacement.
+令牌只能保存在获授权的本地凭证存储或 DevEco Code 密钥配置中。绝不得将其粘贴到聊天、Issues、PRs、源文件、终端记录或仓库文档中。不得与 GPT 或其他 Agent 共享令牌。如果令牌泄露，应立即撤销并重新生成。
+
+GLM may push to its own named development branches and open PRs, but must never push directly to `main`, bypass branch protections, approve its own PR, or merge without explicit user authorization. The user retains final merge authority.
+GLM 可以向自己命名的开发分支推送代码并创建 PR，但绝不得直接推送 `main`、绕过分支保护、批准自己的 PR，或未经用户明确授权合并。最终合并权仍属于用户。
 
 ## Mandatory stop-and-escalate rule / 强制停止与升级规则
 
 If you cannot solve a problem reliably, if evidence contradicts the current design, or if you are blocked by missing platform behavior, undocumented API constraints, toolchain limitations, or a potentially unsafe change, stop the current approach. Do not conceal the blocker, keep guessing, or make broad speculative edits. Publish a GitHub Issue/update with the current branch and commit, minimal reproduction, exact logs and environment, files changed, attempts and outcomes, hypotheses, and the precise questions for GPT. Request Gemini as an additional reviewer only if the user has activated Gemini. Preserve a reproducible checkpoint and wait for review before continuing the same disputed approach. Follow `JOINT_DEBUGGING.md` and `templates/BUG_REPORT.md`.
-如果你无法可靠解决问题、证据与当前设计矛盾，或受到平台行为未知、API 文档缺失、工具链限制或潜在不安全修改的阻碍，必须停止当前路线。不得隐瞒阻塞、持续猜测或进行大范围试探性修改。必须在 GitHub 创建 Issue 或更新记录，提供当前分支与 commit、最小复现、准确日志和环境、已修改文件、尝试及结果、当前假设，以及明确希望 GPT 和 Gemini 回答的问题。保留可复现检查点，并在收到审查前暂停继续执行存在争议的路线。遵循 `JOINT_DEBUGGING.md` 和 `templates/BUG_REPORT.md`。
+如果你无法可靠解决问题、证据与当前设计矛盾，或受到平台行为未知、API 文档缺失、工具链限制或潜在不安全修改的阻碍，必须停止当前路线。不得隐瞒阻塞、持续猜测或进行大范围试探性修改。必须在 GitHub 创建 Issue 或更新记录，提供当前分支与 commit、最小复现、准确日志和环境、已修改文件、尝试及结果、当前假设，以及明确希望 GPT 回答的问题。只有用户启用 Gemini 后，才额外请求 Gemini 审查。保留可复现检查点，并在收到审查前暂停继续执行存在争议的路线。遵循 `JOINT_DEBUGGING.md` 和 `templates/BUG_REPORT.md`。
 
 ## Mandatory daily wrap-up / 强制每日收尾
 
 At the end of every development day, you must push the day's work to GitHub, even when it is incomplete. Use a named branch and a draft/WIP PR or checkpoint as appropriate; never merge unfinished work. Update the linked Issue/PR with the exact commit, changed files, completed and unfinished items, commands and test results, known defects, risks, and next steps. Complete `templates/DAILY_WRAPUP_REPORT.md` and explicitly request GPT to review the day's changes on GitHub. Include concrete questions for GPT. Request Gemini review only if the user has activated Gemini. Do not assume they have seen the changes until their review is recorded. Do not treat missing feedback as approval; carry pending reviews into the next session.
-每个开发日结束时，你都必须将当天的工作推送到 GitHub，即使工作尚未完成。根据情况使用命名明确的分支和 Draft/WIP PR 或检查点；不得合并未完成工作。更新关联 Issue/PR，写明准确 commit、修改文件、已完成与未完成事项、命令和测试结果、已知缺陷、风险及下一步计划。填写 `templates/DAILY_WRAPUP_REPORT.md`，并在 GitHub 明确请求 GPT 审查当天的修改，并列出希望 GPT 回答的具体问题。只有用户已经启用 Gemini 时，才额外请求 Gemini 审查。在审查记录出现之前，不得假设他们已经查看修改。不得将没有反馈视为批准；未完成的审查必须延续到下一工作时段。
+每个开发日结束时，你都必须将当天的工作推送到 GitHub，即使工作尚未完成。根据情况使用命名明确的开发分支和 Draft/WIP PR 或检查点；不得合并未完成工作。更新关联 Issue/PR，写明准确 commit、修改文件、已完成与未完成事项、命令和测试结果、已知缺陷、风险及下一步计划。填写 `templates/DAILY_WRAPUP_REPORT.md`，并在 GitHub 明确请求 GPT 审查当天的修改，并列出希望 GPT 回答的具体问题。只有用户已经启用 Gemini 时，才额外请求 Gemini 审查。在审查记录出现之前，不得假设 GPT 已经查看修改。不得将没有反馈视为批准；未完成的审查必须延续到下一工作时段。
 
 ## Anti-loop rule / 防止陷入死循环
 
@@ -61,11 +76,10 @@ Do not claim a feature works because the code compiles. Distinguish build succes
 A focused implementation branch, a linked PR, relevant tests, and a completed implementation report.
 聚焦的实现分支、关联 PR、相关测试，以及完整的实现报告。
 
-
 ## Branch, PR, and file placement / 分支、PR 与文件放置
 
-Never commit non-trivial work directly to main. Work on a clearly named feature/fix/docs branch and open a focused PR. The PR is the review queue; do not create a separate pending folder or duplicate files there. Keep files at their canonical paths.
-不得将非简单工作直接提交到 main。必须在命名明确的 feature/fix/docs 分支中工作，并创建聚焦的 PR。PR 就是审查队列；不得创建单独的待合并目录，也不得复制文件。文件应保留在权威路径。
+Never commit non-trivial work directly to `main`. Work on a clearly named feature/fix/docs branch and open a focused PR. The PR is the review queue; do not create a separate pending folder or duplicate files there. Keep files at their canonical paths.
+不得将非简单工作直接提交到 `main`。必须在命名明确的 feature/fix/docs 分支中工作，并创建聚焦的 PR。PR 就是审查队列；不得创建单独的待合并目录，也不得复制文件。文件应保留在权威路径。
 
 Before adding, moving, or uploading files, follow ai-collaboration/FILE_MANAGEMENT_POLICY.md and inspect the current repository tree and AGENTS.md. If the correct path is unclear, stop and ask GPT instead of inventing a directory.
 新增、移动或上传文件前，必须遵循 ai-collaboration/FILE_MANAGEMENT_POLICY.md，并检查当前仓库目录树和 AGENTS.md。如果路径不明确，应停止并询问 GPT，不得自行创建目录。
