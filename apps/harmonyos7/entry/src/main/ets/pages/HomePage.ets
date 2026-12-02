@@ -38,7 +38,8 @@ export struct HomePage {
     const visible: Project[] = ProjectStore.load().filter((p: Project) => !p.hidden && !p.done);
     this.todayProjects = visible.filter((p: Project) => p.startDate <= today && p.endDate >= today);
     this.openProjects = visible.filter((p: Project) => p.endDate >= today);
-    this.overdueProjects = visible.filter((p: Project) => p.endDate < today);
+    // 无截止日期（''）不算超时——与 checkOverdue 排空 endDate 的语义一致（GPT 终审 R4）
+    this.overdueProjects = visible.filter((p: Project) => p.endDate !== '' && p.endDate < today);
   }
 
   private refreshStatus(): void {
