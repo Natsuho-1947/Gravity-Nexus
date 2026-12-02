@@ -289,6 +289,28 @@ export class SyncStore {
     return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
   }
 
+  // 筛选谓词——ActivityPage 列表渲染与 exportJsonl 导出/预览共用的唯一筛选实现，
+  // 消除"页面筛一套、导出筛另一套"的重复逻辑漂移风险（GPT 复审问题 3）。
+  static matchActivityFilter(e: ActivityEvent, opts: ActivityExportOptions, now: Date): boolean {
+    const q: string = opts.query.trim().toLowerCase();
+    if (opts.actorFilter !== 'all' && e.actor !== opts.actorFilter) {
+      return false;
+    }
+    if (opts.actionFilter !== 'all' && e.action !== opts.actionFilter) {
+      return false;
+    }
+    if (opts.timeFilter === 'today' && !SyncStore.sameDay(e.ts, now)) {
+      return false;
+    }
+    if (opts.timeFilter === 'week' && now.getTime() - new Date(e.ts).getTime() > 7 * 86400000) {
+      return false;
+    }
+    if (q !== '' && e.entityName.toLowerCase().indexOf(q) < 0 && e.entityId.toLowerCase().indexOf(q) < 0) {
+      return false;
+    }
+    return true;
+  }
+
   // 按页面同款筛选导出审计事件为 JSONL 文本（时间正序，旧→新）：
   // 第一行 ExportMetaLine，之后每行一个 ActivityEvent。
   //
@@ -301,26 +323,9 @@ export class SyncStore {
   // 事件只含元数据（ID/字段名/版本号），不含内容与聊天（守 D-020）。
   // activity() 每次解析全新副本，原地脱敏不影响存储。
   static exportJsonl(opts: ActivityExportOptions): string {
-    const q: string = opts.query.trim().toLowerCase();
     const now: Date = new Date();
-    const events: ActivityEvent[] = SyncStore.activity().filter((e: ActivityEvent) => {
-      if (opts.actorFilter !== 'all' && e.actor !== opts.actorFilter) {
-        return false;
-      }
-      if (opts.actionFilter !== 'all' && e.action !== opts.actionFilter) {
-        return false;
-      }
-      if (opts.timeFilter === 'today' && !SyncStore.sameDay(e.ts, now)) {
-        return false;
-      }
-      if (opts.timeFilter === 'week' && now.getTime() - new Date(e.ts).getTime() > 7 * 86400000) {
-        return false;
-      }
-      if (q !== '' && e.entityName.toLowerCase().indexOf(q) < 0 && e.entityId.toLowerCase().indexOf(q) < 0) {
-        return false;
-      }
-      return true;
-    });
+    const events: ActivityEvent[] = SyncStore.activity().filter((e: ActivityEvent) =>
+      SyncStore.matchActivityFilter(e, opts, now));
     if (opts.redact) {
       for (const e of events) {
         if (e.deviceId.length > 8) {

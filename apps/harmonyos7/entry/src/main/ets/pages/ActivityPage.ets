@@ -36,33 +36,13 @@ export struct ActivityPage {
   }
 
   private filtered(): ActivityEvent[] {
-    const q: string = this.query.trim().toLowerCase();
+    // GPT 复审问题 3：与导出/预览共用 SyncStore.matchActivityFilter 唯一筛选实现，防两套逻辑漂移
+    const opts: ActivityExportOptions = this.exportOpts();
     const now: Date = new Date();
-    const list: ActivityEvent[] = this.allEvents().filter((e: ActivityEvent) => {
-      if (this.actorFilter !== 'all' && e.actor !== this.actorFilter) {
-        return false;
-      }
-      if (this.actionFilter !== 'all' && e.action !== this.actionFilter) {
-        return false;
-      }
-      if (this.timeFilter === 'today' && !this.sameDay(e.ts, now)) {
-        return false;
-      }
-      if (this.timeFilter === 'week' && now.getTime() - new Date(e.ts).getTime() > 7 * 86400000) {
-        return false;
-      }
-      if (q !== '' && e.entityName.toLowerCase().indexOf(q) < 0 && e.entityId.toLowerCase().indexOf(q) < 0) {
-        return false;
-      }
-      return true;
-    });
+    const list: ActivityEvent[] = this.allEvents().filter((e: ActivityEvent) =>
+      SyncStore.matchActivityFilter(e, opts, now));
     // 新→旧（环形缓冲为旧→新追加，直接反转）
     return list.reverse();
-  }
-
-  private sameDay(ts: string, ref: Date): boolean {
-    const d: Date = new Date(ts);
-    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
   }
 
   // ---- 展示映射 ----
