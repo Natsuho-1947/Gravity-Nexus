@@ -21,8 +21,8 @@ export struct ActivityPage {
 
   private readonly actorLabels: string[] = ['全部', '用户', 'Agent', '系统'];
   private readonly actorValues: string[] = ['all', 'user', 'agent', 'system'];
-  private readonly actionLabels: string[] = ['全部', '创建', '更新', '删除', '同步'];
-  private readonly actionValues: string[] = ['all', 'create', 'update', 'delete', 'sync'];
+  private readonly actionLabels: string[] = ['全部', '创建', '更新', '删除', '超时', '同步'];
+  private readonly actionValues: string[] = ['all', 'create', 'update', 'delete', 'overdue', 'sync'];
   private readonly timeLabels: string[] = ['全部', '今天', '近 7 天'];
   private readonly timeValues: string[] = ['all', 'today', 'week'];
 
@@ -80,6 +80,9 @@ export struct ActivityPage {
     if (action === 'restore') {
       return '恢复';
     }
+    if (action === 'overdue') {
+      return '超时';
+    }
     if (action === 'sync') {
       return '同步';
     }
@@ -95,6 +98,9 @@ export struct ActivityPage {
     }
     if (action === 'sync') {
       return '#007AFF';
+    }
+    if (action === 'overdue') {
+      return '#FF9500'; // Issue #4：超时走警示橙，区别于删除红
     }
     return '#B8860B'; // update / restore / 其他走品牌金
   }
@@ -130,6 +136,12 @@ export struct ActivityPage {
     }
     if (f === 'hidden') {
       return '隐藏开关';
+    }
+    if (f === 'done') {
+      return '完成';
+    }
+    if (f === 'doneAt') {
+      return '完成时间';
     }
     if (f === 'byAgent') {
       return 'Agent 分配';
@@ -174,18 +186,34 @@ export struct ActivityPage {
     return '' + d.getFullYear() + moS + daS + '-' + hhS + miS;
   }
 
+  // D-021⑤：导出选项快照——预览与最终导出共用同一构造路径，保证同数据/同筛选/同脱敏/同序列化
+  private exportOpts(): ActivityExportOptions {
+    return {
+      redact: this.redactOn,
+      actorFilter: this.actorFilter,
+      actionFilter: this.actionFilter,
+      timeFilter: this.timeFilter,
+      query: this.query
+    };
+  }
+
+  // D-021⑤：导出内容预览——直接取 exportJsonl 输出的前 4 行（meta + 前 3 条事件）。
+  // 与最终导出的唯一差异是 exportedAt 时间戳（以实际导出时刻为准），满足规格第 5 节
+  // "导出前必须提供预览与隐私控制"。
+  private previewLines(): string[] {
+    const jsonl: string = SyncStore.exportJsonl(this.exportOpts());
+    if (jsonl.trim() === '') {
+      return [];
+    }
+    const lines: string[] = jsonl.trim().split('\n');
+    return lines.slice(0, 4);
+  }
+
   private async doExport(): Promise<void> {
     this.exporting = true;
     this.exportMsg = '';
     try {
-      const opts: ActivityExportOptions = {
-        redactDeviceId: this.redactOn,
-        actorFilter: this.actorFilter,
-        actionFilter: this.actionFilter,
-        timeFilter: this.timeFilter,
-        query: this.query
-      };
-      const jsonl: string = SyncStore.exportJsonl(opts);
+      const jsonl: string = SyncStore.exportJsonl(this.exportOpts());
       const lineCount: number = jsonl.trim() === '' ? 0 : jsonl.trim().split('\n').length - 1;
       if (lineCount === 0) {
         this.exportMsg = '当前筛选无匹配事件，未导出';
@@ -435,10 +463,10 @@ export struct ActivityPage {
 
         Row({ space: 10 }) {
           Column({ space: 3 }) {
-            Text('脱敏设备 ID')
+            Text('默认脱敏')
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_primary'))
-            Text(this.redactOn ? '已开启：设备 ID 仅保留前 8 位' : '已关闭：导出完整设备 ID')
+            Text(this.redactOn ? '已开启：设备 ID 截前 8 位，项目名与搜索词打码' : '已关闭：导出完整设备 ID、项目名与搜索词')
               .fontSize(10)
               .fontColor(this.redactOn ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_accent'))
           }
@@ -455,6 +483,35 @@ export struct ActivityPage {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
+
+        // D-021⑤：内容预览——展示脱敏后的真实导出样本（meta 行 + 前 3 条事件行）
+        Text('导出内容预览（前 ' + this.previewLines().length + ' 行 / 共 ' + (this.filtered().length + 1) + ' 行）')
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_text_secondary'))
+          .width('100%')
+        Scroll() {
+          Column() {
+            ForEach(this.previewLines(), (line: string) => {
+              Text(line)
+                .fontSize(9)
+                .fontFamily('monospace')
+                .fontColor($r('app.color.gnx_text_secondary'))
+                .width('100%')
+            }, (line: string, idx: number) => idx + '-' + line)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .height(96)
+        .borderRadius(8)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .padding(8)
+        .align(Alignment.TopStart)
+        Text('预览与最终导出同数据、同筛选、同脱敏、同序列化，仅 exportedAt 以实际导出时刻为准。')
+          .fontSize(10)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
 
         if (this.exportMsg !== '') {
           Text(this.exportMsg)

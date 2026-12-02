@@ -128,8 +128,8 @@ Semantics / 语义：
   **全量替换，后写覆盖。** 每次 `POST` 整体替换登记表，无单条更新。客户端每次本地保存都会触发（fire-and-forget，同步失败静默、不阻塞本地写入）。
 - **File-persisted mirror.** The registry is persisted to `backend/data/tasks.json` (atomic write via temp file + rename) and restored on server start. It is a mirror, not the source of truth — the client stays canonical (D-019).
   **落盘镜像。** 登记表持久化到 `backend/data/tasks.json`（临时文件 + rename 原子写），服务启动时恢复。它是镜像而非权威数据源——权威在客户端（D-019）。
-- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `byAgent`, `cc` (string[]), `ccSent` (string[]), `hidden`. The server does not validate or transform fields — it is a registry, not a source of truth.
-  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`byAgent`、`cc`（string[]）、`ccSent`（string[]）、`hidden`。服务端不校验、不转换字段——它是登记表，不是权威数据源。
+- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `byAgent`, `cc` (string[]), `ccSent` (string[]), `hidden`, `done`, `doneAt` (Issue #4 completion state). The server does not validate or transform fields — it is a registry, not a source of truth. For the revision-aware `/agent/tasks/ops` protocol and the `done`/`doneAt` field-evolution compatibility rule (payloads lacking both fields preserve the stored completion state), see the canonical contract `packages/api-contracts/task-sync.md` §2/§4.
+  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`byAgent`、`cc`（string[]）、`ccSent`（string[]）、`hidden`、`done`、`doneAt`（Issue #4 完成状态）。服务端不校验、不转换字段——它是登记表，不是权威数据源。版本感知的 `/agent/tasks/ops` 协议及 `done`/`doneAt` 字段演进兼容规则（载荷同时缺失两字段时保留既有完成态）见权威契约 `packages/api-contracts/task-sync.md` 第 2/4 节。
 
 ### `POST /agent/tasks` — full-sync tasks / 全量同步任务
 

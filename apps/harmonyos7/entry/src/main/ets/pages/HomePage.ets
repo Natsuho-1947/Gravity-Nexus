@@ -17,6 +17,13 @@ export struct HomePage {
   @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
   @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
   @State overdueProjects: Project[] = []; // Issue #4：超时项目——已过截止但未点完成
+  // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
+  // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
+  @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
+
+  private onForegroundTick(): void {
+    this.loadProjects();
+  }
 
   aboutToAppear(): void {
     this.refreshStatus();

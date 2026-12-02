@@ -496,6 +496,15 @@ function handleTaskOps(req, res) {
         // opType === 'upsert' with matching base revision (or fresh create at baseRev 0).
         const record = normalizeTask(op.payload, newRev, false);
         record.id = entityId;
+        // Issue #4 backward compatibility: an old client (pre-done payload) edits the
+        // task without done/doneAt fields. Preserve the stored completion state instead
+        // of letting the field-less payload wipe it. New clients always send done.
+        // 旧客户端（不支持完成状态）编辑时载荷不含 done/doneAt：从既有记录保留完成态，
+        // 防止旧客户端的普通编辑误清 done=true；新客户端载荷必含 done，按载荷为准。
+        if (typeof record.done !== 'boolean' && typeof record.doneAt !== 'string' && stored !== null) {
+          record.done = stored.done === true;
+          record.doneAt = typeof stored.doneAt === 'string' ? stored.doneAt : '';
+        }
         if (stored === null) {
           agentTasks.push(record);
         } else {

@@ -39,7 +39,7 @@ export class ActivityEvent {
   ts: string = ''; // ISO 时间
   deviceId: string = '';
   actor: string = ''; // 'user' | 'agent' | 'system'
-  action: string = ''; // 'create' | 'update' | 'delete' | 'restore' | 'sync'
+  action: string = ''; // 'create' | 'update' | 'delete' | 'restore' | 'sync' | 'overdue'
   entityType: string = 'project';
   entityId: string = '';
   entityName: string = '';
@@ -63,9 +63,9 @@ export class ActivityEvent {
 
 // D-021⑤：操作历史 JSONL 导出的筛选选项（镜像 ActivityPage 页面筛选状态）
 export interface ActivityExportOptions {
-  redactDeviceId: boolean; // 默认 true：完整 deviceId 缩减为 8 位前缀
+  redact: boolean; // 默认 true：默认脱敏策略（deviceId 截 8 位、entityName 与 meta.query 打码）
   actorFilter: string; // 'all' | 'user' | 'agent' | 'system'
-  actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'sync'
+  actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'overdue' | 'sync'
   timeFilter: string; // 'all' | 'today' | 'week'
   query: string; // 名称/实体 ID 搜索
 }
@@ -78,6 +78,9 @@ export class ExportMetaLine {
   exportedAt: string = '';
   count: number = 0;
   redacted: boolean = true;
+  // 脱敏策略描述：redact=true 时 'deviceId:8char-prefix,entityName:placeholder,query:placeholder'，
+  // false 时 'none'（用户显式选择导出完整内容）。
+  redaction: string = '';
   actorFilter: string = 'all';
   actionFilter: string = 'all';
   timeFilter: string = 'all';
@@ -108,6 +111,7 @@ export class SyncStore {
   private static readonly DEVICE_KEY = 'gnx_device_id';
   private static readonly REGISTRY_REV_KEY = 'gnx_last_registry_rev';
   private static readonly CONFLICTS_KEY = 'gnx_conflicts';
+  private static readonly OVERDUE_MARKS_KEY = 'gnx_overdue_marks';
   private static readonly ACTIVITY_CAP = 500; // 环形上限，防无限增长
 
   static init(): void {
@@ -247,6 +251,37 @@ export class SyncStore {
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
+  // ---- Issue #4：超时事件去重标记 ----
+  // 键格式 "entityId|endDate"：同一项目同一截止周期只记一次超时事件；
+  // 活动日志是环形缓冲（可能被逐出），去重必须依赖独立持久化键。
+  // 改截止日期 → 新键 → 新周期；标记持久化在 gnx_store.json，跨重启/补记安全。
+
+  static overdueMarks(): string[] {
+    const text: string | undefined = AppStorage.get<string>(SyncStore.OVERDUE_MARKS_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    const parsed: string[] = JSON.parse(text);
+    return parsed;
+  }
+
+  static hasOverdueMark(mark: string): boolean {
+    return SyncStore.overdueMarks().indexOf(mark) >= 0;
+  }
+
+  static addOverdueMark(mark: string): void {
+    const list: string[] = SyncStore.overdueMarks();
+    if (list.indexOf(mark) >= 0) {
+      return;
+    }
+    list.push(mark);
+    // 上限防护：与活动日志同量级，防已删项目/多次改期的残留标记无限累积
+    while (list.length > SyncStore.ACTIVITY_CAP) {
+      list.shift();
+    }
+    ReliableStore.setString(SyncStore.OVERDUE_MARKS_KEY, JSON.stringify(list));
+  }
+
   // ---- D-021⑤：操作历史 JSONL 导出 ----
 
   private static sameDay(ts: string, ref: Date): boolean {
@@ -256,8 +291,15 @@ export class SyncStore {
 
   // 按页面同款筛选导出审计事件为 JSONL 文本（时间正序，旧→新）：
   // 第一行 ExportMetaLine，之后每行一个 ActivityEvent。
-  // 脱敏开启时 deviceId 截断为 8 位前缀；事件只含元数据（ID/字段名/版本号），
-  // 不含内容与聊天（守 D-020）。activity() 每次解析全新副本，原地截断不影响存储。
+  //
+  // 默认脱敏策略（redact=true，规格第 5 节"导出前必须提供预览与隐私控制"）：
+  // - deviceId：截断为 8 位前缀（保留设备区分度，去全局唯一标识）
+  // - entityName：替换为占位符（项目名为用户内容，可能含客户/个人信息）
+  // - meta 行 query：非空时替换为占位符（搜索词可能含敏感内容）
+  // - 保留：entityId（稳定关联键）、事件 id/时间戳/actor/action/changedFields/revision（枚举与元数据）
+  // redact=false：不脱敏，导出完整内容（用户显式选择）。
+  // 事件只含元数据（ID/字段名/版本号），不含内容与聊天（守 D-020）。
+  // activity() 每次解析全新副本，原地脱敏不影响存储。
   static exportJsonl(opts: ActivityExportOptions): string {
     const q: string = opts.query.trim().toLowerCase();
     const now: Date = new Date();
@@ -279,21 +321,24 @@ export class SyncStore {
       }
       return true;
     });
-    if (opts.redactDeviceId) {
+    if (opts.redact) {
       for (const e of events) {
         if (e.deviceId.length > 8) {
           e.deviceId = e.deviceId.substring(0, 8);
         }
+        e.entityName = '[redacted]';
       }
     }
     const meta: ExportMetaLine = new ExportMetaLine();
     meta.exportedAt = now.toISOString();
     meta.count = events.length;
-    meta.redacted = opts.redactDeviceId;
+    meta.redacted = opts.redact;
+    meta.redaction = opts.redact ? 'deviceId:8char-prefix,entityName:placeholder,query:placeholder' : 'none';
     meta.actorFilter = opts.actorFilter;
     meta.actionFilter = opts.actionFilter;
     meta.timeFilter = opts.timeFilter;
-    meta.query = opts.query.trim();
+    const trimmedQuery: string = opts.query.trim();
+    meta.query = opts.redact && trimmedQuery !== '' ? '[redacted]' : trimmedQuery;
     const lines: string[] = [JSON.stringify(meta)];
     for (const e of events) {
       lines.push(JSON.stringify(e));

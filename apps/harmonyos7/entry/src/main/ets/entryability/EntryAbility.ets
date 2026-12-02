@@ -15,6 +15,8 @@ export default class EntryAbility extends UIAbility {
     ProjectStore.initPersistence();
     SyncStore.init();
     ReliableStore.init(this.context);
+    // Issue #4：启动即巡检超时——应用关闭期间跨过截止日的项目在此补记系统事件
+    ProjectStore.checkOverdue();
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
@@ -47,6 +49,10 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     // Ability has brought to foreground
+    // Issue #4：回前台重算超时（停留后台跨过截止日/跨午夜的补记入口），
+    // 并广播 tick 让可见页面（HomePage @StorageLink @Watch）按新日期刷新列表。
+    ProjectStore.checkOverdue();
+    AppStorage.setOrCreate<number>('gnx_foreground_tick', Date.now());
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 
