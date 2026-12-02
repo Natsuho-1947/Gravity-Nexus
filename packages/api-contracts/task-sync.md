@@ -130,8 +130,11 @@ Includes tombstones (`deleted: true`) so clients can detect remote deletions dur
 
 ## 6. Legacy endpoint / 废弃接口
 
-`POST /agent/tasks` (v0.2.2 full replacement) is **deprecated as of contract 0.3**. During the transition it keeps working: the whole list is replaced, every record gets `revision: 1` (or keeps its existing revision if provided), `deleted: false`, and `registryRev` increments once. It will be removed after the HarmonyOS client ships `/ops`; the macOS client must not build on it.
-`POST /agent/tasks`（v0.2.2 全量替换）**自契约 0.3 起废弃**。过渡期保持可用：整表替换，每条记录 `revision: 1`（若携带则保留），`deleted: false`，`registryRev` 加一。HarmonyOS 客户端切换到 `/ops` 后移除；macOS 客户端不得基于它开发。
+`POST /agent/tasks` (v0.2.2 full replacement) is **deprecated as of contract 0.3**. During the transition it keeps working with two protections: (a) records keep their carried `revision` (or default to 1) and `registryRev` increments once; (b) **completion-state protection (Issue #4)** — a task whose incoming payload carries neither `done` nor `doneAt` keeps the stored `done`/`doneAt` of the previous record with the same `id` (same field-evolution rule as `/ops`, so an old client full-syncing cannot wipe completion state).
+`POST /agent/tasks`（v0.2.2 全量替换）**自契约 0.3 起废弃**。过渡期保持可用，并带两项保护：（一）记录保留所携带的 `revision`（缺省为 1），`registryRev` 加一；（二）**完成态保护（Issue #4）**——载荷同时不含 `done` 与 `doneAt` 的任务，保留同 `id` 既有记录的完成态（与 `/ops` 同一字段演进规则，旧客户端全量同步不会清掉完成状态）。
+
+**Compatibility boundary / 兼容边界**: the HarmonyOS client (contract 0.3) no longer writes this endpoint — its codebase contains zero calls to `POST /agent/tasks` (up-sync goes exclusively through `POST /agent/tasks/ops`; down-sync through `GET /agent/tasks`). The endpoint is kept only for undiscovered v0.2-era clients during the transition window and will be removed once the macOS client confirms it is off this path. Known limitation: full replacement does not understand v0.3 tombstones — every replaced record is forced `deleted: false`, so a legacy full-sync against a registry containing tombstones would resurrect them server-side. Legacy clients therefore must not full-sync against a v0.3 registry; use `/ops` instead.
+**兼容边界**：鸿蒙客户端（契约 0.3）已不再写该接口——代码库中对 `POST /agent/tasks` 的调用为零（上行全部走 `POST /agent/tasks/ops`，下行走 `GET /agent/tasks`）。接口仅为过渡期可能存在的 v0.2 旧客户端保留，待 macOS 客户端确认脱离后移除。已知限制：全量替换不理解 v0.3 墓碑——每条被替换的记录都会被强制 `deleted: false`，旧客户端在含墓碑的登记表上全量同步会把墓碑在服务端复活。因此旧客户端不得对 v0.3 登记表做全量同步，应改用 `/ops`。
 
 ## 7. Client algorithm / 客户端算法
 
@@ -155,6 +158,8 @@ Down-sync (agent→client, D-019: client persists canonically) / 下行（Agent�
      远端是本地仍持有记录的墓碑 → 视为删除提案，交用户确认。
 3. User direct edits always outrank unapproved agent proposals on conflicting fields (SYNC_AND_AUDIT_SPEC §4).
      冲突字段上，用户的直接编辑始终优先于未批准的 Agent 提案（SYNC_AND_AUDIT_SPEC 第 4 节）。
+4. Immediately after a down-sync that imported or adopted records, the client re-runs its overdue inspection (Issue #4 system event `overdue`: actor `system`, dedup key `id|endDate`, done projects skipped) — a server-imported already-overdue task gets its audit event in the same launch, without an app restart. Runtime date edits trigger the same inspection (per local mutation), so a deadline moved into the past is audited immediately.
+   下行导入或采纳记录后，客户端立即补跑超时巡检（Issue #4 系统事件 `overdue`：actor 为 `system`、去重键 `id|endDate`、已完成项目跳过）——服务端导入的已超期任务在同一次启动内即获得审计事件，无需重启应用。运行期改期同样在每次本地修改后触发巡检，截止日改到过去当场记审计。
 
 ## 8. Sync states / 同步状态
 

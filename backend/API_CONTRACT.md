@@ -150,6 +150,9 @@ Response `200`:
 Errors: `401 UNAUTHORIZED`, `405 METHOD_NOT_ALLOWED`, `413 BODY_TOO_LARGE` (body exceeds 64KB; malformed JSON is tolerated and results in an empty registry / JSON 解析失败按空清单处理).
 错误：`401 UNAUTHORIZED`、`405 METHOD_NOT_ALLOWED`、`413 BODY_TOO_LARGE`（超 64KB；JSON 解析失败按空清单处理）。
 
+**Deprecated (task-sync v0.3, §6 of the canonical contract)** — kept only for undiscovered v0.2-era clients during the transition; the HarmonyOS client writes exclusively via `POST /agent/tasks/ops`. Completion-state protection (Issue #4): a task whose payload carries neither `done` nor `doneAt` keeps the stored completion state of the previous record with the same `id`, so an old client full-syncing cannot wipe `done: true`. Known limitation: full replacement forces `deleted: false` on every record (v0.2 had no tombstones), so legacy full-syncs must not run against a v0.3 registry containing tombstones.
+**已废弃（task-sync v0.3，权威契约第 6 节）**——仅为过渡期可能存在的 v0.2 旧客户端保留；鸿蒙客户端上行只走 `POST /agent/tasks/ops`。完成态保护（Issue #4）：载荷同时不含 `done` 与 `doneAt` 的任务保留同 `id` 既有记录的完成态，旧客户端全量同步不会清掉 `done: true`。已知限制：全量替换对每条记录强制 `deleted: false`（v0.2 无墓碑），旧客户端不得对含墓碑的 v0.3 登记表做全量同步。
+
 ### `GET /agent/tasks` — read the synced registry / 读取已同步的登记表
 
 Requires Bearer auth. 需 Bearer 鉴权。

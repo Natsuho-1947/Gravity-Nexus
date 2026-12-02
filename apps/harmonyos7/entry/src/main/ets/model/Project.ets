@@ -212,6 +212,8 @@ export class ProjectStore {
     ProjectStore.enqueueOp(p, 'upsert', 0, 1, actor);
     ProjectStore.recordEvent(actor, 'create', p, []);
     ProjectStore.drainOutbox();
+    // 新建即已超期（截止日为过去）→ 立即巡检记事件，不等下次启动
+    ProjectStore.checkOverdue();
   }
 
   // D-021：修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写。
@@ -245,6 +247,9 @@ export class ProjectStore {
         SyncStore.removeConflict(id);
       }
       ProjectStore.drainOutbox();
+      // 运行期改截止日期/完成态 → 立即巡检：改到过去当场记 overdue 事件，
+      // 不依赖下次启动；恢复已完成项目若仍在超期周期内由 mark 去重
+      ProjectStore.checkOverdue();
       return;
     }
   }
@@ -284,10 +289,11 @@ export class ProjectStore {
   }
 
   // Issue #4：超时巡检——到期未完成的项目记一次系统事件（actor='system'，action='overdue'，
-  // changedFields=['endDate']）。由 EntryAbility.onCreate/onForeground 触发，覆盖
-  // "应用关闭期间跨过截止日，下次启动补记"场景；同一项目同一截止周期只记一次
-  // （去重键 "id|endDate" 持久化，见 SyncStore.overdueMarks）；完成后不再产生；
-  // 改截止日期 → 新键即新周期。超时与完成语义独立：超时事件不改变项目数据、
+  // changedFields=['endDate']）。触发点：EntryAbility.onCreate/onForeground（前台转回补记）、
+  // downSync 导入/采纳远端后（服务器导入的已超期项目无需二次重启）、createOne/updateOne 后
+  // （运行期新建/改期/恢复完成态立即生效）、resolveTakeRemote 后（采纳远端新截止日）。
+  // 同一项目同一截止周期只记一次（去重键 "id|endDate" 持久化，见 SyncStore.overdueMarks）；
+  // 完成后不再产生；改截止日期 → 新键即新周期。超时与完成语义独立：超时事件不改变项目数据、
   // 不入 Outbox（客户端权威，超时是派生状态，非用户操作）。
   static checkOverdue(): void {
     const today: string = formatDate(new Date());
@@ -411,6 +417,9 @@ export class ProjectStore {
       }
       if (changed) {
         ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
+        // 导入/采纳远端后补跑超时巡检：服务器新导入的已超期项目无需二次重启，
+        // 启动时的 checkOverdue 跑在 downSync 之前看不到它们；已完成项目照常跳过
+        ProjectStore.checkOverdue();
       }
       SyncStore.setLastSeenRegistryRev(reg.registryRev);
     }).catch(() => {
@@ -484,6 +493,8 @@ export class ProjectStore {
     }
     SyncStore.removeConflictedEntriesFor(entityId);
     SyncStore.removeConflict(entityId);
+    // 采纳远端可能改截止日期/完成态 → 立即巡检
+    ProjectStore.checkOverdue();
   }
 
   // 冲突记录里的远端 revision（快照缺失时返回 0，rebase 退化为普通新建路径）
