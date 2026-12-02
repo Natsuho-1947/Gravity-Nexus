@@ -61,6 +61,7 @@
   - **测试分类**：check_ets_files 全过（Project/Sync）；devecocli build 成功 + 部署；服务端 node --check + curl 兼容验证；真机 UI 验证 ①(a)(b)(d) UI 驱动 + ①(c) 存储级操控（分类如实：c 为测试环境操控模拟"mark 意外丢失"场景）。
   - **坑记录**：(a) `pgrep -f "server.js"` 会匹配到自身命令行（kill 误伤会话），杀进程用 `ps -ef | grep 'nod[e] backend/server.js'` 括号防自匹配；(b) `pickProjectDate` endDate 钳制（新 endDate < startDate 时 startDate 跟随，ProjectsPage.ets:193）——改期测试会顺带动 startDate，验收断言要看双字段；(c) force-stop 后 GNX 窗口 id 变（529→531），每次重启必须 `devecocli ui window list` 重查；(d) 应用内 DatePicker（showDatePickerDialog）无独立窗口，在 nexus0 内 dump；滚轮列 swipe 一次约移 4-5 格、点击槽位一次移 1-2 格。
   - **设备/服务端状态（收尾时）**：本地 p-seed-1@r12(done) + gnx-dev-plan@r7（12.01–12.31 已复原）、outbox/conflicts 空、marks 5 条、activity 32 条（含 4 条 overdue 事件：p-seed-1×2、p-gpt-ov×1、gnx-dev-plan×1）；测试实体 p-gpt-ov 已 UI 删除（server 墓碑 rev2）；server registryRev=65。
+- **GPT 三轮复审（最终轮）处理 ✅（2026-12-03 凌晨，PR #3，1 项低优先级修复）**：`matchActivityFilter()` week 筛选原只排除超 7 天事件，未来时间戳与无效时间戳（`new Date('garbage')` → NaN，比较全 false）会漏进结果。修复：`0 <= now-ts <= 7*86400000` 窗口判定，写法 `!(diff >= 0 && diff <= 7d)` 使 NaN 自然排除（两项比较均 false → 取反 true → 过滤掉）。真机验证（测试环境操控注入 3 条合成事件：未来 ts/超 7 天 ts/无效 ts，如实分类）：全部（时间不筛）35/35 含合成事件渲染 ✓ → 近 7 天筛选页头精确显示 **32/35 条**（三条合成事件全排除、真实事件保留）✓ → 清理合成事件后 32/32 复原 ✓。check_ets_files 干净、devecocli build 成功 + 部署。GPT 确认无其他合并阻塞项。
 
 ## 2. 待验证 / Awaiting User Verification
 

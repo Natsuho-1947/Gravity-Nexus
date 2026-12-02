@@ -305,8 +305,12 @@ export class SyncStore {
     if (opts.timeFilter === 'today' && !SyncStore.sameDay(e.ts, now)) {
       return false;
     }
-    if (opts.timeFilter === 'week' && now.getTime() - new Date(e.ts).getTime() > 7 * 86400000) {
-      return false;
+    if (opts.timeFilter === 'week') {
+      // 近 7 天窗口：0 <= now-ts <= 7 天。未来时间戳与无效时间戳（NaN，比较均 false）一并排除
+      const diff: number = now.getTime() - new Date(e.ts).getTime();
+      if (!(diff >= 0 && diff <= 7 * 86400000)) {
+        return false;
+      }
     }
     if (q !== '' && e.entityName.toLowerCase().indexOf(q) < 0 && e.entityId.toLowerCase().indexOf(q) < 0) {
       return false;
