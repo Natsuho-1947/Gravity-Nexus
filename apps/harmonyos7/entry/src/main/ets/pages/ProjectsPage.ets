@@ -18,6 +18,9 @@ export struct ProjectsPage {
   @State ccPickerId: string = ''; // 正在打开抄送下拉的项目
   @State conflictPanelOpen: boolean = false; // D-021③：冲突处理面板
   @StorageLink('gnx_conflicts') conflictsJson: string = ''; // 冲突列表（drain/downSync 异步写入，联动横幅）
+  @State selecting: boolean = false; // Issue #4：复选模式（勾选任一卡片进入，清空勾选自动退出）
+  @State selectedIds: string[] = []; // 已勾选项目 id
+  @State showDone: boolean = false; // (已完成)分组展开
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -28,6 +31,46 @@ export struct ProjectsPage {
 
   private refresh(): void {
     this.projects = ProjectStore.load();
+  }
+
+  // Issue #4：未完成（主列表）/ 已完成（底部折叠分组）
+  private activeProjects(): Project[] {
+    return this.projects.filter((p: Project) => !p.done);
+  }
+
+  private doneProjects(): Project[] {
+    return this.projects.filter((p: Project) => p.done);
+  }
+
+  private isSelected(id: string): boolean {
+    return this.selectedIds.indexOf(id) >= 0;
+  }
+
+  private toggleSelect(id: string): void {
+    const idx: number = this.selectedIds.indexOf(id);
+    if (idx >= 0) {
+      this.selectedIds.splice(idx, 1);
+    } else {
+      this.selectedIds.push(id);
+      this.selecting = true;
+    }
+    if (this.selectedIds.length === 0) {
+      this.selecting = false;
+    }
+  }
+
+  private selectAllActive(): void {
+    const ids: string[] = [];
+    for (const p of this.activeProjects()) {
+      ids.push(p.id);
+    }
+    this.selectedIds = ids;
+    this.selecting = ids.length > 0;
+  }
+
+  private deselectAll(): void {
+    this.selectedIds = [];
+    this.selecting = false;
   }
 
   // D-021③：从联动状态派生冲突列表（读 this.conflictsJson 保证依赖追踪）
@@ -216,6 +259,103 @@ export struct ProjectsPage {
     });
   }
 
+  // Issue #4：标记完成（单卡详情内或批量）；已完成的跳过（updateOne 无 diff 即不写，天然幂等）
+  private markDone(id: string): void {
+    ProjectStore.updateOne(id, 'user', (p: Project) => {
+      if (!p.done) {
+        p.done = true;
+        p.doneAt = new Date().toISOString();
+      }
+    });
+  }
+
+  // Issue #4：恢复未完成
+  private restoreDone(id: string): void {
+    this.mutateProject(id, (p: Project) => {
+      if (p.done) {
+        p.done = false;
+        p.doneAt = '';
+      }
+    });
+  }
+
+  private batchComplete(): void {
+    const ids: string[] = this.selectedIds.slice();
+    for (const id of ids) {
+      this.markDone(id);
+    }
+    this.deselectAll();
+    this.refresh();
+  }
+
+  private batchRemove(): void {
+    const ids: string[] = this.selectedIds.slice();
+    for (const id of ids) {
+      if (this.expandedId === id) {
+        this.expandedId = '';
+      }
+      ProjectStore.deleteOne(id, 'user');
+    }
+    this.deselectAll();
+    this.refresh();
+  }
+
+  // 批量删除前二次确认
+  private confirmBatchDelete(): void {
+    this.getUIContext().showAlertDialog({
+      title: '删除项目',
+      message: '确定删除选中的 ' + this.selectedIds.length + ' 个项目吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.batchRemove();
+        }
+      }
+    });
+  }
+
+  // 清空已完成前二次确认
+  private confirmClearDone(): void {
+    this.getUIContext().showAlertDialog({
+      title: '清空已完成',
+      message: '确定删除全部 ' + this.doneProjects().length + ' 个已完成项目吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '清空',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.clearDone();
+        }
+      }
+    });
+  }
+
+  // Issue #4：清空已完成——走 deleteOne 统一删除路径（同步 + 审计一致），存储文件随全量重写自然缩小
+  private clearDone(): void {
+    const ids: string[] = [];
+    for (const p of this.doneProjects()) {
+      ids.push(p.id);
+    }
+    for (const id of ids) {
+      ProjectStore.deleteOne(id, 'user');
+    }
+    this.refresh();
+  }
+
   private addProject(): void {
     if (this.newName.trim() === '' || this.newStart === '' || this.newEnd === '') {
       return;
@@ -256,6 +396,95 @@ export struct ProjectsPage {
     });
   }
 
+  // Issue #4：左上复选框（玻璃风：空心圆 ↔ 实心勾选）
+  @Builder
+  selectBox(p: Project) {
+    Stack() {
+      Circle({ width: 18, height: 18 })
+        .fill(this.isSelected(p.id) ? $r('app.color.gnx_accent') : Color.Transparent)
+        .stroke(this.isSelected(p.id) ? $r('app.color.gnx_accent') : $r('app.color.gnx_glass_border'))
+        .strokeWidth(1.5)
+      if (this.isSelected(p.id)) {
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(11)
+          .fontColor([Color.White])
+      }
+    }
+    .width(22)
+    .height(22)
+    .onClick(() => this.toggleSelect(p.id))
+  }
+
+  // Issue #4：(已完成)折叠分组——仅项目栏可见；单项恢复 + 整组清空
+  @Builder
+  doneSection() {
+    if (this.doneProjects().length > 0) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([$r('app.color.gnx_text_tertiary')])
+        Text('已完成 ' + this.doneProjects().length + ' 项')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .layoutWeight(1)
+        Row() {
+          Text('清空已完成')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 10, right: 10 })
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(13)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.confirmClearDone())
+      }
+      .width('100%')
+      .height(34)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(() => {
+        this.showDone = !this.showDone;
+      })
+
+      if (this.showDone) {
+        ForEach(this.doneProjects(), (p: Project) => {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.checkmark_circle'))
+              .fontSize(13)
+              .fontColor([$r('app.color.gnx_success')])
+            Text(p.name)
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+            Row() {
+              Text('恢复')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_accent'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => this.restoreDone(p.id))
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 34 })
+          .padding({ left: 12, right: 6 })
+          .borderRadius(10)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.doneAt)
+      }
+    }
+  }
+
   // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）
   @Builder
   projectCard(p: Project) {
@@ -268,11 +497,12 @@ export struct ProjectsPage {
     }
   }
 
-  // 紧凑态：色条 + 名称 + 徽章 + 内容 + 日期，整卡点击展开
+  // 紧凑态：复选框 + 色条 + 名称 + 徽章 + 内容 + 日期，整卡点击展开
   @Builder
   collapsedCard(p: Project) {
     Column({ space: 12 }) {
       Row({ space: 12 }) {
+        this.selectBox(p)
         Column()
           .width(4)
           .height(52)
@@ -594,6 +824,26 @@ export struct ProjectsPage {
 
       Row() {
         Blank()
+        if (!p.done) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.checkmark_circle'))
+              .fontSize(13)
+              .fontColor([$r('app.color.gnx_success')])
+            Text('完成')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_success'))
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.markDone(p.id);
+            this.expandedId = '';
+            this.refresh();
+          })
+        }
         Row({ space: 5 }) {
           SymbolGlyph($r('sys.symbol.trash'))
             .fontSize(13)
@@ -958,19 +1208,73 @@ export struct ProjectsPage {
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.gnx_text_primary'))
         Blank()
-        Row({ space: 6 }) {
-          SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
-            .fontSize(13)
-            .fontColor([$r('app.color.gnx_text_secondary')])
+        if (this.selecting) {
+          // Issue #4：复选模式下右上角批量操作栏
+          Row({ space: 6 }) {
+            Text('已选 ' + this.selectedIds.length)
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_secondary'))
+            Row() {
+              Text('全选')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.selectAllActive())
+            Row() {
+              Text('取消全选')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.deselectAll())
+            Row() {
+              Text('完成')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.batchComplete())
+            Row() {
+              Text('删除')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.confirmBatchDelete())
+          }
+        } else {
+          Row({ space: 6 }) {
+            SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
+              .fontSize(13)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(30)
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.showForm = !this.showForm;
+          })
         }
-        .width(30)
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(15)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => {
-          this.showForm = !this.showForm;
-        })
       }
       .width('100%')
       .margin({ top: 28, bottom: 8 })
@@ -1009,9 +1313,12 @@ export struct ProjectsPage {
         }, (c: ConflictItem) => c.entityId + '-' + c.kind)
       }
 
-      ForEach(this.projects, (p: Project) => {
+      ForEach(this.activeProjects(), (p: Project) => {
         this.projectCard(p)
-      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null))
+      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
+
+      // Issue #4：已完成折叠分组（仅项目栏可见，任务栏/日历/首页不再显示已完成项）
+      this.doneSection()
 
       if (this.projects.length === 0 && !this.showForm) {
         Text('暂无项目，点右上角 + 新建')

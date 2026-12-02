@@ -56,6 +56,8 @@ export class Project {
   cc: string[] = []; // 抄送目标（联系人名，可多选，收纳卡片时发送）
   ccSent: string[] = []; // 已发送的抄送名单（锁定不可再选，可追加新人）
   hidden: boolean = false; // 在日历路线图与任务栏隐藏
+  done: boolean = false; // Issue #4：已完成（收进项目栏(已完成)分组，任务栏/日历/首页不再显示）
+  doneAt: string = ''; // 完成时间（ISO，仅供展示，不参与冲突判定）
   revision: number = 0; // D-021：实体版本号，本地变更 +1（冲突判定依据，禁止时间戳判胜）
   origin: string = 'user'; // 创建者：'user' | 'agent' | 'system'
   lastModifiedBy: string = 'user'; // 最后修改者
@@ -106,7 +108,7 @@ export function ccSentLabel(p: Project): string {
 export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
-    ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden'];
+    ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
 
   static initPersistence(): void {
@@ -157,6 +159,11 @@ export class ProjectStore {
         p.desc = '';
       }
       p.hidden = p.hidden === true;
+      // Issue #4：旧记录补完成态默认值
+      p.done = p.done === true;
+      if (!p.doneAt) {
+        p.doneAt = '';
+      }
       // D-021：旧记录补版本号与操作者
       if (!p.revision) {
         p.revision = 1;
@@ -460,6 +467,8 @@ export class ProjectStore {
     p.origin = r.origin !== '' ? r.origin : 'agent';
     p.lastModifiedBy = r.lastModifiedBy !== '' ? r.lastModifiedBy : p.origin;
     p.updatedAt = r.updatedAt;
+    p.done = r.done === true;
+    p.doneAt = typeof r.doneAt === 'string' ? r.doneAt : '';
     return p;
   }
 
@@ -478,11 +487,14 @@ export class ProjectStore {
     p.origin = r.origin !== '' ? r.origin : p.origin;
     p.lastModifiedBy = r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin;
     p.updatedAt = r.updatedAt;
+    p.done = r.done === true;
+    p.doneAt = typeof r.doneAt === 'string' ? r.doneAt : '';
   }
 
   private static snapshotFields(p: Project): string[] {
     return [p.name, p.desc, p.color, p.startDate, p.endDate,
-      p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0'];
+      p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0',
+      p.done ? '1' : '0', p.doneAt];
   }
 
   private static diffFields(before: string[], p: Project): string[] {

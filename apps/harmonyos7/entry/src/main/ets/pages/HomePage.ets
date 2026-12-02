@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, formatDate, formatShort } from '../model/Project';
+import { Project, ProjectStore, formatDate, formatShort, parseDate } from '../model/Project';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -16,6 +16,7 @@ export struct HomePage {
   @State statusTime: string = '';
   @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
   @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
+  @State overdueProjects: Project[] = []; // Issue #4：超时项目——已过截止但未点完成
 
   aboutToAppear(): void {
     this.refreshStatus();
@@ -26,9 +27,11 @@ export struct HomePage {
   private loadProjects(): void {
     ProjectStore.ensureSeeded();
     const today: string = formatDate(new Date());
-    const visible: Project[] = ProjectStore.load().filter((p: Project) => !p.hidden);
+    // Issue #4：已完成的不再进首页任何列表（只在项目栏(已完成)分组可见）
+    const visible: Project[] = ProjectStore.load().filter((p: Project) => !p.hidden && !p.done);
     this.todayProjects = visible.filter((p: Project) => p.startDate <= today && p.endDate >= today);
     this.openProjects = visible.filter((p: Project) => p.endDate >= today);
+    this.overdueProjects = visible.filter((p: Project) => p.endDate < today);
   }
 
   private refreshStatus(): void {
@@ -252,6 +255,70 @@ export struct HomePage {
     }
   }
 
+  // Issue #4：超时天数（今天 - 截止日）
+  private overdueDays(p: Project): number {
+    const diff: number = parseDate(formatDate(new Date())).getTime() - parseDate(p.endDate).getTime();
+    return Math.floor(diff / 86400000);
+  }
+
+  // Issue #4：超时项目卡——到期没点完成的项目集中提示，点开跳项目页处理
+  @Builder
+  overdueCard() {
+    if (this.overdueProjects.length > 0) {
+      GlassCard() {
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(22)
+              .fontColor([$r('app.color.gnx_error')])
+            Text('超时项目')
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .layoutWeight(1)
+            Text(this.overdueProjects.length + ' 个超时')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_error'))
+          }
+          .width('100%')
+
+          ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
+            Row({ space: 10 }) {
+              Circle({ width: 10, height: 10 })
+                .fill(p.color)
+              Text(p.name)
+                .fontSize(15)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .layoutWeight(1)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_error'))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 46 })
+            .padding({ left: 12, right: 12 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate + '-' + p.color)
+          if (this.overdueProjects.length > 4) {
+            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项目未展示')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .onClick(() => {
+          this.onOpenTab(3);
+        })
+      }
+    }
+  }
+
   build() {
     Column({ space: 12 }) {
       Text('首页')
@@ -263,6 +330,7 @@ export struct HomePage {
 
       this.scheduleCard()
       this.todoCard()
+      this.overdueCard()
 
       // 优先级最低的两个信息位：审批在前、后端状态在后
       Row({ space: 12 }) {

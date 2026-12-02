@@ -50,6 +50,8 @@ export interface RemoteTaskRecord {
   cc: string[];
   ccSent: string[];
   hidden: boolean;
+  done: boolean; // Issue #4：完成状态（服务端为 payload 镜像，旧记录可能缺失，读取需容错）
+  doneAt: string; // 完成时间（ISO，仅展示）
   revision: number;
   origin: string;
   lastModifiedBy: string;

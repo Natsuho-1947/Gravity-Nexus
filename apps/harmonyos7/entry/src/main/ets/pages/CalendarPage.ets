@@ -22,6 +22,8 @@ export struct CalendarPage {
   @State questExpandedId: string = ''; // 任务栏中展开详情的任务
   @State showHidden: boolean = false; // 任务栏「已隐藏」分组展开
   @State ccPickerId: string = ''; // 正在打开抄送下拉的任务
+  @State selecting: boolean = false; // Issue #4：任务栏复选模式（勾选任一条目进入）
+  @State selectedIds: string[] = []; // 已勾选任务 id
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
@@ -250,9 +252,9 @@ export struct CalendarPage {
     return start.getTime() <= monthEnd.getTime() && end.getTime() >= monthStart.getTime();
   }
 
-  // 某月展示的项目（隐藏的不上路线图）
+  // 某月展示的项目（隐藏/已完成的不上路线图——Issue #4：已完成在日历上不再显示）
   private monthProjects(y: number, m: number): Project[] {
-    return this.projects.filter((p: Project) => this.inMonth(p, y, m) && !p.hidden);
+    return this.projects.filter((p: Project) => this.inMonth(p, y, m) && !p.hidden && !p.done);
   }
 
   // 项目条在某月的起始日（跨月钳制到 1 号）
@@ -330,10 +332,10 @@ export struct CalendarPage {
     })
   }
 
-  // 当日详情：点选日期当天的未隐藏项目
+  // 当日详情：点选日期当天的未隐藏且未完成项目（Issue #4）
   private dayProjects(): Project[] {
     const d: string = this.selectedDate;
-    return this.projects.filter((p: Project) => !p.hidden && p.startDate <= d && p.endDate >= d);
+    return this.projects.filter((p: Project) => !p.hidden && !p.done && p.startDate <= d && p.endDate >= d);
   }
 
   // '2026-11-29' -> '11 月 29 日 · 周日'
@@ -701,8 +703,122 @@ export struct CalendarPage {
     this.questExpandedId = '';
   }
 
+  // Issue #4：任务栏复选与批量操作
+  private isSelected(id: string): boolean {
+    return this.selectedIds.indexOf(id) >= 0;
+  }
+
+  private toggleSelect(id: string): void {
+    const idx: number = this.selectedIds.indexOf(id);
+    if (idx >= 0) {
+      this.selectedIds.splice(idx, 1);
+    } else {
+      this.selectedIds.push(id);
+      this.selecting = true;
+    }
+    if (this.selectedIds.length === 0) {
+      this.selecting = false;
+    }
+  }
+
+  private selectAllVisible(): void {
+    const ids: string[] = [];
+    for (const p of this.visibleProjects()) {
+      ids.push(p.id);
+    }
+    this.selectedIds = ids;
+    this.selecting = ids.length > 0;
+  }
+
+  private deselectAll(): void {
+    this.selectedIds = [];
+    this.selecting = false;
+  }
+
+  // 标记完成（单条详情内或批量）；已完成的跳过（updateOne 无 diff 即不写，天然幂等）
+  private markDone(id: string): void {
+    ProjectStore.updateOne(id, 'user', (p: Project) => {
+      if (!p.done) {
+        p.done = true;
+        p.doneAt = new Date().toISOString();
+      }
+    });
+    if (this.questExpandedId === id) {
+      this.questExpandedId = '';
+    }
+  }
+
+  private batchComplete(): void {
+    const ids: string[] = this.selectedIds.slice();
+    for (const id of ids) {
+      ProjectStore.updateOne(id, 'user', (p: Project) => {
+        if (!p.done) {
+          p.done = true;
+          p.doneAt = new Date().toISOString();
+        }
+      });
+    }
+    this.deselectAll();
+    this.questExpandedId = '';
+    this.projects = ProjectStore.load();
+  }
+
+  private batchRemove(): void {
+    const ids: string[] = this.selectedIds.slice();
+    for (const id of ids) {
+      if (this.questExpandedId === id) {
+        this.questExpandedId = '';
+      }
+      ProjectStore.deleteOne(id, 'user');
+    }
+    this.deselectAll();
+    this.projects = ProjectStore.load();
+  }
+
+  // 批量删除前二次确认
+  private confirmBatchDelete(): void {
+    this.getUIContext().showAlertDialog({
+      title: '删除任务',
+      message: '确定删除选中的 ' + this.selectedIds.length + ' 个任务吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.batchRemove();
+        }
+      }
+    });
+  }
+
+  // Issue #4：任务栏条目左上复选框
+  @Builder
+  selectBox(p: Project) {
+    Stack() {
+      Circle({ width: 16, height: 16 })
+        .fill(this.isSelected(p.id) ? $r('app.color.gnx_accent') : Color.Transparent)
+        .stroke(this.isSelected(p.id) ? $r('app.color.gnx_accent') : $r('app.color.gnx_glass_border'))
+        .strokeWidth(1.5)
+      if (this.isSelected(p.id)) {
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(10)
+          .fontColor([Color.White])
+      }
+    }
+    .width(20)
+    .height(20)
+    .onClick(() => this.toggleSelect(p.id))
+  }
+
+  // Issue #4：任务栏可见 = 未隐藏且未完成；已完成只在项目栏(已完成)分组可见
   private visibleProjects(): Project[] {
-    return this.projects.filter((p: Project) => !p.hidden);
+    return this.projects.filter((p: Project) => !p.hidden && !p.done);
   }
 
   private hiddenProjects(): Project[] {
@@ -923,6 +1039,25 @@ export struct CalendarPage {
 
         Row() {
           Blank()
+          if (!p.done) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(11)
+                .fontColor([$r('app.color.gnx_success')])
+              Text('完成')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.markDone(p.id);
+              this.projects = ProjectStore.load();
+            })
+          }
           Row({ space: 4 }) {
             SymbolGlyph($r('sys.symbol.trash'))
               .fontSize(11)
@@ -945,8 +1080,9 @@ export struct CalendarPage {
       .borderRadius(10)
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
     } else {
-      // 紧凑态：色点 + 名称 + 日期
+      // 紧凑态：复选框 + 色点 + 名称 + 日期
       Row({ space: 8 }) {
+        this.selectBox(p)
         Circle({ width: 8, height: 8 })
           .fill(p.color)
         Text(p.name)
@@ -1063,11 +1199,67 @@ export struct CalendarPage {
           .color($r('app.color.gnx_separator'))
           .margin({ left: 10, right: 10 })
 
+        // Issue #4：复选模式下的批量操作栏
+        if (this.selecting) {
+          Row({ space: 4 }) {
+            Text('已选 ' + this.selectedIds.length)
+              .fontSize(9)
+              .fontColor($r('app.color.gnx_text_secondary'))
+            Row() {
+              Text('全选')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 8, right: 8 })
+            .height(24)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.selectAllVisible())
+            Row() {
+              Text('取消')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 8, right: 8 })
+            .height(24)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.deselectAll())
+            Row() {
+              Text('完成')
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 8, right: 8 })
+            .height(24)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.batchComplete())
+            Row() {
+              Text('删除')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            .padding({ left: 8, right: 8 })
+            .height(24)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.confirmBatchDelete())
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 8 })
+        }
+
         Scroll() {
           Column({ space: 10 }) {
             ForEach(this.visibleProjects(), (p: Project) => {
               this.questItem(p)
-            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + (this.questExpandedId === p.id) + '-' + (this.ccPickerId === p.id))
+            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.done + '-' + (this.questExpandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
 
             if (this.visibleProjects().length === 0 && this.hiddenProjects().length === 0) {
               Text('暂无任务')
