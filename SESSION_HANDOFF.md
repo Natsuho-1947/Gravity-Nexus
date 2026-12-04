@@ -1,7 +1,7 @@
 # GNX 会话交接 / Session Handoff
 
-> 更新时间：2026-12-02 · 收工记录：D-021 ⑤ JSONL 导出（PR #3）+ 项目完成状态 done（Issue #4，并入 PR #3），真机逐项验证通过。
-> Last updated: 2026-12-02. D-021 step-5 JSONL export (PR #3) + project done state (Issue #4, folded into PR #3), all verified on device.
+> 更新时间：2026-12-03 · 收工记录：日历月份标签移至每月 1 号上方、头部只显年份（Issue #5，新 PR，堆叠于 PR #3），真机验证通过；PR #3 四轮 GPT 复审全过、待用户合并。
+> Last updated: 2026-12-03. Calendar month label moved above day 1 of each month, header now year-only (Issue #5, new PR stacked on PR #3), verified on device; PR #3 passed 4 rounds of GPT review, awaiting user merge.
 
 ## 1. 当前状态 / Current State
 
@@ -63,6 +63,7 @@
   - **设备/服务端状态（收尾时）**：本地 p-seed-1@r12(done) + gnx-dev-plan@r7（12.01–12.31 已复原）、outbox/conflicts 空、marks 5 条、activity 32 条（含 4 条 overdue 事件：p-seed-1×2、p-gpt-ov×1、gnx-dev-plan×1）；测试实体 p-gpt-ov 已 UI 删除（server 墓碑 rev2）；server registryRev=65。
 - **GPT 三轮复审（最终轮）处理 ✅（2026-12-03 凌晨，PR #3，1 项低优先级修复）**：`matchActivityFilter()` week 筛选原只排除超 7 天事件，未来时间戳与无效时间戳（`new Date('garbage')` → NaN，比较全 false）会漏进结果。修复：`0 <= now-ts <= 7*86400000` 窗口判定，写法 `!(diff >= 0 && diff <= 7d)` 使 NaN 自然排除（两项比较均 false → 取反 true → 过滤掉）。真机验证（测试环境操控注入 3 条合成事件：未来 ts/超 7 天 ts/无效 ts，如实分类）：全部（时间不筛）35/35 含合成事件渲染 ✓ → 近 7 天筛选页头精确显示 **32/35 条**（三条合成事件全排除、真实事件保留）✓ → 清理合成事件后 32/32 复原 ✓。check_ets_files 干净、devecocli build 成功 + 部署。GPT 确认无其他合并阻塞项。
 - **GPT 四轮复审（R4 首页空截止日判断）处理 ✅（2026-12-03，PR #3）**：HomePage.loadProjects 超时过滤原为 `p.endDate < today`——`''` 与日期串比较为 true，无截止日期项目误入首页超时卡（与 checkOverdue 排空 endDate 不一致）。修复：`p.endDate !== '' && p.endDate < today`（一行，与巡检语义对齐）。真机验证（注入 3 测试项目：无截止/正常超时 11-20/已完成超时 11-21，存储级操控如实分类）：① 首页超时卡仅显示"测试-正常超时 · 超时 13 天 · 1 个超时"，无截止与已完成项目不出现 ✓；② 无截止项目零事件零 mark ✓；③ 正常超时项目显示 + system:overdue 事件 + mark `test-overdue|2026-11-20` ✓（activity 33/marks 6 符合预期）；④ 已完成超时项目不入卡不产事件 ✓。清理后首页复原（超时卡消失、32 事件/5 marks/2 项目）。check_ets_files 干净、build 成功 + 部署。
+- **日历月份标签重构 ✅（2026-12-03，Issue #5，新分支 `feature/calendar-month-label` 堆叠于 PR #3 head 9a36acd）**：月份显示从头部移到该月第一天正上方——头部 `Text(viewYear + ' 年')` 只显年份（原 `viewYear 年 viewMonth 月`）；`weekBlock` 内月首周（`row.startDay === 1`）在日行上方插入标签行：7 等分列（layoutWeight 1），仅 `colOfDay(1,y,m)` 列渲染 `Text(m + ' 月')`（monthLabelFont 响应式 12/14、Medium、gnx_accent 金色、列内居中，略小于头部年份 16——用户反馈调整），与 1 号格同列对齐；日号对齐不受影响（标签行独立于 dayCell 固定高度）。每月恰好一行 `startDay===1`（含 1 号的周唯一）。真机验证：头部只显 "2026 年" ✓；12 月标签 [732,780] 正在 12.01 格 [708,804] 上方同列居中（周二首日 1 空白）✓；1 月标签对齐 2027-01-01（周五 4 空白第 5 列）✓；上拨后 11 月标签对齐 11.01（周日 6 空白末列）✓；路线条（GNX 开发计划）正常 ✓；当日详情浮层开（11 月 3 日 · 周二）/关 ✓；「返回今日」恢复视图 ✓。check_ets_files 干净、build 成功 + 部署。**堆叠说明**：分支基于 PR #3 head，PR #3 合并后本 PR diff 自动收敛为仅新改动；PR 描述已注明依赖。
 
 ## 2. 待验证 / Awaiting User Verification
 
