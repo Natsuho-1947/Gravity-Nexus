@@ -56,7 +56,7 @@ export struct CalendarPage {
   }
 
   private monthLabelFont(): number {
-    return this.isWide() ? 13 : 10;
+    return this.isWide() ? 14 : 12;
   }
 
   private todayDiameter(): number {
