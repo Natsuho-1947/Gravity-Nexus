@@ -16,7 +16,7 @@ export struct HomePage {
   @State statusTime: string = '';
   @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
   @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
-  @State overdueProjects: Project[] = []; // Issue #4：超时项目——已过截止但未点完成
+  @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
@@ -286,7 +286,7 @@ export struct HomePage {
     return Math.floor(diff / 86400000);
   }
 
-  // Issue #4：超时项目卡——到期没点完成的项目集中提示，点开跳项目页处理
+  // Issue #4：超时项卡——到期没点完成的条目（日程/项目）集中提示，点开跳对应页处理
   @Builder
   overdueCard() {
     if (this.overdueProjects.length > 0) {
@@ -296,7 +296,7 @@ export struct HomePage {
             SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
               .fontSize(22)
               .fontColor([$r('app.color.gnx_error')])
-            Text('超时项目')
+            Text('超时项')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_text_primary'))
@@ -329,7 +329,7 @@ export struct HomePage {
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
           }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.overdueProjects.length > 4) {
-            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项目未展示')
+            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
               .fontSize(11)
               .fontColor($r('app.color.gnx_text_tertiary'))
               .width('100%')
