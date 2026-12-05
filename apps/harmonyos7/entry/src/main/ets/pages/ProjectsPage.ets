@@ -44,6 +44,17 @@ export struct ProjectsPage {
     return this.isScheduleMode() ? isSchedule(p) : !isSchedule(p);
   }
 
+  // Issue #4：超时判断——与首页超时卡同口径（endDate 非空且早于今天，未完成才标记）
+  private isOverdue(p: Project): boolean {
+    return !p.done && p.endDate !== '' && p.endDate < formatDate(new Date());
+  }
+
+  // Issue #4：超时天数（今天 - 截止日/日期）
+  private overdueDays(p: Project): number {
+    const diff: number = parseDate(formatDate(new Date())).getTime() - parseDate(p.endDate).getTime();
+    return Math.floor(diff / 86400000);
+  }
+
   // Issue #4：未完成（主列表）/ 已完成（底部折叠分组）
   private activeProjects(): Project[] {
     return this.projects.filter((p: Project) => !p.done && this.typeMatches(p));
@@ -542,6 +553,14 @@ export struct ProjectsPage {
                 .borderRadius(8)
                 .backgroundColor($r('app.color.gnx_nav_active_bg'))
             }
+            if (this.isOverdue(p)) {
+              Text('超时 ' + this.overdueDays(p) + ' 天')
+                .fontSize(9)
+                .fontColor($r('app.color.gnx_error'))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            }
             if (p.byAgent) {
               Text('Agent 分配')
                 .fontSize(9)
@@ -626,6 +645,14 @@ export struct ProjectsPage {
             Text('冲突')
               .fontSize(9)
               .fontColor('#FF3B30')
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }
+          if (this.isOverdue(p)) {
+            Text('超时 ' + this.overdueDays(p) + ' 天')
+              .fontSize(9)
+              .fontColor($r('app.color.gnx_error'))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
               .backgroundColor($r('app.color.gnx_nav_active_bg'))

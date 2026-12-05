@@ -327,6 +327,10 @@ export struct HomePage {
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
+              this.onOpenTab(isSchedule(p) ? 14 : 3);
+            })
           }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.overdueProjects.length > 4) {
             Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
