@@ -114,7 +114,11 @@ async function main() {
     const p = path.join(PROJECT_ROOT, f);
     if (fs.existsSync(p)) files.push({ local: p, repoPath: f });
   }
-  const harmonyRootFiles = ['build-profile.json5', 'oh-package.json5', 'hvigorfile.ts'];
+  // build-profile.json5 不同步（Issue #9）：签名材料（material 密文）由 DevEco 每次构建本地
+  // 轮换，推远端只会产生签名噪音（PR #6/#8 连续三次人工回退）；真实签名密文不应进仓库，
+  // 也不提供参数同步真实密文。远端版本停留为最后一次人工确认版；普通构建配置变更
+  // 后续通过脱敏模板共享（待办）。oh-package.json5 / hvigorfile.ts 继续正常同步。
+  const harmonyRootFiles = ['oh-package.json5', 'hvigorfile.ts'];
   for (const f of harmonyRootFiles) {
     const p = path.join(PROJECT_ROOT, f);
     if (fs.existsSync(p)) files.push({ local: p, repoPath: HARMONY_PREFIX + f });
