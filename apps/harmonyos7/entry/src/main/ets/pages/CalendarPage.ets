@@ -655,7 +655,11 @@ export struct CalendarPage {
       onDateAccept: (value: Date) => {
         const s: string = formatDate(value);
         this.mutateProject(p.id, (t: Project) => {
-          if (isStart) {
+          if (isSchedule(t)) {
+            // 日程：单日属性，改期起止同设
+            t.startDate = s;
+            t.endDate = s;
+          } else if (isStart) {
             t.startDate = s;
             if (t.endDate < s) {
               t.endDate = s;
@@ -915,7 +919,7 @@ export struct CalendarPage {
           }))
 
         Row({ space: 8 }) {
-          Text('开始')
+          Text(isSchedule(p) ? '日期' : '开始')
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_secondary'))
           Row() {
@@ -929,20 +933,22 @@ export struct CalendarPage {
           .borderRadius(14)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .onClick(() => this.pickProjectDate(p, true))
-          Text('截止')
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_secondary'))
-          Row() {
-            Text(formatShort(p.endDate))
+          if (!isSchedule(p)) {
+            Text('截止')
               .fontSize(10)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor($r('app.color.gnx_text_secondary'))
+            Row() {
+              Text(formatShort(p.endDate))
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.pickProjectDate(p, false))
           }
-          .padding({ left: 10, right: 10 })
-          .height(28)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickProjectDate(p, false))
         }
         .width('100%')
 
@@ -1125,7 +1131,7 @@ export struct CalendarPage {
           .padding({ left: 4, right: 4, top: 1, bottom: 1 })
           .borderRadius(6)
           .backgroundColor($r('app.color.gnx_glass_border'))
-        Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+        Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
           .fontSize(9)
           .fontColor($r('app.color.gnx_text_tertiary'))
         if (p.ccSent.length > 0) {

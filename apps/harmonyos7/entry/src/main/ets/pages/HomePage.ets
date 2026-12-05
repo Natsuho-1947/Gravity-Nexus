@@ -152,7 +152,7 @@ export struct HomePage {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       this.typeBadge(p)
-      Text(formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
+      Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
         .fontSize(12)
         .fontColor($r('app.color.gnx_text_tertiary'))
     }
