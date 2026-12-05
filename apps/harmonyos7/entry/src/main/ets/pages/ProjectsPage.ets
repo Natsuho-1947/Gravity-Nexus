@@ -23,6 +23,7 @@ export struct ProjectsPage {
   @State selecting: boolean = false; // Issue #4：复选模式（勾选任一卡片进入，清空勾选自动退出）
   @State selectedIds: string[] = []; // 已勾选项目 id
   @State showDone: boolean = false; // (已完成)分组展开
+  @State showOverdue: boolean = false; // (超时)分组展开
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -55,9 +56,13 @@ export struct ProjectsPage {
     return Math.floor(diff / 86400000);
   }
 
-  // Issue #4：未完成（主列表）/ 已完成（底部折叠分组）
+  // Issue #4：未完成且未超时（主列表）/ 超时项（独立折叠分组）/ 已完成（底部折叠分组）
   private activeProjects(): Project[] {
-    return this.projects.filter((p: Project) => !p.done && this.typeMatches(p));
+    return this.projects.filter((p: Project) => !p.done && !this.isOverdue(p) && this.typeMatches(p));
+  }
+
+  private overdueProjects(): Project[] {
+    return this.projects.filter((p: Project) => this.isOverdue(p) && this.typeMatches(p));
   }
 
   private doneProjects(): Project[] {
@@ -382,6 +387,41 @@ export struct ProjectsPage {
     this.refresh();
   }
 
+  // 清除超时前二次确认
+  private confirmClearOverdue(): void {
+    this.getUIContext().showAlertDialog({
+      title: '清除超时',
+      message: '确定删除全部 ' + this.overdueProjects().length + ' 个' +
+        (this.isScheduleMode() ? '超时日程' : '超时项目') + '吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '清除',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.clearOverdue();
+        }
+      }
+    });
+  }
+
+  // 清除全部超时——与清空已完成同路径（deleteOne 统一删除，同步 + 审计一致）
+  private clearOverdue(): void {
+    const ids: string[] = [];
+    for (const p of this.overdueProjects()) {
+      ids.push(p.id);
+    }
+    for (const id of ids) {
+      ProjectStore.deleteOne(id, 'user');
+    }
+    this.refresh();
+  }
+
   private addProject(): void {
     if (this.newName.trim() === '' || this.newStart === '') {
       return;
@@ -441,6 +481,79 @@ export struct ProjectsPage {
     .width(22)
     .height(22)
     .onClick(() => this.toggleSelect(p.id))
+  }
+
+  // 超时项折叠分组——超时日程/超时项目与主列表分离展示；单项删除 + 整组清除
+  @Builder
+  overdueSection() {
+    if (this.overdueProjects().length > 0) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([$r('app.color.gnx_text_tertiary')])
+        Text('超时 ' + this.overdueProjects().length + ' 项')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_error'))
+          .layoutWeight(1)
+        Row() {
+          Text('清除超时')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 10, right: 10 })
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(13)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.confirmClearOverdue())
+      }
+      .width('100%')
+      .height(34)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(() => {
+        this.showOverdue = !this.showOverdue;
+      })
+
+      if (this.showOverdue) {
+        ForEach(this.overdueProjects(), (p: Project) => {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(13)
+              .fontColor([$r('app.color.gnx_error')])
+            Text(p.name)
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text(this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+            Text('超时 ' + this.overdueDays(p) + ' 天')
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_error'))
+            Row() {
+              Text('删除')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_accent'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => this.confirmRemove(p))
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 34 })
+          .padding({ left: 12, right: 6 })
+          .borderRadius(10)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate)
+      }
+    }
   }
 
   // Issue #4：(已完成)折叠分组——仅项目栏可见；单项恢复 + 整组清空
@@ -1365,10 +1478,14 @@ export struct ProjectsPage {
         this.projectCard(p)
       }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
 
+      // 超时项折叠分组（日程栏/项目栏同构）
+      this.overdueSection()
+
       // Issue #4：已完成折叠分组（仅项目栏可见，任务栏/日历/首页不再显示已完成项）
       this.doneSection()
 
-      if (this.activeProjects().length === 0 && this.doneProjects().length === 0 && !this.showForm) {
+      if (this.activeProjects().length === 0 && this.overdueProjects().length === 0 &&
+        this.doneProjects().length === 0 && !this.showForm) {
         Text(this.isScheduleMode() ? '暂无日程，点右上角 + 新建' : '暂无项目，点右上角 + 新建')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
