@@ -258,6 +258,10 @@ export struct HomePage {
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              // 条目级分流：日程 → 日程页，项目 → 项目页
+              this.onOpenTab(isSchedule(p) ? 14 : 3);
+            })
           }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.openProjects.length > 4) {
             Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
