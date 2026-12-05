@@ -496,6 +496,15 @@ function handleTaskOps(req, res) {
         // opType === 'upsert' with matching base revision (or fresh create at baseRev 0).
         const record = normalizeTask(op.payload, newRev, false);
         record.id = entityId;
+        // Issue #4 backward compatibility: an old client (pre-done payload) edits the
+        // task without done/doneAt fields. Preserve the stored completion state instead
+        // of letting the field-less payload wipe it. New clients always send done.
+        // 旧客户端（不支持完成状态）编辑时载荷不含 done/doneAt：从既有记录保留完成态，
+        // 防止旧客户端的普通编辑误清 done=true；新客户端载荷必含 done，按载荷为准。
+        if (typeof record.done !== 'boolean' && typeof record.doneAt !== 'string' && stored !== null) {
+          record.done = stored.done === true;
+          record.doneAt = typeof stored.doneAt === 'string' ? stored.doneAt : '';
+        }
         if (stored === null) {
           agentTasks.push(record);
         } else {
@@ -532,7 +541,11 @@ function handleTaskRoutes(req, res, url) {
   if (req.method === 'POST') {
     // Deprecated legacy full-replacement sync (task-sync.md §6). Kept during
     // the v0.3 transition; records are normalized with revision bookkeeping.
+    // Issue #4: an old client full-syncing without done/doneAt fields must not
+    // wipe stored completion state — preserve per id, same rule as /ops.
     // 已废弃的全量替换同步（task-sync.md 第 6 节）。过渡期保留；记录补齐版本记账。
+    // 旧客户端全量同步载荷不含 done/doneAt 时不得清掉已存完成态——按 id 保留，
+    // 与 /agent/tasks/ops 同一规则。
     return readBody(req)
       .then((body) => {
         let tasks = [];
@@ -544,7 +557,19 @@ function handleTaskRoutes(req, res, url) {
         } catch (e) {
           // fall through to validation below / 交由下方校验处理
         }
-        agentTasks = tasks.map((t) => normalizeTask(t, typeof t.revision === 'number' && t.revision >= 1 ? t.revision : 1, false));
+        const prevById = {};
+        for (const t of agentTasks) {
+          prevById[t.id] = t;
+        }
+        agentTasks = tasks.map((t) => {
+          const record = normalizeTask(t, typeof t.revision === 'number' && t.revision >= 1 ? t.revision : 1, false);
+          const prev = prevById[record.id];
+          if (typeof record.done !== 'boolean' && typeof record.doneAt !== 'string' && prev !== undefined) {
+            record.done = prev.done === true;
+            record.doneAt = typeof prev.doneAt === 'string' ? prev.doneAt : '';
+          }
+          return record;
+        });
         agentTasksSyncedAt = new Date().toISOString();
         registryRev += 1;
         persistTasksToDisk();

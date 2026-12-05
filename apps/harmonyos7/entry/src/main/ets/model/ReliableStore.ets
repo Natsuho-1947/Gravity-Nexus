@@ -20,7 +20,7 @@ export class ReliableStore {
   private static readonly FILE_NAME = 'gnx_store.json';
   // 全部持久化键（须与 ProjectStore.KEY / SyncStore.*_KEY / ContactStore.KEY 一致）
   private static readonly STRING_KEYS: string[] = ['gnx_projects', 'gnx_outbox', 'gnx_activity',
-    'gnx_device_id', 'gnx_conflicts', 'gnx_contacts'];
+    'gnx_device_id', 'gnx_conflicts', 'gnx_contacts', 'gnx_overdue_marks'];
   private static readonly NUMBER_KEYS: string[] = ['gnx_last_registry_rev'];
   private static filePath: string = '';
   private static data: Record<string, string> = {};

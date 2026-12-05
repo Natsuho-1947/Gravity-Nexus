@@ -128,8 +128,8 @@ Semantics / 语义：
   **全量替换，后写覆盖。** 每次 `POST` 整体替换登记表，无单条更新。客户端每次本地保存都会触发（fire-and-forget，同步失败静默、不阻塞本地写入）。
 - **File-persisted mirror.** The registry is persisted to `backend/data/tasks.json` (atomic write via temp file + rename) and restored on server start. It is a mirror, not the source of truth — the client stays canonical (D-019).
   **落盘镜像。** 登记表持久化到 `backend/data/tasks.json`（临时文件 + rename 原子写），服务启动时恢复。它是镜像而非权威数据源——权威在客户端（D-019）。
-- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `byAgent`, `cc` (string[]), `ccSent` (string[]), `hidden`. The server does not validate or transform fields — it is a registry, not a source of truth.
-  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`byAgent`、`cc`（string[]）、`ccSent`（string[]）、`hidden`。服务端不校验、不转换字段——它是登记表，不是权威数据源。
+- Task objects are the client's Project model serialized as-is: `id`, `name`, `desc`, `color`, `startDate`, `endDate`, `byAgent`, `cc` (string[]), `ccSent` (string[]), `hidden`, `done`, `doneAt` (Issue #4 completion state). The server does not validate or transform fields — it is a registry, not a source of truth. For the revision-aware `/agent/tasks/ops` protocol and the `done`/`doneAt` field-evolution compatibility rule (payloads lacking both fields preserve the stored completion state), see the canonical contract `packages/api-contracts/task-sync.md` §2/§4.
+  任务对象即客户端 Project 模型原样序列化：`id`、`name`、`desc`、`color`、`startDate`、`endDate`、`byAgent`、`cc`（string[]）、`ccSent`（string[]）、`hidden`、`done`、`doneAt`（Issue #4 完成状态）。服务端不校验、不转换字段——它是登记表，不是权威数据源。版本感知的 `/agent/tasks/ops` 协议及 `done`/`doneAt` 字段演进兼容规则（载荷同时缺失两字段时保留既有完成态）见权威契约 `packages/api-contracts/task-sync.md` 第 2/4 节。
 
 ### `POST /agent/tasks` — full-sync tasks / 全量同步任务
 
@@ -149,6 +149,9 @@ Response `200`:
 
 Errors: `401 UNAUTHORIZED`, `405 METHOD_NOT_ALLOWED`, `413 BODY_TOO_LARGE` (body exceeds 64KB; malformed JSON is tolerated and results in an empty registry / JSON 解析失败按空清单处理).
 错误：`401 UNAUTHORIZED`、`405 METHOD_NOT_ALLOWED`、`413 BODY_TOO_LARGE`（超 64KB；JSON 解析失败按空清单处理）。
+
+**Deprecated (task-sync v0.3, §6 of the canonical contract)** — kept only for undiscovered v0.2-era clients during the transition; the HarmonyOS client writes exclusively via `POST /agent/tasks/ops`. Completion-state protection (Issue #4): a task whose payload carries neither `done` nor `doneAt` keeps the stored completion state of the previous record with the same `id`, so an old client full-syncing cannot wipe `done: true`. Known limitation: full replacement forces `deleted: false` on every record (v0.2 had no tombstones), so legacy full-syncs must not run against a v0.3 registry containing tombstones.
+**已废弃（task-sync v0.3，权威契约第 6 节）**——仅为过渡期可能存在的 v0.2 旧客户端保留；鸿蒙客户端上行只走 `POST /agent/tasks/ops`。完成态保护（Issue #4）：载荷同时不含 `done` 与 `doneAt` 的任务保留同 `id` 既有记录的完成态，旧客户端全量同步不会清掉 `done: true`。已知限制：全量替换对每条记录强制 `deleted: false`（v0.2 无墓碑），旧客户端不得对含墓碑的 v0.3 登记表做全量同步。
 
 ### `GET /agent/tasks` — read the synced registry / 读取已同步的登记表
 

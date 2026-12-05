@@ -56,6 +56,8 @@ export class Project {
   cc: string[] = []; // 抄送目标（联系人名，可多选，收纳卡片时发送）
   ccSent: string[] = []; // 已发送的抄送名单（锁定不可再选，可追加新人）
   hidden: boolean = false; // 在日历路线图与任务栏隐藏
+  done: boolean = false; // Issue #4：已完成（收进项目栏(已完成)分组，任务栏/日历/首页不再显示）
+  doneAt: string = ''; // 完成时间（ISO，仅供展示，不参与冲突判定）
   revision: number = 0; // D-021：实体版本号，本地变更 +1（冲突判定依据，禁止时间戳判胜）
   origin: string = 'user'; // 创建者：'user' | 'agent' | 'system'
   lastModifiedBy: string = 'user'; // 最后修改者
@@ -87,9 +89,12 @@ export function formatDate(d: Date): string {
   return d.getFullYear() + '-' + (m < 10 ? '0' + m : '' + m) + '-' + (day < 10 ? '0' + day : '' + day);
 }
 
-// '2026-11-18' -> '11.18'
+// '2026-11-18' -> '11.18'；非完整日期原样返回（畸形数据防御，不抛错）
 export function formatShort(s: string): string {
   const parts: string[] = s.split('-');
+  if (parts.length < 3) {
+    return s;
+  }
   return parts[1] + '.' + parts[2];
 }
 
@@ -106,7 +111,7 @@ export function ccSentLabel(p: Project): string {
 export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
-    ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden'];
+    ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
 
   static initPersistence(): void {
@@ -156,7 +161,25 @@ export class ProjectStore {
       if (!p.desc) {
         p.desc = '';
       }
+      // 核心字段兜底：畸形/部分记录（如缺 startDate 的旧式载荷）不带 undefined 进 UI（formatShort 会 split）
+      if (!p.name) {
+        p.name = '';
+      }
+      if (!p.color) {
+        p.color = '#B8860B';
+      }
+      if (!p.startDate) {
+        p.startDate = '';
+      }
+      if (!p.endDate) {
+        p.endDate = '';
+      }
       p.hidden = p.hidden === true;
+      // Issue #4：旧记录补完成态默认值
+      p.done = p.done === true;
+      if (!p.doneAt) {
+        p.doneAt = '';
+      }
       // D-021：旧记录补版本号与操作者
       if (!p.revision) {
         p.revision = 1;
@@ -189,6 +212,8 @@ export class ProjectStore {
     ProjectStore.enqueueOp(p, 'upsert', 0, 1, actor);
     ProjectStore.recordEvent(actor, 'create', p, []);
     ProjectStore.drainOutbox();
+    // 新建即已超期（截止日为过去）→ 立即巡检记事件，不等下次启动
+    ProjectStore.checkOverdue();
   }
 
   // D-021：修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写。
@@ -222,6 +247,9 @@ export class ProjectStore {
         SyncStore.removeConflict(id);
       }
       ProjectStore.drainOutbox();
+      // 运行期改截止日期/完成态 → 立即巡检：改到过去当场记 overdue 事件，
+      // 不依赖下次启动；恢复已完成项目若仍在超期周期内由 mark 去重
+      ProjectStore.checkOverdue();
       return;
     }
   }
@@ -258,6 +286,28 @@ export class ProjectStore {
 
   static outboxCount(): number {
     return SyncStore.outbox().length;
+  }
+
+  // Issue #4：超时巡检——到期未完成的项目记一次系统事件（actor='system'，action='overdue'，
+  // changedFields=['endDate']）。触发点：EntryAbility.onCreate/onForeground（前台转回补记）、
+  // downSync 导入/采纳远端后（服务器导入的已超期项目无需二次重启）、createOne/updateOne 后
+  // （运行期新建/改期/恢复完成态立即生效）、resolveTakeRemote 后（采纳远端新截止日）。
+  // 同一项目同一截止周期只记一次（去重键 "id|endDate" 持久化，见 SyncStore.overdueMarks）；
+  // 完成后不再产生；改截止日期 → 新键即新周期。超时与完成语义独立：超时事件不改变项目数据、
+  // 不入 Outbox（客户端权威，超时是派生状态，非用户操作）。
+  static checkOverdue(): void {
+    const today: string = formatDate(new Date());
+    for (const p of ProjectStore.load()) {
+      if (p.done || p.endDate === '' || p.endDate >= today) {
+        continue;
+      }
+      const mark: string = p.id + '|' + p.endDate;
+      if (SyncStore.hasOverdueMark(mark)) {
+        continue;
+      }
+      SyncStore.addOverdueMark(mark);
+      ProjectStore.recordEvent('system', 'overdue', p, ['endDate']);
+    }
   }
 
   // 投递：把未冲突的 Outbox 条目按 task-sync v0.3 批量提交（POST /agent/tasks/ops）。
@@ -347,6 +397,12 @@ export class ProjectStore {
           continue;
         }
         if (local === undefined) {
+          // 本地无记录但该实体存在待投递操作（典型：离线删除尚未送达）→ 跳过导入，
+          // 等投递对账后自然收敛。否则会把刚删的实体"复活"（先导入、后墓碑的时序问题，
+          // 2026-12-02 真机测试暴露：离线删除的两条种子项目在联网启动时被重新导入）。
+          if (pendingEntities.indexOf(r.id) >= 0) {
+            continue;
+          }
           const imported: Project = ProjectStore.fromRemote(r);
           list.push(imported);
           changed = true;
@@ -361,6 +417,9 @@ export class ProjectStore {
       }
       if (changed) {
         ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
+        // 导入/采纳远端后补跑超时巡检：服务器新导入的已超期项目无需二次重启，
+        // 启动时的 checkOverdue 跑在 downSync 之前看不到它们；已完成项目照常跳过
+        ProjectStore.checkOverdue();
       }
       SyncStore.setLastSeenRegistryRev(reg.registryRev);
     }).catch(() => {
@@ -434,6 +493,8 @@ export class ProjectStore {
     }
     SyncStore.removeConflictedEntriesFor(entityId);
     SyncStore.removeConflict(entityId);
+    // 采纳远端可能改截止日期/完成态 → 立即巡检
+    ProjectStore.checkOverdue();
   }
 
   // 冲突记录里的远端 revision（快照缺失时返回 0，rebase 退化为普通新建路径）
@@ -451,38 +512,77 @@ export class ProjectStore {
       '', actor, new Date().toISOString()));
   }
 
-  // 远端记录 → 本地实体（显式字段拷贝，不引入 deleted 等远端专有字段）
+  // 远端记录 → 本地实体（显式字段拷贝，不引入 deleted 等远端专有字段）。
+  // 核心字符串字段缺失/类型不符时按类默认值兜底：远端 JSON 不受本地类型约束，
+  // 畸形记录不得把 undefined 带进本地状态（formatShort 会 split 导致 JSCrash）。
   private static fromRemote(r: RemoteTaskRecord): Project {
-    const p: Project = new Project(r.id, r.name, r.desc, r.color, r.startDate, r.endDate,
+    const p: Project = new Project(r.id, ProjectStore.remoteStr(r.name, ''), ProjectStore.remoteStr(r.desc, ''),
+      ProjectStore.remoteStr(r.color, '#B8860B'), ProjectStore.remoteStr(r.startDate, ''),
+      ProjectStore.remoteStr(r.endDate, ''),
       r.byAgent === true, r.cc instanceof Array ? r.cc.slice() : [],
       r.ccSent instanceof Array ? r.ccSent.slice() : [], r.hidden === true);
     p.revision = r.revision;
-    p.origin = r.origin !== '' ? r.origin : 'agent';
-    p.lastModifiedBy = r.lastModifiedBy !== '' ? r.lastModifiedBy : p.origin;
-    p.updatedAt = r.updatedAt;
+    const originStr: string = ProjectStore.remoteStr(r.origin, '');
+    p.origin = originStr !== '' ? originStr : 'agent';
+    const modByStr: string = ProjectStore.remoteStr(r.lastModifiedBy, '');
+    p.lastModifiedBy = modByStr !== '' ? modByStr : p.origin;
+    p.updatedAt = ProjectStore.remoteStr(r.updatedAt, '');
+    p.done = r.done === true;
+    p.doneAt = typeof r.doneAt === 'string' ? r.doneAt : '';
     return p;
   }
 
-  // 采纳远端记录到既有本地实体（内容九字段 + 来源四字段）
+  // 远端字符串字段兜底：非 string（缺失/类型不符）返回 fallback
+  private static remoteStr(v: string, fallback: string): string {
+    return typeof v === 'string' ? v : fallback;
+  }
+
+  // 采纳远端记录到既有本地实体（内容九字段 + 来源四字段）。
+  // 核心字符串字段缺失/类型不符时保留本地值（与 done/doneAt 同一"缺失=无表态"语义：
+  // 畸形/部分记录不得清空本地内容，也不得把 undefined 带进本地状态）。
+  // Issue #4 旧客户端兼容：远端记录不含 done 字段（旧客户端上传的 payload 没有
+  // done/doneAt）时保留本地完成态，防止旧客户端的普通编辑把 done=true 冲掉；
+  // 新客户端记录 done 为 boolean，按远端为准（显式 false 也是表态，正常采纳）。
   private static applyRemote(p: Project, r: RemoteTaskRecord): void {
-    p.name = r.name;
-    p.desc = r.desc;
-    p.color = r.color;
-    p.startDate = r.startDate;
-    p.endDate = r.endDate;
+    if (typeof r.name === 'string') {
+      p.name = r.name;
+    }
+    if (typeof r.desc === 'string') {
+      p.desc = r.desc;
+    }
+    if (typeof r.color === 'string') {
+      p.color = r.color;
+    }
+    if (typeof r.startDate === 'string') {
+      p.startDate = r.startDate;
+    }
+    if (typeof r.endDate === 'string') {
+      p.endDate = r.endDate;
+    }
     p.byAgent = r.byAgent === true;
     p.cc = r.cc instanceof Array ? r.cc.slice() : [];
     p.ccSent = r.ccSent instanceof Array ? r.ccSent.slice() : [];
     p.hidden = r.hidden === true;
     p.revision = r.revision;
-    p.origin = r.origin !== '' ? r.origin : p.origin;
-    p.lastModifiedBy = r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin;
-    p.updatedAt = r.updatedAt;
+    if (typeof r.origin === 'string' && r.origin !== '') {
+      p.origin = r.origin;
+    }
+    if (typeof r.lastModifiedBy === 'string' && r.lastModifiedBy !== '') {
+      p.lastModifiedBy = r.lastModifiedBy;
+    }
+    if (typeof r.updatedAt === 'string') {
+      p.updatedAt = r.updatedAt;
+    }
+    if (typeof r.done === 'boolean') {
+      p.done = r.done;
+      p.doneAt = typeof r.doneAt === 'string' ? r.doneAt : '';
+    }
   }
 
   private static snapshotFields(p: Project): string[] {
     return [p.name, p.desc, p.color, p.startDate, p.endDate,
-      p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0'];
+      p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0',
+      p.done ? '1' : '0', p.doneAt];
   }
 
   private static diffFields(before: string[], p: Project): string[] {

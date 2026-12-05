@@ -39,7 +39,7 @@ export class ActivityEvent {
   ts: string = ''; // ISO 时间
   deviceId: string = '';
   actor: string = ''; // 'user' | 'agent' | 'system'
-  action: string = ''; // 'create' | 'update' | 'delete' | 'restore' | 'sync'
+  action: string = ''; // 'create' | 'update' | 'delete' | 'restore' | 'sync' | 'overdue'
   entityType: string = 'project';
   entityId: string = '';
   entityName: string = '';
@@ -59,6 +59,32 @@ export class ActivityEvent {
     this.changedFields = changedFields;
     this.revision = revision;
   }
+}
+
+// D-021⑤：操作历史 JSONL 导出的筛选选项（镜像 ActivityPage 页面筛选状态）
+export interface ActivityExportOptions {
+  redact: boolean; // 默认 true：默认脱敏策略（deviceId 截 8 位、entityName 与 meta.query 打码）
+  actorFilter: string; // 'all' | 'user' | 'agent' | 'system'
+  actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'overdue' | 'sync'
+  timeFilter: string; // 'all' | 'today' | 'week'
+  query: string; // 名称/实体 ID 搜索
+}
+
+// JSONL 首行元信息：格式版本、导出时间、条数、脱敏标记、生效筛选。
+// 之后每行一个 ActivityEvent（无 type 字段），消费方按 type==='meta' 区分首行。
+export class ExportMetaLine {
+  type: string = 'meta';
+  format: string = 'gnx.activity.export/1';
+  exportedAt: string = '';
+  count: number = 0;
+  redacted: boolean = true;
+  // 脱敏策略描述：redact=true 时 'deviceId:8char-prefix,entityName:placeholder,query:placeholder'，
+  // false 时 'none'（用户显式选择导出完整内容）。
+  redaction: string = '';
+  actorFilter: string = 'all';
+  actionFilter: string = 'all';
+  timeFilter: string = 'all';
+  query: string = '';
 }
 
 // D-021③：冲突记录——服务端判冲突（edit）或远端墓碑到达（delete）时生成，
@@ -85,6 +111,7 @@ export class SyncStore {
   private static readonly DEVICE_KEY = 'gnx_device_id';
   private static readonly REGISTRY_REV_KEY = 'gnx_last_registry_rev';
   private static readonly CONFLICTS_KEY = 'gnx_conflicts';
+  private static readonly OVERDUE_MARKS_KEY = 'gnx_overdue_marks';
   private static readonly ACTIVITY_CAP = 500; // 环形上限，防无限增长
 
   static init(): void {
@@ -222,5 +249,112 @@ export class SyncStore {
     const list: OutboxEntry[] = SyncStore.outbox()
       .filter((e: OutboxEntry) => !(e.conflicted && e.entityId === entityId));
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  // ---- Issue #4：超时事件去重标记 ----
+  // 键格式 "entityId|endDate"：同一项目同一截止周期只记一次超时事件；
+  // 活动日志是环形缓冲（可能被逐出），去重必须依赖独立持久化键。
+  // 改截止日期 → 新键 → 新周期；标记持久化在 gnx_store.json，跨重启/补记安全。
+
+  static overdueMarks(): string[] {
+    const text: string | undefined = AppStorage.get<string>(SyncStore.OVERDUE_MARKS_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    const parsed: string[] = JSON.parse(text);
+    return parsed;
+  }
+
+  static hasOverdueMark(mark: string): boolean {
+    return SyncStore.overdueMarks().indexOf(mark) >= 0;
+  }
+
+  static addOverdueMark(mark: string): void {
+    const list: string[] = SyncStore.overdueMarks();
+    if (list.indexOf(mark) >= 0) {
+      return;
+    }
+    list.push(mark);
+    // 上限防护：与活动日志同量级，防已删项目/多次改期的残留标记无限累积。
+    // 已知边界（GPT 复审 2026-12-02 记录，非阻塞）：超过上限后最早的标记被逐出，
+    // 仍处于超期状态的旧项目理论上可能再次产生一次 overdue 事件；当前规模可接受，
+    // 后续留存策略需关注（如按实体清理已删项目的标记）
+    while (list.length > SyncStore.ACTIVITY_CAP) {
+      list.shift();
+    }
+    ReliableStore.setString(SyncStore.OVERDUE_MARKS_KEY, JSON.stringify(list));
+  }
+
+  // ---- D-021⑤：操作历史 JSONL 导出 ----
+
+  private static sameDay(ts: string, ref: Date): boolean {
+    const d: Date = new Date(ts);
+    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+  }
+
+  // 筛选谓词——ActivityPage 列表渲染与 exportJsonl 导出/预览共用的唯一筛选实现，
+  // 消除"页面筛一套、导出筛另一套"的重复逻辑漂移风险（GPT 复审问题 3）。
+  static matchActivityFilter(e: ActivityEvent, opts: ActivityExportOptions, now: Date): boolean {
+    const q: string = opts.query.trim().toLowerCase();
+    if (opts.actorFilter !== 'all' && e.actor !== opts.actorFilter) {
+      return false;
+    }
+    if (opts.actionFilter !== 'all' && e.action !== opts.actionFilter) {
+      return false;
+    }
+    if (opts.timeFilter === 'today' && !SyncStore.sameDay(e.ts, now)) {
+      return false;
+    }
+    if (opts.timeFilter === 'week') {
+      // 近 7 天窗口：0 <= now-ts <= 7 天。未来时间戳与无效时间戳（NaN，比较均 false）一并排除
+      const diff: number = now.getTime() - new Date(e.ts).getTime();
+      if (!(diff >= 0 && diff <= 7 * 86400000)) {
+        return false;
+      }
+    }
+    if (q !== '' && e.entityName.toLowerCase().indexOf(q) < 0 && e.entityId.toLowerCase().indexOf(q) < 0) {
+      return false;
+    }
+    return true;
+  }
+
+  // 按页面同款筛选导出审计事件为 JSONL 文本（时间正序，旧→新）：
+  // 第一行 ExportMetaLine，之后每行一个 ActivityEvent。
+  //
+  // 默认脱敏策略（redact=true，规格第 5 节"导出前必须提供预览与隐私控制"）：
+  // - deviceId：截断为 8 位前缀（保留设备区分度，去全局唯一标识）
+  // - entityName：替换为占位符（项目名为用户内容，可能含客户/个人信息）
+  // - meta 行 query：非空时替换为占位符（搜索词可能含敏感内容）
+  // - 保留：entityId（稳定关联键）、事件 id/时间戳/actor/action/changedFields/revision（枚举与元数据）
+  // redact=false：不脱敏，导出完整内容（用户显式选择）。
+  // 事件只含元数据（ID/字段名/版本号），不含内容与聊天（守 D-020）。
+  // activity() 每次解析全新副本，原地脱敏不影响存储。
+  static exportJsonl(opts: ActivityExportOptions): string {
+    const now: Date = new Date();
+    const events: ActivityEvent[] = SyncStore.activity().filter((e: ActivityEvent) =>
+      SyncStore.matchActivityFilter(e, opts, now));
+    if (opts.redact) {
+      for (const e of events) {
+        if (e.deviceId.length > 8) {
+          e.deviceId = e.deviceId.substring(0, 8);
+        }
+        e.entityName = '[redacted]';
+      }
+    }
+    const meta: ExportMetaLine = new ExportMetaLine();
+    meta.exportedAt = now.toISOString();
+    meta.count = events.length;
+    meta.redacted = opts.redact;
+    meta.redaction = opts.redact ? 'deviceId:8char-prefix,entityName:placeholder,query:placeholder' : 'none';
+    meta.actorFilter = opts.actorFilter;
+    meta.actionFilter = opts.actionFilter;
+    meta.timeFilter = opts.timeFilter;
+    const trimmedQuery: string = opts.query.trim();
+    meta.query = opts.redact && trimmedQuery !== '' ? '[redacted]' : trimmedQuery;
+    const lines: string[] = [JSON.stringify(meta)];
+    for (const e of events) {
+      lines.push(JSON.stringify(e));
+    }
+    return lines.join('\n') + '\n';
   }
 }
