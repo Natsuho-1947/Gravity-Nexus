@@ -12,7 +12,7 @@ import { SkillsPage } from './SkillsPage';
 import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
-import { Project, ProjectStore } from '../model/Project';
+import { Project, ProjectStore, isSchedule } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 
 class SearchResult {
@@ -55,7 +55,8 @@ struct Index {
     const out: SearchResult[] = [];
     for (const p of this.searchProjects) {
       if (p.name.toLowerCase().indexOf(q) >= 0 || p.desc.toLowerCase().indexOf(q) >= 0) {
-        out.push(new SearchResult(p.name, '项目', 3, ''));
+        // 日程（单日）与项目（跨天）分属不同页签
+        out.push(new SearchResult(p.name, isSchedule(p) ? '日程' : '项目', isSchedule(p) ? 14 : 3, ''));
       }
     }
     for (const c of this.searchContacts) {
@@ -147,7 +148,8 @@ struct Index {
             Column({ space: 4 }) {
               ForEach(this.searchResults(), (r: SearchResult) => {
                 Row({ space: 8 }) {
-                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person') : $r('sys.symbol.rectangle_grid_1x2'))
+                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
+                    : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
                     .fontSize(13)
                     .fontColor([$r('app.color.gnx_text_secondary')])
                   Text(r.label)
@@ -288,6 +290,7 @@ struct Index {
               this.navSection('工作站')
               this.navItem('Agent', $r('sys.symbol.message_fill'), $r('sys.symbol.message'), 1)
               this.navItem('日历', $r('sys.symbol.calendar_fill'), $r('sys.symbol.calendar'), 2)
+              this.navItem('日程', $r('sys.symbol.clock_fill'), $r('sys.symbol.clock'), 14)
               this.navItem('项目', $r('sys.symbol.rectangle_grid_1x2'), $r('sys.symbol.rectangle_grid_1x2'), 3)
               this.navItem('笔记', $r('sys.symbol.square_and_pencil'), $r('sys.symbol.square_and_pencil'), 4)
               this.navItem('任务', $r('sys.symbol.timer'), $r('sys.symbol.timer'), 5)
@@ -353,7 +356,9 @@ struct Index {
             } else if (this.currentTab === 2) {
               CalendarPage()
             } else if (this.currentTab === 3) {
-              ProjectsPage()
+              ProjectsPage({ mode: 'project' })
+            } else if (this.currentTab === 14) {
+              ProjectsPage({ mode: 'schedule' })
             } else if (this.currentTab === 4) {
               NotesPage()
             } else if (this.currentTab === 5) {

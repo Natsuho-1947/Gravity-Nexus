@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, formatDate, formatShort, parseDate } from '../model/Project';
+import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -128,6 +128,17 @@ export struct HomePage {
     }
   }
 
+  // 日程/项目角标：单日=日程（金色），跨天=项目
+  @Builder
+  typeBadge(p: Project) {
+    Text(isSchedule(p) ? '日程' : '项目')
+      .fontSize(9)
+      .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+      .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+      .borderRadius(6)
+      .backgroundColor($r('app.color.gnx_glass_border'))
+  }
+
   // 行程条目：色点 + 名称 + 起止日期
   @Builder
   scheduleRow(p: Project) {
@@ -140,7 +151,8 @@ export struct HomePage {
         .layoutWeight(1)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
+      this.typeBadge(p)
+      Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
         .fontSize(12)
         .fontColor($r('app.color.gnx_text_tertiary'))
     }
@@ -236,6 +248,7 @@ export struct HomePage {
                 .layoutWeight(1)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+              this.typeBadge(p)
               Text(p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始')
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_text_tertiary'))
@@ -245,7 +258,11 @@ export struct HomePage {
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color)
+            .onClick(() => {
+              // 条目级分流：日程 → 日程页，项目 → 项目页
+              this.onOpenTab(isSchedule(p) ? 14 : 3);
+            })
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.openProjects.length > 4) {
             Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
               .fontSize(11)
@@ -300,6 +317,7 @@ export struct HomePage {
                 .layoutWeight(1)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+              this.typeBadge(p)
               Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_error'))
@@ -309,7 +327,7 @@ export struct HomePage {
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate + '-' + p.color)
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.overdueProjects.length > 4) {
             Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项目未展示')
               .fontSize(11)
