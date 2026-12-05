@@ -55,6 +55,10 @@ export struct CalendarPage {
     return this.isWide() ? 17 : 13;
   }
 
+  private monthLabelFont(): number {
+    return this.isWide() ? 14 : 12;
+  }
+
   private todayDiameter(): number {
     return this.isWide() ? 38 : 30;
   }
@@ -560,6 +564,24 @@ export struct CalendarPage {
   @Builder
   weekBlock(y: number, m: number, row: WeekRow) {
     Column({ space: this.blockSpace() }) {
+      // 月首周：月份标签列（Issue #5）——与 1 号所在列对齐，置于其正上方
+      if (row.startDay === 1) {
+        Row() {
+          ForEach([0, 1, 2, 3, 4, 5, 6], (c: number) => {
+            Column() {
+              if (c === this.colOfDay(1, y, m)) {
+                Text(m + ' 月')
+                  .fontSize(this.monthLabelFont())
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+            }
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+          }, (c: number) => y + '-' + m + '-ml-' + c)
+        }
+        .width('100%')
+      }
       Row() {
         ForEach(row.days, (day: number) => {
           this.dayCell(y, m, day)
@@ -1317,7 +1339,7 @@ export struct CalendarPage {
           // 月历卡（内联玻璃样式，填充剩余高度；月份带可上下拨动）
           Column() {
             Row() {
-              Text(this.viewYear + ' 年 ' + this.viewMonth + ' 月')
+              Text(this.viewYear + ' 年')
                 .fontSize(16)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.gnx_text_primary'))
