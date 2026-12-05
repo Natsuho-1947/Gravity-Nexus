@@ -3,16 +3,16 @@
     "signingConfigs": [
       {
         "name": "default",
+        "type": "HarmonyOS",
         "material": {
-          "storePassword": "0000001b13b8f07f68933d2f384bba9a07dbf388c0a5a637c22e1b9c39a4435ab1869d0c8402f4c8d02b5b",
           "certpath": "/storage/Users/currentUser/.ohos/config/default_GNX_OFYCNKuNz8lKEnQQABrDDPRYef5V0PbtsnJOptrcIV0=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001b13b8f07f68933d2f384bba9a07dbf388c0a5a637c22e1b9c39a4435ab1869d0c8402f4c8d02b5b",
+          "keyPassword": "0000001b60c8f62d1694ae03462b301d743d6d876f8d180c97baaa4fece4197b9f2b0ae447a8466537bdd2",
           "profile": "/storage/Users/currentUser/.ohos/config/default_GNX_OFYCNKuNz8lKEnQQABrDDPRYef5V0PbtsnJOptrcIV0=.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "/storage/Users/currentUser/.ohos/config/default_GNX_OFYCNKuNz8lKEnQQABrDDPRYef5V0PbtsnJOptrcIV0=.p12"
-        },
-        "type": "HarmonyOS"
+          "storeFile": "/storage/Users/currentUser/.ohos/config/default_GNX_OFYCNKuNz8lKEnQQABrDDPRYef5V0PbtsnJOptrcIV0=.p12",
+          "storePassword": "0000001b60c8f62d1694ae03462b301d743d6d876f8d180c97baaa4fece4197b9f2b0ae447a8466537bdd2"
+        }
       }
     ],
     "products": [

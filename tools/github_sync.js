@@ -123,6 +123,19 @@ async function main() {
   walk(path.join(PROJECT_ROOT, 'backend'), 'backend', files);
   walk(path.join(PROJECT_ROOT, 'entry'), HARMONY_PREFIX + 'entry', files);
   walk(path.join(PROJECT_ROOT, 'tools'), 'tools', files);
+  // 去重：同一 repoPath 可能同时来自 DOCS_ROOT 快照与本项目（如 checkout 里残留 apps/harmonyos7）。
+  // 保留后出现的条目（本项目源码优先），避免过期快照覆盖活代码（85ad851 回退事故根因）。
+  const dedup = new Map();
+  const duplicates = [];
+  for (const f of files) {
+    if (dedup.has(f.repoPath) && dedup.get(f.repoPath).local !== f.local) duplicates.push(f.repoPath);
+    dedup.set(f.repoPath, f);
+  }
+  if (duplicates.length) {
+    console.log('WARN duplicate repoPath resolved to project source: ' + duplicates.join(', '));
+  }
+  files.length = 0;
+  for (const f of dedup.values()) files.push(f);
   console.log('Local managed files: ' + files.length);
 
   // 2. 远端当前 commit / tree
