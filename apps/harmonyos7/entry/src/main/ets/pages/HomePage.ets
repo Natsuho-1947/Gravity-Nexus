@@ -342,9 +342,6 @@ export struct HomePage {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .onClick(() => {
-          this.onOpenTab(3);
-        })
       }
     }
   }
