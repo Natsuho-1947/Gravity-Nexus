@@ -13,6 +13,7 @@ import { ReliableStore } from './ReliableStore';
 export class OutboxEntry {
   opId: string = ''; // UUID，投递幂等键
   entityId: string = '';
+  entityType: string = 'project'; // Issue #7 v8：实体类型（'project' | 'schedule'）；升级前遗留队列条目 JSON 反序列化后可能缺失，消费点一律经 entityResolved() 归一
   opType: string = ''; // 'upsert' | 'delete'
   baseRev: number = 0;
   newRev: number = 0;
@@ -22,9 +23,10 @@ export class OutboxEntry {
   conflicted: boolean = false; // D-021②：服务端判冲突后置位，drain 跳过，待③冲突 UI 解决
 
   constructor(opId: string, entityId: string, opType: string, baseRev: number,
-    newRev: number, payload: string, actor: string, createdAt: string) {
+    newRev: number, payload: string, actor: string, createdAt: string, entityType: string = 'project') {
     this.opId = opId;
     this.entityId = entityId;
+    this.entityType = entityType;
     this.opType = opType;
     this.baseRev = baseRev;
     this.newRev = newRev;
@@ -32,6 +34,12 @@ export class OutboxEntry {
     this.actor = actor;
     this.createdAt = createdAt;
   }
+}
+
+// 实体类型归一：JSON 反序列化的旧条目缺失 entityType 字段时按 'project' 解释
+// （与登记表下行 resolveEntityType 规则镜像，缺失≠未知）
+export function entityResolved(raw: string | undefined): string {
+  return raw === 'schedule' ? 'schedule' : 'project';
 }
 
 export class ActivityEvent {
@@ -91,13 +99,16 @@ export class ExportMetaLine {
 // localJson/remoteJson 为冲突双方快照，用户四选一后消除。
 export class ConflictItem {
   entityId: string = '';
+  entityType: string = 'project'; // Issue #7 v8 §7：复合键之一（'project' | 'schedule'），旧记录缺失按 'project' 解释
   kind: string = ''; // 'edit' | 'delete'
   localJson: string = ''; // 冲突时的本地快照
   remoteJson: string = ''; // 远端 currentRecord / 墓碑快照
   createdAt: string = '';
 
-  constructor(entityId: string, kind: string, localJson: string, remoteJson: string, createdAt: string) {
+  constructor(entityId: string, kind: string, localJson: string, remoteJson: string, createdAt: string,
+    entityType: string = 'project') {
     this.entityId = entityId;
+    this.entityType = entityType;
     this.kind = kind;
     this.localJson = localJson;
     this.remoteJson = remoteJson;
@@ -220,34 +231,39 @@ export class SyncStore {
     ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
-  static removeConflict(entityId: string): void {
-    const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== entityId);
+  static removeConflict(entityType: string, entityId: string): void {
+    const list: ConflictItem[] = SyncStore.conflicts()
+      .filter((c: ConflictItem) => !(entityResolved(c.entityType) === entityType && c.entityId === entityId));
     ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
-  static conflictFor(entityId: string): ConflictItem | null {
+  // Issue #7 v8 §7：冲突查询改为 (entityType, entityId) 复合键——两类实体的
+  // ID 命名空间按构造不相交，但冲突定位不依赖 ID 前缀
+  static conflictFor(entityType: string, entityId: string): ConflictItem | null {
     for (const c of SyncStore.conflicts()) {
-      if (c.entityId === entityId) {
+      if (entityResolved(c.entityType) === entityType && c.entityId === entityId) {
         return c;
       }
     }
     return null;
   }
 
-  // 该实体是否存在任何 Outbox 条目（含冲突隔离态）——下行遇墓碑时判断是否需要生成冲突
-  static hasOutboxFor(entityId: string): boolean {
+  // 该实体是否存在任何 Outbox 条目（含冲突隔离态）——下行遇墓碑时判断是否需要生成冲突；
+  // Issue #7 v8 §7：复合键版本，旧队列条目 entityType 缺失按 'project' 解释
+  static hasOutboxFor(entityType: string, entityId: string): boolean {
     for (const e of SyncStore.outbox()) {
-      if (e.entityId === entityId) {
+      if (entityResolved(e.entityType) === entityType && e.entityId === entityId) {
         return true;
       }
     }
     return false;
   }
 
-  // 移除某实体全部冲突隔离条目（解决冲突时清理，被解决动作取代）
-  static removeConflictedEntriesFor(entityId: string): void {
+  // 移除某实体全部冲突隔离条目（解决冲突时清理，被解决动作取代）；复合键版本
+  static removeConflictedEntriesFor(entityType: string, entityId: string): void {
     const list: OutboxEntry[] = SyncStore.outbox()
-      .filter((e: OutboxEntry) => !(e.conflicted && e.entityId === entityId));
+      .filter((e: OutboxEntry) => !(e.conflicted && entityResolved(e.entityType) === entityType
+        && e.entityId === entityId));
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
