@@ -1,7 +1,7 @@
 # GNX 会话交接 / Session Handoff
 
-> 更新时间：2026-12-03 · 收工记录：日历月份标签移至每月 1 号上方、头部只显年份（Issue #5，新 PR，堆叠于 PR #3），真机验证通过；PR #3 四轮 GPT 复审全过、待用户合并。
-> Last updated: 2026-12-03. Calendar month label moved above day 1 of each month, header now year-only (Issue #5, new PR stacked on PR #3), verified on device; PR #3 passed 4 rounds of GPT review, awaiting user merge.
+> 更新时间：2026-12-05 · **PR #3 已由用户合并进 main（merge commit 8fa7b58）**——D-021⑤ JSONL 导出、项目完成/超时（done/checkOverdue）全部进入主干。PR #6（日历月份标签，Issue #5）已整理为独立 PR：merge main 进分支（新 HEAD 见 PR）、剔除 build-profile 噪音，回归验证通过，待 GPT 复审与用户合并。
+> Last updated: 2026-12-05. **PR #3 merged into main by the user (merge commit 8fa7b58)** — D-021 step-5 JSONL export and project done/overdue states are all on mainline now. PR #6 (calendar month label, Issue #5) reworked into a standalone PR: main merged into the branch (new HEAD on the PR), build-profile noise excluded, regression verified, awaiting GPT review and user merge.
 
 ## 1. 当前状态 / Current State
 
@@ -65,6 +65,7 @@
 - **GPT 四轮复审（R4 首页空截止日判断）处理 ✅（2026-12-03，PR #3）**：HomePage.loadProjects 超时过滤原为 `p.endDate < today`——`''` 与日期串比较为 true，无截止日期项目误入首页超时卡（与 checkOverdue 排空 endDate 不一致）。修复：`p.endDate !== '' && p.endDate < today`（一行，与巡检语义对齐）。真机验证（注入 3 测试项目：无截止/正常超时 11-20/已完成超时 11-21，存储级操控如实分类）：① 首页超时卡仅显示"测试-正常超时 · 超时 13 天 · 1 个超时"，无截止与已完成项目不出现 ✓；② 无截止项目零事件零 mark ✓；③ 正常超时项目显示 + system:overdue 事件 + mark `test-overdue|2026-11-20` ✓（activity 33/marks 6 符合预期）；④ 已完成超时项目不入卡不产事件 ✓。清理后首页复原（超时卡消失、32 事件/5 marks/2 项目）。check_ets_files 干净、build 成功 + 部署。
 - **日历月份标签重构 ✅（2026-12-03，Issue #5，新分支 `feature/calendar-month-label` 堆叠于 PR #3 head 9a36acd）**：月份显示从头部移到该月第一天正上方——头部 `Text(viewYear + ' 年')` 只显年份（原 `viewYear 年 viewMonth 月`）；`weekBlock` 内月首周（`row.startDay === 1`）在日行上方插入标签行：7 等分列（layoutWeight 1），仅 `colOfDay(1,y,m)` 列渲染 `Text(m + ' 月')`（monthLabelFont 响应式 12/14、Medium、gnx_accent 金色、列内居中，略小于头部年份 16——用户反馈调整），与 1 号格同列对齐；日号对齐不受影响（标签行独立于 dayCell 固定高度）。每月恰好一行 `startDay===1`（含 1 号的周唯一）。真机验证：头部只显 "2026 年" ✓；12 月标签 [732,780] 正在 12.01 格 [708,804] 上方同列居中（周二首日 1 空白）✓；1 月标签对齐 2027-01-01（周五 4 空白第 5 列）✓；上拨后 11 月标签对齐 11.01（周日 6 空白末列）✓；路线条（GNX 开发计划）正常 ✓；当日详情浮层开（11 月 3 日 · 周二）/关 ✓；「返回今日」恢复视图 ✓。check_ets_files 干净、build 成功 + 部署。**堆叠说明**：分支基于 PR #3 head，PR #3 合并后本 PR diff 自动收敛为仅新改动；PR 描述已注明依赖。
 - **85ad851 意外回退事故与修复 ✅（2026-12-04，PR #6 GPT 审查发现）**：GPT 审查发现 85ad851 把月份标签功能整体回退（monthLabelFont/weekBlock 标签行消失、头部恢复年+月）。**根因**：checkout 目录丢失后用分支 tarball（@9a36acd，ab7c72a 之前）恢复 `gravity-nexus-repo`，`github_sync.js` 同时 walk DOCS_ROOT（tarball 快照）与活项目——两者产生相同 repoPath 的重复条目；85ad851 推送时活项目文件与远端一致（不进 changed），过期 tarball 副本（旧版）与远端不同被当"变更"上传 → 功能静默回退（f5841d3 时两副本都 changed、项目版 last-wins 获胜，掩盖了隐患）。**修复双管齐下**：① checkout 删除与活项目重叠路径（apps/backend/tools/SESSION_HANDOFF.md）；② `github_sync.js` 按 repoPath 去重（Map 后值胜=项目源码优先，异源重复打 WARN）。本地工作区代码全程未损（12/14 + 年份头部完好），fix-forward 新提交恢复远端分支。教训：**恢复 checkout 的 tarball 必须与当前推送基线同源，且任何时点 checkout 不得含活项目管理路径**。
+- **PR #3 合并 + PR #6 独立化整理 ✅（2026-12-05）**：用户合并 PR #3 进 main（`8fa7b58`，merge commit，main 含 9a36acd 全部历史；main 额外 37 提交 = PR #1 协作框架 ai-collaboration/ 16 文件，与 PR #6 零交集）。PR #6 整理为独立 PR：**merge commit**（parents = 86f9c29 + main 8fa7b58）——tree = main 树 + 仅 3 个预期覆盖（CalendarPage.ets 月份标签功能、tools/github_sync.js 去重加固、SESSION_HANDOFF.md 本记录），**剔除 build-profile.json5**（签名材料密文轮换为 DevEco 构建本地刷新，与日历功能无关，保持 main 版本）；覆盖前核验 4 文件 main 侧均与 9a36acd 一致（零覆盖风险）。整理后 merge-base = main HEAD，PR diff 收敛为 3 文件、ahead 1/behind 0。回归验证（全重跑）：check_ets_files 无诊断、devecocli build 成功、Fold S 真机部署 + 日历验证（月份标签对齐/跨年/滚动吸附/年份切换/宽窄屏，详见 PR #6 评论，未实际执行的测试不标通过）。
 
 ## 2. 待验证 / Awaiting User Verification
 
