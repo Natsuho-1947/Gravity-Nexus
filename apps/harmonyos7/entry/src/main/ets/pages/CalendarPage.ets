@@ -1,4 +1,4 @@
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 
 class WeekRow {
@@ -468,21 +468,27 @@ export struct CalendarPage {
         } else {
           Scroll() {
             Column({ space: 12 }) {
-              ForEach(this.dayProjects(), (p: Project) => {
-                Row({ space: 10 }) {
-                  Circle({ width: 10, height: 10 })
-                    .fill(p.color)
-                    .margin({ top: 3 })
-                  Column({ space: 4 }) {
-                    Row({ space: 6 }) {
-                      Text(p.name)
-                        .fontSize(13)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor($r('app.color.gnx_text_primary'))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                      if (p.byAgent) {
+                ForEach(this.dayProjects(), (p: Project) => {
+                  Row({ space: 10 }) {
+                    Circle({ width: 10, height: 10 })
+                      .fill(p.color)
+                      .margin({ top: 3 })
+                    Column({ space: 4 }) {
+                      Row({ space: 6 }) {
+                        Text(p.name)
+                          .fontSize(13)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor($r('app.color.gnx_text_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+                        Text(isSchedule(p) ? '日程' : '项目')
+                          .fontSize(8)
+                          .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                          .borderRadius(6)
+                          .backgroundColor($r('app.color.gnx_glass_border'))
+                        if (p.byAgent) {
                         Text('Agent')
                           .fontSize(8)
                           .fontColor($r('app.color.gnx_accent'))
@@ -1102,7 +1108,7 @@ export struct CalendarPage {
       .borderRadius(10)
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
     } else {
-      // 紧凑态：复选框 + 色点 + 名称 + 日期
+      // 紧凑态：复选框 + 色点 + 名称 + 日程/项目角标 + 日期
       Row({ space: 8 }) {
         this.selectBox(p)
         Circle({ width: 8, height: 8 })
@@ -1113,6 +1119,12 @@ export struct CalendarPage {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+        Text(isSchedule(p) ? '日程' : '项目')
+          .fontSize(8)
+          .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+          .borderRadius(6)
+          .backgroundColor($r('app.color.gnx_glass_border'))
         Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
           .fontSize(9)
           .fontColor($r('app.color.gnx_text_tertiary'))

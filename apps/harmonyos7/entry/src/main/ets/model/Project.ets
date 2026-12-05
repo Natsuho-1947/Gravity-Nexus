@@ -108,6 +108,11 @@ export function ccSentLabel(p: Project): string {
   return p.ccSent.join('、');
 }
 
+// 日程 vs 项目：起止同日（且有起日）即为单日日程，其余（跨天/无日期）为项目
+export function isSchedule(p: Project): boolean {
+  return p.startDate !== '' && p.startDate === p.endDate;
+}
+
 export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =

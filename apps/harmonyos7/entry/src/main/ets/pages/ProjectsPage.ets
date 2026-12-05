@@ -1,11 +1,13 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { ConflictItem } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 
 @Component
 export struct ProjectsPage {
+  // 页面形态：'project' = 项目页（跨天项目），'schedule' = 日程页（单日日程，起止同日）
+  @Prop mode: string = 'project';
   @State projects: Project[] = [];
   @State contacts: Contact[] = [];
   @State showForm: boolean = false;
@@ -33,13 +35,22 @@ export struct ProjectsPage {
     this.projects = ProjectStore.load();
   }
 
+  private isScheduleMode(): boolean {
+    return this.mode === 'schedule';
+  }
+
+  // 当前页形态下的条目归属：日程页收单日日程，项目页收其余（跨天/无日期）
+  private typeMatches(p: Project): boolean {
+    return this.isScheduleMode() ? isSchedule(p) : !isSchedule(p);
+  }
+
   // Issue #4：未完成（主列表）/ 已完成（底部折叠分组）
   private activeProjects(): Project[] {
-    return this.projects.filter((p: Project) => !p.done);
+    return this.projects.filter((p: Project) => !p.done && this.typeMatches(p));
   }
 
   private doneProjects(): Project[] {
-    return this.projects.filter((p: Project) => p.done);
+    return this.projects.filter((p: Project) => p.done && this.typeMatches(p));
   }
 
   private isSelected(id: string): boolean {
@@ -183,7 +194,11 @@ export struct ProjectsPage {
       onDateAccept: (value: Date) => {
         const s: string = formatDate(value);
         this.mutateProject(p.id, (t: Project) => {
-          if (isStart) {
+          if (this.isScheduleMode()) {
+            // 日程页改期：起止同日，保持单日属性
+            t.startDate = s;
+            t.endDate = s;
+          } else if (isStart) {
             t.startDate = s;
             if (t.endDate < s) {
               t.endDate = s;
@@ -357,14 +372,16 @@ export struct ProjectsPage {
   }
 
   private addProject(): void {
-    if (this.newName.trim() === '' || this.newStart === '' || this.newEnd === '') {
+    if (this.newName.trim() === '' || this.newStart === '') {
       return;
     }
-    if (this.newEnd < this.newStart) {
+    // 日程 = 单日：起止同日；项目 = 跨天：需显式结束日
+    const end: string = this.isScheduleMode() ? this.newStart : this.newEnd;
+    if (end === '' || end < this.newStart) {
       return;
     }
     const p: Project = new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
-      this.newColor, this.newStart, this.newEnd, false, [], [], false);
+      this.newColor, this.newStart, end, false, [], [], false);
     ProjectStore.createOne(p, 'user');
     this.newName = '';
     this.newDesc = '';
@@ -565,7 +582,7 @@ export struct ProjectsPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate)
+          Text((this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
             + (p.cc.length > 0 ? ' · 抄送：' + ccLabel(p)
               : (p.ccSent.length > 0 ? ' · 已抄送：' + ccSentLabel(p) : '')))
             .fontSize(11)
@@ -696,20 +713,22 @@ export struct ProjectsPage {
         .borderRadius(16)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
         .onClick(() => this.pickProjectDate(p, true))
-        Text('至')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-        Row() {
-          Text(formatShort(p.endDate))
+        if (!this.isScheduleMode()) {
+          Text('至')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor($r('app.color.gnx_text_tertiary'))
+          Row() {
+            Text(formatShort(p.endDate))
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.pickProjectDate(p, false))
         }
-        .padding({ left: 12, right: 12 })
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.pickProjectDate(p, false))
       }
       .width('100%')
 
@@ -848,7 +867,7 @@ export struct ProjectsPage {
           SymbolGlyph($r('sys.symbol.trash'))
             .fontSize(13)
             .fontColor([$r('app.color.gnx_text_tertiary')])
-          Text('删除项目')
+          Text(this.isScheduleMode() ? '删除日程' : '删除项目')
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
@@ -1085,13 +1104,13 @@ export struct ProjectsPage {
   addForm() {
     GlassCard() {
       Column({ space: 12 }) {
-        Text('新建项目')
+        Text(this.isScheduleMode() ? '新建日程' : '新建项目')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.gnx_text_primary'))
           .width('100%')
 
-        TextInput({ placeholder: '项目名称', text: this.newName })
+        TextInput({ placeholder: this.isScheduleMode() ? '日程名称' : '项目名称', text: this.newName })
           .fontSize(13)
           .height(38)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1139,7 +1158,7 @@ export struct ProjectsPage {
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_secondary'))
           Row() {
-            Text(this.newStart === '' ? '开始日期' : formatShort(this.newStart))
+            Text(this.newStart === '' ? (this.isScheduleMode() ? '选择日期' : '开始日期') : formatShort(this.newStart))
               .fontSize(12)
               .fontColor(this.newStart === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
           }
@@ -1149,20 +1168,22 @@ export struct ProjectsPage {
           .borderRadius(16)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .onClick(() => this.pickDate(true))
-          Text('至')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-          Row() {
-            Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
+          if (!this.isScheduleMode()) {
+            Text('至')
               .fontSize(12)
-              .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor($r('app.color.gnx_text_tertiary'))
+            Row() {
+              Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
+                .fontSize(12)
+                .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.pickDate(false))
           }
-          .padding({ left: 12, right: 12 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickDate(false))
         }
         .width('100%')
 
@@ -1203,7 +1224,7 @@ export struct ProjectsPage {
   build() {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
-        Text('项目')
+        Text(this.isScheduleMode() ? '日程' : '项目')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.gnx_text_primary'))
@@ -1320,8 +1341,8 @@ export struct ProjectsPage {
       // Issue #4：已完成折叠分组（仅项目栏可见，任务栏/日历/首页不再显示已完成项）
       this.doneSection()
 
-      if (this.projects.length === 0 && !this.showForm) {
-        Text('暂无项目，点右上角 + 新建')
+      if (this.activeProjects().length === 0 && this.doneProjects().length === 0 && !this.showForm) {
+        Text(this.isScheduleMode() ? '暂无日程，点右上角 + 新建' : '暂无项目，点右上角 + 新建')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
           .margin({ top: 32 })
