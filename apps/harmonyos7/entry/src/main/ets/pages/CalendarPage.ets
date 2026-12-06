@@ -1,5 +1,6 @@
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
+import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 
 class WeekRow {
   days: number[] = [];
@@ -177,7 +178,7 @@ export struct CalendarPage {
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
     const now: Date = new Date();
@@ -629,7 +630,7 @@ export struct CalendarPage {
   // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计）
   private mutateProject(id: string, mutate: (p: Project) => void): void {
     ProjectStore.updateOne(id, 'user', mutate);
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   private changeProjectColor(id: string, color: string): void {
@@ -680,7 +681,7 @@ export struct CalendarPage {
       this.questExpandedId = '';
     }
     ProjectStore.deleteOne(id, 'user');
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   // 删除前二次确认，防止误删
@@ -792,7 +793,7 @@ export struct CalendarPage {
     }
     this.deselectAll();
     this.questExpandedId = '';
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   private batchRemove(): void {
@@ -804,7 +805,7 @@ export struct CalendarPage {
       ProjectStore.deleteOne(id, 'user');
     }
     this.deselectAll();
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   // 批量删除前二次确认
@@ -1089,7 +1090,7 @@ export struct CalendarPage {
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
             .onClick(() => {
               this.markDone(p.id);
-              this.projects = ProjectStore.load();
+              this.projects = loadProjectsAndSchedules();
             })
           }
           Row({ space: 4 }) {

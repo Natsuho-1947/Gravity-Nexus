@@ -41,6 +41,7 @@ export interface SendMessageResult {
 // D-021 / task-sync v0.3：远端任务记录（含来源字段与墓碑标记）
 export interface RemoteTaskRecord {
   id: string;
+  entityType: string; // Issue #7 v8：'project' | 'schedule'；旧记录缺失视为 project（读取方容错）
   name: string;
   desc: string;
   color: string;

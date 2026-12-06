@@ -2,6 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
+import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -35,7 +36,8 @@ export struct HomePage {
     ProjectStore.ensureSeeded();
     const today: string = formatDate(new Date());
     // Issue #4：已完成的不再进首页任何列表（只在项目栏(已完成)分组可见）
-    const visible: Project[] = ProjectStore.load().filter((p: Project) => !p.hidden && !p.done);
+    // Issue #7 v8 阶段三：合并读——ScheduleStore 日程映射为伪 Project 一并参与
+    const visible: Project[] = loadProjectsAndSchedules().filter((p: Project) => !p.hidden && !p.done);
     this.todayProjects = visible.filter((p: Project) => p.startDate <= today && p.endDate >= today);
     this.openProjects = visible.filter((p: Project) => p.endDate >= today);
     // 无截止日期（''）不算超时——与 checkOverdue 排空 endDate 的语义一致（GPT 终审 R4）

@@ -24,6 +24,7 @@ export struct ProjectsPage {
   @State selectedIds: string[] = []; // 已勾选项目 id
   @State showDone: boolean = false; // (已完成)分组展开
   @State showOverdue: boolean = false; // (超时)分组展开
+  @State sectionDetailId: string = ''; // 分组条目（超时/已完成）点开的只读详情行
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -310,6 +311,81 @@ export struct ProjectsPage {
     });
   }
 
+  // ---------- 分组条目只读详情（超时/已完成：点击展开完整字段，不可修改，须先恢复） ----------
+
+  // ISO 时间 → 本地可读 'YYYY-MM-DD HH:mm'
+  private formatIso(iso: string): string {
+    if (iso === '') {
+      return '';
+    }
+    const d: Date = new Date(iso);
+    const mo: number = d.getMonth() + 1;
+    const day: number = d.getDate();
+    const hh: number = d.getHours();
+    const mi: number = d.getMinutes();
+    return d.getFullYear() + '-' + (mo < 10 ? '0' + mo : '' + mo) + '-' + (day < 10 ? '0' + day : '' + day) +
+      ' ' + (hh < 10 ? '0' + hh : '' + hh) + ':' + (mi < 10 ? '0' + mi : '' + mi);
+  }
+
+  private statusLabelOf(p: Project): string {
+    if (p.done) {
+      return '已完成';
+    }
+    return this.isOverdue(p) ? '已超时' : '进行中';
+  }
+
+  private flagsLabel(p: Project): string {
+    const parts: string[] = [];
+    if (p.hidden) {
+      parts.push('已隐藏');
+    }
+    if (p.byAgent) {
+      parts.push('Agent 创建');
+    }
+    return parts.join('、');
+  }
+
+  // 超时条目恢复：截止日期顺延至今日（分组按日期派生，不改日期则恢复后仍落回超时组，无法编辑）
+  private confirmRestoreOverdue(p: Project): void {
+    const today: string = formatDate(new Date());
+    this.getUIContext().showAlertDialog({
+      title: '恢复' + (this.isScheduleMode() ? '日程' : '项目'),
+      message: '将「' + p.name + '」的截止日期从 ' + p.endDate + ' 顺延至今天（' + today +
+        '），恢复到主列表后即可编辑。是否继续？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '恢复',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.restoreOverdue(p.id);
+        }
+      }
+    });
+  }
+
+  private restoreOverdue(id: string): void {
+    const today: string = formatDate(new Date());
+    this.mutateProject(id, (t: Project) => {
+      if (this.isScheduleMode()) {
+        // 日程形态：起止同日，整体顺延
+        t.startDate = today;
+        t.endDate = today;
+      } else {
+        t.endDate = today;
+        if (t.startDate > today) {
+          t.startDate = today;
+        }
+      }
+    });
+    this.sectionDetailId = '';
+  }
+
   private batchComplete(): void {
     const ids: string[] = this.selectedIds.slice();
     for (const id of ids) {
@@ -518,40 +594,50 @@ export struct ProjectsPage {
 
       if (this.showOverdue) {
         ForEach(this.overdueProjects(), (p: Project) => {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_error')])
-            Text(p.name)
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
-              .fontSize(10)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-            Text('超时 ' + this.overdueDays(p) + ' 天')
-              .fontSize(10)
-              .fontColor($r('app.color.gnx_error'))
-            Row() {
-              Text('删除')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_error')])
+              Text(p.name)
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+              Text('超时 ' + this.overdueDays(p) + ' 天')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_error'))
+              Row() {
+                Text('删除')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(13)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+              .onClick(() => this.confirmRemove(p))
             }
-            .padding({ left: 10, right: 10 })
-            .height(26)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_glass_border'))
-            .onClick(() => this.confirmRemove(p))
+            .width('100%')
+            .constraintSize({ minHeight: 34 })
+            .padding({ left: 12, right: 6 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+            })
+
+            if (this.sectionDetailId === p.id) {
+              this.readOnlyDetail(p)
+            }
           }
           .width('100%')
-          .constraintSize({ minHeight: 34 })
-          .padding({ left: 12, right: 6 })
-          .borderRadius(10)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate)
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate + '-' + (this.sectionDetailId === p.id))
       }
     }
   }
@@ -591,39 +677,175 @@ export struct ProjectsPage {
 
       if (this.showDone) {
         ForEach(this.doneProjects(), (p: Project) => {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_success')])
-            Text(p.name)
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
-              .fontSize(10)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-            Row() {
-              Text('恢复')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_success')])
+              Text(p.name)
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+              Row() {
+                Text('恢复')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(13)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+              .onClick(() => this.restoreDone(p.id))
             }
-            .padding({ left: 10, right: 10 })
-            .height(26)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_glass_border'))
-            .onClick(() => this.restoreDone(p.id))
+            .width('100%')
+            .constraintSize({ minHeight: 34 })
+            .padding({ left: 12, right: 6 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+            })
+
+            if (this.sectionDetailId === p.id) {
+              this.readOnlyDetail(p)
+            }
           }
           .width('100%')
-          .constraintSize({ minHeight: 34 })
-          .padding({ left: 12, right: 6 })
-          .borderRadius(10)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        }, (p: Project) => p.id + '-' + p.name + '-' + p.doneAt)
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.doneAt + '-' + (this.sectionDetailId === p.id))
       }
     }
+  }
+
+  // ---------- 分组条目只读详情构建 ----------
+
+  // 只读详情字段行：固定宽标签 + 值（值空显示「无」）
+  @Builder
+  detailField(label: string, value: string) {
+    Row({ space: 8 }) {
+      Text(label)
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width(58)
+      Text(value === '' ? '无' : value)
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+  }
+
+  // 颜色字段行：色点 + 色值
+  @Builder
+  detailColorField(color: string) {
+    Row({ space: 8 }) {
+      Text('颜色')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width(58)
+      Row({ space: 6 }) {
+        Circle({ width: 10, height: 10 })
+          .fill(color)
+        Text(color)
+          .fontSize(10)
+          .fontColor($r('app.color.gnx_text_secondary'))
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+  }
+
+  // 分组条目完整只读详情：清晰标注全部字段，不提供任何修改入口；须先恢复才能编辑
+  @Builder
+  readOnlyDetail(p: Project) {
+    Column({ space: 5 }) {
+      Text('完整信息（只读）——如需修改，请先恢复')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+      this.detailField('状态', this.statusLabelOf(p) + (!p.done && this.isOverdue(p) ?
+        '（超时 ' + this.overdueDays(p) + ' 天）' : ''))
+      this.detailField(this.isScheduleMode() ? '日期' : '起止日期',
+        this.isScheduleMode() ? p.startDate : p.startDate + ' 至 ' + p.endDate)
+      this.detailField('备注', p.desc)
+      this.detailField('抄送', ccLabel(p))
+      this.detailField('已发送', ccSentLabel(p))
+      this.detailColorField(p.color)
+      this.detailField('标记', this.flagsLabel(p))
+      if (p.done) {
+        this.detailField('完成时间', this.formatIso(p.doneAt))
+      }
+      this.detailField('更新时间', this.formatIso(p.updatedAt))
+      this.detailField('版本', 'v' + p.revision)
+      Row({ space: 8 }) {
+        if (!p.done) {
+          Row() {
+            Text('标记完成')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_success'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => {
+            this.markDone(p.id);
+            this.sectionDetailId = '';
+            this.refresh();
+          })
+          Row() {
+            Text('恢复（顺延至今日）')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => this.confirmRestoreOverdue(p))
+        } else {
+          Row() {
+            Text('恢复')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => {
+            this.restoreDone(p.id);
+            this.sectionDetailId = '';
+          })
+        }
+        Row() {
+          Text('删除')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 10, right: 10 })
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(13)
+        .backgroundColor($r('app.color.gnx_glass_border'))
+        .onClick(() => this.confirmRemove(p))
+      }
+      .width('100%')
+      .margin({ top: 4 })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 6, bottom: 8 })
+    .borderRadius(10)
+    .backgroundColor($r('app.color.gnx_glass_border'))
+    .alignItems(HorizontalAlign.Start)
   }
 
   // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）

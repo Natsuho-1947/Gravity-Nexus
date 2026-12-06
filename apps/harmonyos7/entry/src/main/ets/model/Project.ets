@@ -7,24 +7,28 @@
  */
 
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
-import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
+import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
 
 // D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
+// Issue #7 v8：操作携带 entityType（'project' | 'schedule'），服务端 ② 解析、
+// ⑤ 类型守卫、⑥b 载荷一致性校验均依赖该字段；缺失按 'project'（旧客户端兼容）
 class SyncOp {
   opId: string;
   entityId: string;
   opType: string; // 'upsert' | 'delete'
+  entityType: string; // 'project' | 'schedule'
   baseRev: number;
   newRev: number;
   actor: string;
   payload: Project | null; // delete 时为 null
 
-  constructor(opId: string, entityId: string, opType: string, baseRev: number,
+  constructor(opId: string, entityId: string, opType: string, entityType: string, baseRev: number,
     newRev: number, actor: string, payload: Project | null) {
     this.opId = opId;
     this.entityId = entityId;
     this.opType = opType;
+    this.entityType = entityType;
     this.baseRev = baseRev;
     this.newRev = newRev;
     this.actor = actor;
@@ -332,7 +336,8 @@ export class ProjectStore {
     const ops: SyncOp[] = [];
     for (const e of pending) {
       const payload: Project | null = e.opType === 'upsert' ? JSON.parse(e.payload) as Project : null;
-      ops.push(new SyncOp(e.opId, e.entityId, e.opType, e.baseRev, e.newRev, e.actor, payload));
+      ops.push(new SyncOp(e.opId, e.entityId, e.opType, entityResolved(e.entityType),
+        e.baseRev, e.newRev, e.actor, payload));
     }
     const request: OpsRequest = new OpsRequest(SyncStore.deviceId(), ops);
     AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
@@ -344,17 +349,20 @@ export class ProjectStore {
         if (r.status === 'conflict') {
           conflicts.push(r.opId);
           // D-021③：捕获冲突双方快照供冲突 UI 呈现（本地=该操作的 payload；delete 冲突则本地为空）
+          // Issue #7 v8 §7：冲突按 (entityType, entityId) 复合键登记，类型取自队列条目
           let localSnap: string = '';
+          let entryType: string = 'project';
           for (const e of pending) {
             if (e.opId === r.opId) {
               localSnap = e.opType === 'upsert' ? e.payload : '';
+              entryType = entityResolved(e.entityType);
               break;
             }
           }
           const remoteSnap: string = r.currentRecord !== null && r.currentRecord !== undefined
             ? JSON.stringify(r.currentRecord) : '';
           SyncStore.addOrReplaceConflict(new ConflictItem(r.entityId, 'edit', localSnap, remoteSnap,
-            new Date().toISOString()));
+            new Date().toISOString(), entryType));
         } else {
           done.push(r.opId);
         }
@@ -387,6 +395,11 @@ export class ProjectStore {
       let changed: boolean = false;
       const remotes = reg.tasks instanceof Array ? reg.tasks : [];
       for (const r of remotes) {
+        // Issue #7 v8：schedule 记录不归 ProjectStore 处理（阶段二 ScheduleStore 自有
+        // downSync 前，项目侧忽略之，防止被 fromRemote 误导入为无日期 Project）
+        if (r.entityType === 'schedule') {
+          continue;
+        }
         let local: Project | undefined = undefined;
         for (const p of list) {
           if (p.id === r.id) {

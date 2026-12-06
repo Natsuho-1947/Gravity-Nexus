@@ -2,6 +2,7 @@ import { HomePage } from './HomePage';
 import { AgentPage } from './AgentPage';
 import { CalendarPage } from './CalendarPage';
 import { ProjectsPage } from './ProjectsPage';
+import { SchedulePage } from './SchedulePage';
 import { NotesPage } from './NotesPage';
 import { ScheduledTasksPage } from './ScheduledTasksPage';
 import { TeamPage } from './TeamPage';
@@ -14,6 +15,7 @@ import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
 import { Project, ProjectStore, isSchedule } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
+import { loadProjectsAndSchedules, migrateLegacySchedules } from '../model/UnifiedTasks';
 
 class SearchResult {
   label: string = '';
@@ -40,7 +42,10 @@ struct Index {
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
-    this.searchProjects = ProjectStore.load();
+    // Issue #7 v8 阶段三：旧式单日日程（isSchedule 派生）一次性迁移到 ScheduleStore，
+    // 原 Project 记录走 deleteOne 墓碑路径；幂等（sourceProjectId 查重）
+    migrateLegacySchedules('user');
+    this.searchProjects = loadProjectsAndSchedules();
     ContactStore.ensureSeeded();
     this.searchContacts = ContactStore.load();
     ProjectStore.downSync(); // D-021②：启动时下行同步（registryRev 变化才合并，失败静默）
@@ -358,7 +363,9 @@ struct Index {
             } else if (this.currentTab === 3) {
               ProjectsPage({ mode: 'project' })
             } else if (this.currentTab === 14) {
-              ProjectsPage({ mode: 'schedule' })
+              // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+              // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+              SchedulePage()
             } else if (this.currentTab === 4) {
               NotesPage()
             } else if (this.currentTab === 5) {
