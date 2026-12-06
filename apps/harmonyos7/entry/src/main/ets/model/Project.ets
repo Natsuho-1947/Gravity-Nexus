@@ -50,6 +50,26 @@ class OpsRequest {
 export const PRESET_COLORS: string[] =
   ['#B8860B', '#007AFF', '#34C759', '#FF9500', '#FF3B30', '#AF52DE', '#5856D6', '#8E8E93'];
 
+// PR #11 三轮 P1-1：迁移前对账结果。Promise settle ≠ 投递成功——drainOutbox 在
+// 网络失败（catch 兜底）与服务端 conflict（正常分类处理）时都会 settle，
+// 迁移门必须凭显式结果判定，不得把 settle 等同于对账完成。
+export enum ReconcileResult {
+  RECONCILED = 'RECONCILED', // 所有相关旧 Project 操作已成功投递并完成对账
+  NETWORK_FAILURE = 'NETWORK_FAILURE', // 网络或服务端请求失败（条目留队，迁移必须推迟）
+  CONFLICT = 'CONFLICT', // 存在服务端 conflict（未解决冲突，迁移必须推迟）
+  PENDING_OPS = 'PENDING_OPS', // 仍存在未处理的旧 Project Outbox 操作（迁移必须推迟）
+  SUSPENDED = 'SUSPENDED' // 同步暂停（Index 启动链已提前拦截，此为防御值）
+}
+
+// PR #11 三轮 P1-1 测试钩子：注入 /agent/tasks/ops 提交实现（仅 ohosTest 用；
+// 生产恒 null，走 AgentClient 真实网络请求）。签名与 AgentClient.submitOps 一致，
+// 使迁移对账门测试可在无网络环境覆盖：网络失败 / 服务端 conflict /
+// 响应缺结果（残留待处理）/ 全部成功对账 四条路径——测试走真实投递管线
+// （组包/出队/冲突登记），非模拟最终状态。
+export class DrainSubmitHook {
+  static impl: ((payloadJson: string) => Promise<OpsResponse>) | null = null;
+}
+
 export class Project {
   id: string = '';
   name: string = '';
@@ -125,13 +145,14 @@ export class ProjectStore {
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
-  // PR #11 二轮审查修复①：在途投递批次的 promise。drainOutbox 在"已在投递中"被再次
-  // 调用时返回它（join）而非立即 resolve——调用方可凭返回值区分两种语义：
-  // "投递已完成"（等待该 promise settle，如 Index 迁移链：先等迁移前旧操作投递落定
-  // 再启动迁移，旧 Project 操作不与迁移操作无控制并行）与"投递已发起"（内部触发点
-  // createOne/updateOne/deleteOne 拿到即继续，不等网络）。投递失败也 settle（catch
-  // 兜底），未完成操作留队，不错误出队。
-  private static drainingPromise: Promise<void> = Promise.resolve();
+  // 在途投递批次的 promise（resolve(boolean)：true=批次请求成功完成响应处理，
+  // false=网络/服务端请求失败，条目留队）。drainOutbox 在"已在投递中"被再次调用时
+  // 返回它（join）而非立即 resolve——调用方可凭返回值区分两种语义：
+  // "投递已完成"（await 该 promise settle，如 Index 迁移链：先等迁移前旧操作
+  // 完成有效对账再启动迁移）与"投递已发起"（内部触发点 createOne/updateOne/
+  // deleteOne 拿到即继续，不等网络）。失败也 settle（catch 兜底转 false），
+  // 未完成操作留队，不错误出队。
+  private static drainingResultPromise: Promise<boolean> = Promise.resolve(true);
 
   static initPersistence(): void {
     // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
@@ -334,22 +355,29 @@ export class ProjectStore {
   // conflict → 标记冲突态隔离在队列中，等第③步冲突 UI 解决；网络失败静默留队下次再试。
   // PR #11 审查修复：同步暂停（Schema 高于客户端）时统一在此外口拦截——
   // 不发上行、不推进 registryRev，条目留队待恢复后投递（本地读写不受影响）。
-  // 返回 Promise 语义（PR #11 二轮审查修复①）：
-  // - 暂停/空队/已在投递中 → 暂停与空队立即 resolve；在途则返回同一 drainingPromise
-  //   （join 该批次，settles 时即"投递已完成"）；
-  // - 新批次 → 返回该批次的 promise，投递批次完成后 settle（Index 迁移链依赖该时序）；
-  // - 失败也 settle（尽力而为，未完成操作留队，不错误出队）。
+  // 对外语义（PR #11 二轮/三轮）：Promise settle ≠ 投递成功——settle 只代表
+  // "批次已处理完"（成败、冲突由队列条目与冲突列表承载）；迁移链需要的
+  // "投递成功"判定由 reconcileBeforeMigration 的显式结果给出。
   static drainOutbox(): Promise<void> {
+    return ProjectStore.drainOutboxEx().then(() => {});
+  }
+
+  // 批量投递的实现与状态承载（PR #11 三轮 P1-1 由 drainOutbox 拆出）：
+  // resolve(true)=批次请求成功完成（含 conflict 分类、出队与冲突登记；
+  // 不代表无冲突——冲突由冲突列表承载）；resolve(false)=网络/服务端请求失败
+  // （条目留队，下次再试）；暂停/空队 resolve(true)。
+  // 在途批次再次调用返回同一 promise（join）；测试经 DrainSubmitHook 注入实现。
+  private static drainOutboxEx(): Promise<boolean> {
     if (SyncSchema.syncSuspended()) {
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
     if (ProjectStore.draining) {
       // 已有在途批次：等待它 settle（join），不另起一批、也不立即返回
-      return ProjectStore.drainingPromise;
+      return ProjectStore.drainingResultPromise;
     }
     const pending: OutboxEntry[] = SyncStore.pendingOutbox();
     if (pending.length === 0) {
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
     ProjectStore.draining = true;
     const ops: SyncOp[] = [];
@@ -359,7 +387,13 @@ export class ProjectStore {
         e.baseRev, e.newRev, e.actor, payload));
     }
     const request: OpsRequest = new OpsRequest(SyncStore.deviceId(), ops);
-    ProjectStore.drainingPromise = AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
+    let responsePromise: Promise<OpsResponse>;
+    if (DrainSubmitHook.impl !== null) {
+      responsePromise = DrainSubmitHook.impl(JSON.stringify(request));
+    } else {
+      responsePromise = AgentClient.submitOps(JSON.stringify(request));
+    }
+    ProjectStore.drainingResultPromise = responsePromise.then((resp: OpsResponse) => {
       ProjectStore.draining = false;
       const results = resp.results instanceof Array ? resp.results : [];
       const done: string[] = [];
@@ -391,10 +425,51 @@ export class ProjectStore {
       if (resp.registryRev > 0) {
         SyncStore.setLastSeenRegistryRev(resp.registryRev);
       }
+      return true;
     }).catch(() => {
       ProjectStore.draining = false;
+      return false;
     });
-    return ProjectStore.drainingPromise;
+    return ProjectStore.drainingResultPromise;
+  }
+
+  // PR #11 三轮 P1-1：迁移前有效对账门。与 drainOutbox"settle 即返回"不同，
+  // 显式区分对账未完成的三类情形（NETWORK_FAILURE / CONFLICT / PENDING_OPS，
+  // 及防御值 SUSPENDED），调用方（启动迁移链）必须凭 RECONCILED 才能执行迁移，
+  // 其余一律推迟本轮迁移——不丢弃 Outbox、不删除本地 Project、不改用户已有数据
+  // （迁移幂等，下次启动自然重试）；普通离线编辑与 Outbox 重试行为不受影响
+  // （本门只在启动迁移链上判定，不拦截普通投递入口）。
+  static reconcileBeforeMigration(): Promise<ReconcileResult> {
+    if (SyncSchema.syncSuspended()) {
+      return Promise.resolve(ReconcileResult.SUSPENDED);
+    }
+    return ProjectStore.drainOutboxEx().then((ok: boolean) => {
+      if (!ok) {
+        return ReconcileResult.NETWORK_FAILURE;
+      }
+      return ProjectStore.assessReconciliation();
+    });
+  }
+
+  // 对账评估（批次请求成功后）：冲突列表非空或存在冲突态 Project 条目 → CONFLICT；
+  // 仍有待投递旧 Project 操作（如服务端响应缺结果残留）→ PENDING_OPS；否则 RECONCILED。
+  // 日程类型操作不阻断迁移（迁移只涉及 Project 源记录与新建副本）；冲突列表含
+  // 任意实体类型——未解决冲突一律等用户处理，迁移推迟。
+  static assessReconciliation(): ReconcileResult {
+    if (SyncStore.hasConflicts()) {
+      return ReconcileResult.CONFLICT;
+    }
+    for (const e of SyncStore.outbox()) {
+      if (e.conflicted && entityResolved(e.entityType) === 'project') {
+        return ReconcileResult.CONFLICT;
+      }
+    }
+    for (const e of SyncStore.pendingOutbox()) {
+      if (entityResolved(e.entityType) === 'project') {
+        return ReconcileResult.PENDING_OPS;
+      }
+    }
+    return ReconcileResult.RECONCILED;
   }
 
   // D-021②：下行同步——拉取远端登记表，按契约第 7 节合并：

@@ -15,7 +15,7 @@ import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
 import { Project, ProjectStore, isSchedule } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { loadProjectsAndSchedules, migrateLegacySchedules } from '../model/UnifiedTasks';
+import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncSchema } from '../model/SyncSchema';
 
 class SearchResult {
@@ -47,21 +47,22 @@ struct Index {
     this.searchProjects = loadProjectsAndSchedules();
     this.searchContacts = ContactStore.load();
     // Issue #7 v8 阶段三 + PR #11 审查修复②：旧式单日日程迁移到 ScheduleStore
-    // 必须先完成"下行同步 + 待处理操作核对"，再基于最新远端状态执行——
+    // 必须先完成"下行同步 + 旧 Project 操作有效对账"，再基于最新远端状态执行——
     // 迁移在 downSync 成功（远端状态已知）后进行，否则本轮推迟到下次联网启动
     // （避免旧本地数据迁移出副本后与远端更新形成重复）。
+    // PR #11 三轮 P1-1：对账必须"有效"——drainOutbox 的 Promise settle ≠ 投递成功
+    // （网络失败 catch 兜底、服务端 conflict 均正常 settle），runMigrationIfReconciled
+    // 显式区分 网络失败/未解决冲突/仍有待处理旧 Project 操作，非 RECONCILED 一律
+    // 推迟本轮迁移（Outbox 与本地数据保持原样，迁移幂等，下次启动重试）。
     // 同步暂停（Schema 高于客户端）时迁移一并推迟：无法核对远端状态前不迁移，
     // 恢复兼容客户端后下次启动自然执行（迁移幂等，推迟无副作用）。
     if (SyncSchema.syncSuspended()) {
       return;
     }
     ProjectStore.downSync() // D-021②：启动时下行同步（registryRev 变化才合并；失败 reject → 迁移推迟）
-      .then(() => ProjectStore.drainOutbox()) // PR #11 二轮审查修复①：等待迁移前积压操作投递"完成"再迁移
-      // （drainOutbox 在途时返回同一 promise，此处 await 其 settle）——旧 Project 操作与
-      // 迁移操作不无控制并行投递；投递失败也 settle，未完成操作留队由迁移后统一投递兜底
-      .then(() => {
-        const migrated: number = migrateLegacySchedules('user');
-        if (migrated > 0) {
+      .then(() => runMigrationIfReconciled('user')) // 三轮 P1-1 迁移门：有效对账通过才执行迁移
+      .then((migrated: boolean) => {
+        if (migrated) {
           ProjectStore.drainOutbox(); // 迁移产生的 upsert/delete op 补投递（发起即可）
           this.searchProjects = loadProjectsAndSchedules();
         }

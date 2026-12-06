@@ -258,6 +258,12 @@ export class SyncStore {
     return null;
   }
 
+  // 冲突列表是否非空（PR #11 三轮 P1-1：迁移前对账门用——存在未解决冲突
+  // 一律推迟迁移，等用户经冲突 UI 解决后下次启动自然重试）
+  static hasConflicts(): boolean {
+    return SyncStore.conflicts().length > 0;
+  }
+
   // 该实体是否存在任何 Outbox 条目（含冲突隔离态）——下行遇墓碑时判断是否需要生成冲突；
   // Issue #7 v8 §7：复合键版本，旧队列条目 entityType 缺失按 'project' 解释
   static hasOutboxFor(entityType: string, entityId: string): boolean {

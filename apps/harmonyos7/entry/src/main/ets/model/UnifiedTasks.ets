@@ -7,10 +7,15 @@
  * 旧数据（如"车展"）只在首页/日历可见、日程页不可见，形成数据源割裂。
  *
  * 迁移状态机 v2（PR #11 二轮审查修复②：覆盖 A–F 六种中断恢复）：
- * - 调用方契约：必须在 downSync 成功（远端状态已知）、迁移前 Outbox 投递完成
- *   （Index 启动链：downSync → await drainOutbox → migrate → drainOutbox）且未暂停
- *   同步后调用；迁移产生的 op 由调用方统一投递（本模块不经 createOne/deleteOne，
- *   不中途触发投递——迁移操作与旧操作不并行投递）。
+ * - 调用方契约：必须在 downSync 成功（远端状态已知）、迁移前 Outbox 完成"有效对账"
+ *   （runMigrationIfReconciled：三轮 P1-1，Promise settle ≠ 投递成功，必须显式
+ *   RECONCILED）且未暂停同步后调用；迁移产生的 op 由调用方统一投递（本模块不经
+ *   createOne/deleteOne，不中途触发投递——迁移操作与旧操作不并行投递）。
+ * - 旧版副本回填（三轮 P1-2）：副本存在 ≠ upsert 已投递。旧版 createOne 顺序为
+ *   实体落盘 → op 入队 → 审计，实体落盘后任意点中断都会留下"副本在而证据不全"
+ *   的窗口；回填凭可查证据（create 审计已记 / 队列仍有该实体 upsert op（含旧
+ *   UUID opId）/ 副本已演进 rev>1）判定，证据不足必须补齐 upsert，否则删源记录
+ *   会造成远端 Schedule 丢失。
  * - 持久化记录 gnx_schedule_migrations（ReliableStore STRING_KEYS 内，写穿透落盘）：
  *   MigrationRecord 以确定性 migrationId='mig-{sourceProjectId}' 定位；除 state
  *   （'started'→'completed'）外，还持久化 sourceRev（迁移时 Project 版本，墓碑 baseRev）、
@@ -40,10 +45,32 @@
  * isSchedule 派生=true）追加返回。首页/日历/搜索的既有渲染与分流逻辑零改动。
  */
 
-import { Project, ProjectStore, isSchedule } from './Project';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { Project, ProjectStore, isSchedule, ReconcileResult } from './Project';
 import { Schedule, ScheduleStore, PersonRef } from './Schedule';
 import { OutboxEntry, ActivityEvent, SyncStore, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
+
+const DOMAIN = 0x0000;
+const TAG = 'GNX';
+
+// PR #11 三轮 P1-1：启动迁移门。downSync 成功后由 Index 调用：
+// 先做迁移前有效对账（ProjectStore.reconcileBeforeMigration——drainOutbox 的
+// Promise settle ≠ 投递成功，网络失败（catch 兜底）与服务端 conflict 都会 settle，
+// 必须显式拿到 RECONCILED），对账通过才执行 migrateLegacySchedules。
+// 网络失败 / 未解决冲突 / 仍有待处理旧 Project 操作 / 同步暂停 → 本轮迁移推迟：
+// 不丢弃 Outbox、不删除本地 Project、不改用户已有数据（迁移幂等，下次启动重试）；
+// 普通离线编辑与 Outbox 重试行为不受影响（本门只在启动迁移链上判定）。
+// 返回 true=对账通过且本次有迁移动作（调用方随后统一投递并刷新合并读）。
+export function runMigrationIfReconciled(actor: string): Promise<boolean> {
+  return ProjectStore.reconcileBeforeMigration().then((result: ReconcileResult) => {
+    if (result !== ReconcileResult.RECONCILED) {
+      hilog.info(DOMAIN, TAG, 'legacy schedule migration deferred, reconcile result: %{public}s', result);
+      return false;
+    }
+    return migrateLegacySchedules(actor) > 0;
+  });
+}
 
 // PR #11 二轮审查修复②：迁移故障注入钩子（仅测试用；生产恒 ''，checkpoint 恒直通）。
 // 设为某 checkpoint 名（'started'/'scheduleWrite'/…/'completed'）后，迁移状态机在
@@ -209,6 +236,18 @@ function hasQueuedDeleteFor(entityId: string): boolean {
   return false;
 }
 
+// 该 Schedule 实体是否已有在队 upsert op（含冲突态条目；opId 任意——覆盖旧路径
+// createOne 的 UUID opId：PR #11 三轮 P1-2 旧版副本回填判定用，op 在队即迟早
+// 投递，不必重放入队，防双 upsert）
+function hasQueuedUpsertFor(entityId: string): boolean {
+  for (const e of SyncStore.outbox()) {
+    if (e.entityId === entityId && e.opType === 'upsert' && entityResolved(e.entityType) === 'schedule') {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasActivity(entityType: string, entityId: string, action: string): boolean {
   for (const ev of SyncStore.activity()) {
     if (ev.entityType === entityType && ev.entityId === entityId && ev.action === action) {
@@ -265,10 +304,12 @@ function writeMigratedCopy(p: Project, scheduleId: string, actor: string, now: s
 
 // B 态收敛（副本已建成但 upsert op 可能未入队）：补齐 upsert op + create 审计 + marker。
 // 跳过判据（任一成立即视为已入队/已投递）：v2 marker、确定性 opId 仍在队、
-// create 审计已记（旧路径 createOne 入队后才记审计）、副本 rev>1（远端已采纳并演进，
-// 重放 upsert 会制造冲突）。副本存在≠迁移成功——op 缺失必须补齐。
+// 该实体仍有任意 upsert op 在队（含冲突态与旧路径 UUID opId——PR #11 三轮 P1-2：
+// 副本存在≠迁移成功，但 op 已在队也不得双入队）、create 审计已记（旧路径
+// createOne 入队后才记审计）、副本 rev>1（远端已采纳并演进，重放 upsert 会制造
+// 冲突）。全无证据 → 必须补齐 upsert，否则删源记录会造成远端 Schedule 丢失。
 function ensureUpsertDelivered(copy: Schedule, rec: MigrationRecord, actor: string): void {
-  if (!rec.upsertEnqueued && !hasQueuedOp(rec.upsertOpId)
+  if (!rec.upsertEnqueued && !hasQueuedOp(rec.upsertOpId) && !hasQueuedUpsertFor(copy.id)
     && !hasActivity('schedule', copy.id, 'create') && copy.revision <= 1) {
     if (rec.upsertOpId === '') {
       rec.upsertOpId = 'migup-' + copy.id;
@@ -423,12 +464,21 @@ export function migrateLegacySchedules(actor: string): number {
 
     if (copy !== null) {
       // 副本已在（B/C 态中断、状态机上线前存量迁移、旧客户端重建）：
-      // 不重建副本，补齐 upsert 侧缺口（副本存在≠迁移成功），再收敛源记录删除
+      // 不重建副本，收敛"源记录删除"并补齐 upsert 侧缺口（B 态：副本已建而 upsert
+      // op 未入队——副本存在≠迁移成功，op 缺失必须补齐）
       if (rec === null) {
-        // 存量迁移回填：副本由旧路径产生（upsert 已入队投递过——marker 置 true
-        // 不重放），补建记录后续走 started 收敛
+        // PR #11 三轮 P1-2：副本存在 ≠ upsert 已投递。旧版 createOne 顺序为
+        // 实体落盘 → op 入队 → 审计，实体落盘后任意点中断都会留下"副本在而
+        // 证据不全"的窗口——不得凭副本存在把 upsertEnqueued 硬置 true（会跳过
+        // upsert 后删源记录，远端 Schedule 丢失）。以可查证据判定：create 审计
+        // 已记（旧路径入队后才记审计）/ 队列仍有该实体的 upsert op（含旧 UUID
+        // opId，迟早投递）/ 副本已演进（rev>1 必经一次成功投递周期）；证据不足
+        // → marker 置 false，走 ensureUpsertDelivered 补齐 upsert。
+        const upsertEvidence: boolean = hasActivity('schedule', copy.id, 'create')
+          || hasQueuedUpsertFor(copy.id)
+          || copy.revision > 1;
         rec = new MigrationRecord(migId, p.id, copy.id, 'started', now, '',
-          p.revision, 'migup-' + copy.id, deleteOpId, true, false);
+          p.revision, 'migup-' + copy.id, deleteOpId, upsertEvidence, false);
         records.push(rec);
         saveMigrationRecords(records);
       }
