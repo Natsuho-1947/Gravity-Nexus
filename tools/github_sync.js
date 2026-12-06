@@ -33,8 +33,11 @@ const HARMONY_PREFIX = 'apps/harmonyos7/';
 const PROJECT_ROOT = '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
 const DOCS_ROOT = '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
 
+// 'test' 不再整体跳过（PR #11 审查修复）：backend/test（node:test 服务端回归）
+// 与 entry/src/ohosTest/ets/test（hypium 客户端回归）是必须入库的测试源码；
+// 'data' 仍跳过（backend/data/tasks.json 为真实登记表，绝不入库）
 const SKIP_DIRS = new Set(['build', '.hvigor', 'oh_modules', 'node_modules', '.cxx',
-  '.deveco', '.preview', 'intermediates', 'test', '.idea', '.git', 'hvigor', 'data']);
+  '.deveco', '.preview', 'intermediates', '.idea', '.git', 'hvigor', 'data']);
 const SKIP_FILES = new Set(['local.properties', 'server.log']);
 const SKIP_EXT = new Set(['.hap', '.p12', '.p7b', '.cer', '.csr', '.log']);
 
