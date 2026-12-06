@@ -19,6 +19,14 @@
  *   不重放 upsert；远端缺失 → 回填必须补齐 upsert 后才能收敛源墓碑；类型/版本
  *   不匹配 → 登记冲突快照、不盲目覆盖远端、迁移推迟；登记表不可达 → 推迟迁移、
  *   不删源（下次启动重查）。
+ * - 旧版 started 记录（五轮 P1）：状态机 v1 时代落盘的 started 记录（归一后
+ *   upsertOpId=''）与旧版副本同样存在投递证据缺口——旧路径 UUID op 可能已投递
+ *   也可能丢失，本地不可判定。ensureUpsertDelivered 不再以本地 Activity/
+ *   revision>1 跳过 upsert（Activity 只防重复记账，revision 只用于版本比较）；
+ *   旧版记录只认迁移门远端核验结论（remoteConfirmed）或在队会投递的 upsert，
+ *   两者皆无（= 远端核验结论为缺失）→ 补齐确定性 upsert 后才允许收敛源墓碑。
+ *   恢复扫描（源已不在）与主循环（源仍在）使用同一套安全判据；marker 缺失、
+ *   opId 缺失等"未知"一律按未投递处理，不默认解释成远端成功。
  * - 持久化记录 gnx_schedule_migrations（ReliableStore STRING_KEYS 内，写穿透落盘）：
  *   MigrationRecord 以确定性 migrationId='mig-{sourceProjectId}' 定位；除 state
  *   （'started'→'completed'）外，还持久化 sourceRev（迁移时 Project 版本，墓碑 baseRev）、
@@ -96,6 +104,33 @@ function pendingBackfillPairs(): BackfillPair[] {
   return out;
 }
 
+// PR #11 五轮 P1：旧版 started 记录（状态机 v1 时代落盘）中投递证据本地不可判定的
+// 副本。判定"旧版记录"：migrationRecords() 归一后 upsertOpId === ''（v2+ 落盘的
+// 记录恒有确定性 opId）。这类记录的 upsert 由旧路径 UUID op 承载——可能已投递、
+// 也可能在出队/中断中丢失；Activity（只证明旧 createOne 记过审计）、copy.revision
+// （不代表服务端接受创建）与副本存在本身均不构成远端成功证据——必须由迁移门做
+// 远端登记表核验（同旧版副本判据：Schedule ID、entityType='schedule'、未删除、
+// revision 不倒挂）。排除项：仍有会投递的在队 upsert op（hasQueuedUpsertFor——
+// 迟早投递，无歧义）；副本已缺（无 upsert 可核验，走既有"从未建成/用户已删"分支）。
+function pendingLegacyStartedCopies(): Schedule[] {
+  const out: Schedule[] = [];
+  const schedules: Schedule[] = ScheduleStore.load();
+  for (const rec of migrationRecords()) {
+    if (rec.state !== 'started' || rec.upsertOpId !== '') {
+      continue;
+    }
+    const copy: Schedule | null = findMigratedCopy(schedules, rec.sourceProjectId, rec.scheduleId);
+    if (copy === null) {
+      continue;
+    }
+    if (hasQueuedUpsertFor(copy.id)) {
+      continue;
+    }
+    out.push(copy);
+  }
+  return out;
+}
+
 // 单个旧版副本的远端核对结论
 interface RemoteCheckOutcome {
   confirmed: boolean; // 远端已确认该 Schedule 存在（类型/版本匹配且未删除）
@@ -109,21 +144,21 @@ interface RemoteCheckOutcome {
 // - 有记录但类型不匹配 / 远端墓碑 / 版本低于本地 → 不得盲目覆盖：登记冲突快照
 //   （本地副本 vs 远端记录）进入安全恢复路径，本轮迁移整体推迟（源 Project 保留）；
 // - 登记表不可达 → 无法确认远端状态 → 推迟迁移、不删除源（下次启动重查）。
-function remoteConfirmsSchedule(reg: TaskRegistryPayload, pair: BackfillPair): RemoteCheckOutcome {
+function remoteConfirmsSchedule(reg: TaskRegistryPayload, copy: Schedule): RemoteCheckOutcome {
   let remote: RemoteTaskRecord | null = null;
   const list = reg.tasks instanceof Array ? reg.tasks : [];
   for (const t of list) {
-    if (t.id === pair.copy.id) {
+    if (t.id === copy.id) {
       remote = t;
       break;
     }
   }
   if (remote === null) {
     const absent: RemoteCheckOutcome = { confirmed: false, mismatch: false };
-    return absent; // 远端无 → 回填补齐 upsert
+    return absent; // 远端无 → 回填/恢复分支补齐 upsert
   }
   const typeOk: boolean = entityResolved(remote.entityType) === 'schedule';
-  const revOk: boolean = remote.revision >= pair.copy.revision;
+  const revOk: boolean = remote.revision >= copy.revision;
   if (typeOk && revOk && !remote.deleted) {
     const ok: RemoteCheckOutcome = { confirmed: true, mismatch: false };
     return ok;
@@ -132,17 +167,16 @@ function remoteConfirmsSchedule(reg: TaskRegistryPayload, pair: BackfillPair): R
   return bad;
 }
 
-// PR #11 三轮 P1-1 + 四轮 P1-2：启动迁移门。downSync 成功后由 Index 调用：
+// PR #11 三轮 P1-1 + 四轮 P1-2 + 五轮 P1：启动迁移门。downSync 成功后由 Index 调用：
 // ① 先做迁移前有效对账（ProjectStore.reconcileBeforeMigration——Promise settle
 // ≠ 投递成功，网络失败/服务端 conflict/协议拒绝 invalid/残留待处理都必须显式
 // 拿到结果），对账通过才进入 ②；
-// ② 存在状态机上线前的旧版迁移副本（pendingBackfillPairs 非空）时，本地
-// Activity 与 revision 不得作为远端成功证据（四轮 P1-2：create 审计只证明旧版
-// createOne 完成了本地入队后的审计步骤，revision>1 也不代表服务端接受）——
-// 必须拉取远端登记表核对 Schedule ID、entityType、revision；核对不可达 →
-// 推迟迁移并保留本地数据；
-// ③ migrateLegacySchedules 执行（confirmedRemote 传入远端已确认的 scheduleId，
-// 远端缺失的副本由回填分支补齐 upsert 后才收敛源墓碑）。
+// ② 存在投递证据本地不可判定的副本时（四轮 P1-2：状态机上线前的旧版迁移副本，
+// 无记录；五轮 P1：旧版 started 记录，v1 时代落盘、归一后 upsertOpId=''——两类
+// 的本地 Activity/revision/副本存在均不构成远端成功证据），必须拉取远端登记表
+// 核对 Schedule ID、entityType、revision；核对不可达 → 推迟迁移并保留本地数据；
+// ③ migrateLegacySchedules 执行（confirmedRemote 传入远端已确认的 scheduleId：
+// 远端缺失的副本由回填/恢复分支补齐 upsert 后才收敛源墓碑）。
 // 网络失败 / 协议拒绝 / 未解决冲突 / 残留待处理 / 远端核对不通过 / 同步暂停 →
 // 本轮迁移推迟：不丢弃 Outbox、不删除本地 Project、不改用户已有数据（迁移幂等，
 // 下次启动重试）；普通离线编辑与 Outbox 重试行为不受影响。
@@ -154,10 +188,12 @@ export function runMigrationIfReconciled(actor: string): Promise<boolean> {
       return false;
     }
     const pairs: BackfillPair[] = pendingBackfillPairs();
-    if (pairs.length === 0) {
+    const legacyStartedCopies: Schedule[] = pendingLegacyStartedCopies();
+    if (pairs.length === 0 && legacyStartedCopies.length === 0) {
       return migrateLegacySchedules(actor) > 0;
     }
-    // 四轮 P1-2：存在旧版迁移副本——远端登记表核对（本地证据不足）
+    // 四轮 P1-2 + 五轮 P1：存在投递证据本地不可判定的副本（旧版副本对 + 旧版
+    // started 记录）——远端登记表核对（本地证据不足）
     let fetch: Promise<TaskRegistryPayload>;
     if (RemoteRegistryHook.impl !== null) {
       fetch = RemoteRegistryHook.impl();
@@ -165,32 +201,39 @@ export function runMigrationIfReconciled(actor: string): Promise<boolean> {
       fetch = AgentClient.fetchRegistry();
     }
     return fetch.then((reg: TaskRegistryPayload) => {
+      const verifyCopies: Schedule[] = [];
+      for (const pair of pairs) {
+        verifyCopies.push(pair.copy);
+      }
+      for (const copy of legacyStartedCopies) {
+        verifyCopies.push(copy);
+      }
       const confirmed: string[] = [];
       let mismatchCount: number = 0;
-      for (const pair of pairs) {
-        const check: RemoteCheckOutcome = remoteConfirmsSchedule(reg, pair);
+      for (const copy of verifyCopies) {
+        const check: RemoteCheckOutcome = remoteConfirmsSchedule(reg, copy);
         if (check.confirmed) {
-          confirmed.push(pair.copy.id);
+          confirmed.push(copy.id);
         } else if (check.mismatch) {
           // 同 ID 但类型不匹配/远端墓碑/版本倒挂：不盲目覆盖远端数据——登记冲突
           // 快照（冲突 UI 可呈现、用户可裁决），本轮迁移整体推迟，源 Project 保留
-          SyncStore.addOrReplaceConflict(new ConflictItem(pair.copy.id, 'edit',
-            JSON.stringify(pair.copy), JSON.stringify(findRemoteRecord(reg, pair.copy.id)),
+          SyncStore.addOrReplaceConflict(new ConflictItem(copy.id, 'edit',
+            JSON.stringify(copy), JSON.stringify(findRemoteRecord(reg, copy.id)),
             new Date().toISOString(), 'schedule'));
           mismatchCount++;
         }
-        // 远端无记录 → 无事：回填分支将补齐 upsert 后收敛墓碑
+        // 远端无记录 → 无事：回填/恢复分支将补齐 upsert 后收敛墓碑
       }
       if (mismatchCount > 0) {
         hilog.warn(DOMAIN, TAG,
-          'legacy backfill deferred: remote record mismatch on %{public}d of %{public}d pre-state-machine copies',
-          mismatchCount, pairs.length);
+          'legacy backfill deferred: remote record mismatch on %{public}d of %{public}d unverified copies',
+          mismatchCount, verifyCopies.length);
         return false;
       }
       return migrateLegacySchedules(actor, confirmed) > 0;
     }).catch(() => {
-      // 四轮 P1-2 指令 8：无法确认远端状态 → 不删除源 Project、不标记迁移完成，
-      // 推迟到下次可联网启动重查（本地数据原样保留）
+      // 四轮 P1-2 指令 8 / 五轮 P1 指令 2：无法确认远端状态 → 不删除源 Project、
+      // 不标记迁移完成，推迟到下次可联网启动重查（本地数据原样保留）
       hilog.warn(DOMAIN, TAG, 'legacy backfill deferred: remote registry unreachable');
       return false;
     });
@@ -442,23 +485,35 @@ function writeMigratedCopy(p: Project, scheduleId: string, actor: string, now: s
   return s;
 }
 
-// B 态收敛（副本已建成但 upsert op 可能未入队）：补齐 upsert op + create 审计 + marker。
-// 跳过判据（任一成立即视为已入队/已投递）：v2 marker、确定性 opId 仍在队、
-// 该实体仍有任意 upsert op 在队（含冲突态与旧路径 UUID opId——PR #11 三轮 P1-2：
-// 副本存在≠迁移成功，但 op 已在队也不得双入队）、create 审计已记（旧路径
-// createOne 入队后才记审计）、副本 rev>1（远端已采纳并演进，重放 upsert 会制造
-// 冲突）。全无证据 → 必须补齐 upsert，否则删源记录会造成远端 Schedule 丢失。
-function ensureUpsertDelivered(copy: Schedule, rec: MigrationRecord, actor: string): void {
-  if (!rec.upsertEnqueued && !hasQueuedOp(rec.upsertOpId) && !hasQueuedUpsertFor(copy.id)
-    && !hasActivity('schedule', copy.id, 'create') && copy.revision <= 1) {
-    if (rec.upsertOpId === '') {
+// upsert 侧投递保障收敛（PR #11 五轮 P1 重写）：只负责"确保 upsert 侧已可靠
+// 安排投递"，不再以本地 Activity / revision>1 作为远端成功证据跳过 upsert
+// （Activity 只用于防止重复记账，revision 只用于版本比较，副本存在本身也不行）：
+// - 新状态机记录（upsertOpId 非空，v2+ 落盘）：marker + 确定性 opId 查队 + 在队
+//   upsert 查重三重判据——marker 置位后 op 不在队即已投递（排水管线只在服务端
+//   applied/duplicate 时出队，四轮语义），本地判据自洽，无需远端核验；
+// - 旧版记录（v1 时代落盘，upsertOpId 归一为 ''）：旧路径 UUID op 可能已投递、
+//   也可能在出队/中断中丢失，本地不可判定——只认迁移门远端核验结论
+//   （remoteConfirmed）或在队会投递的 upsert；两者皆无（= 迁移门核验结论为
+//   远端缺失）→ 补齐确定性 upsert，投递保障落定后调用方才可收敛源墓碑。
+// 审计补记（recordActivityIfMissing）与投递保障彻底分开：无论是否补投，审计
+// 缺失即补、已记不重复，不参与投递判定。
+function ensureUpsertDelivered(copy: Schedule, rec: MigrationRecord, actor: string,
+  remoteConfirmed: boolean): void {
+  if (rec.upsertOpId === '') {
+    // 旧版记录：远端已确认存在 → 无需补投；仍有在队会投递的 upsert → 迟早投递；
+    // 否则（远端核验缺失）→ 补齐确定性 upsert（baseRev 0 → newRev 1）
+    if (!remoteConfirmed && !hasQueuedUpsertFor(copy.id)) {
       rec.upsertOpId = 'migup-' + copy.id;
+      SyncStore.enqueue(new OutboxEntry(rec.upsertOpId, copy.id, 'upsert', 0, 1,
+        JSON.stringify(copy), actor, new Date().toISOString(), 'schedule'));
     }
+  } else if (!rec.upsertEnqueued && !hasQueuedOp(rec.upsertOpId) && !hasQueuedUpsertFor(copy.id)) {
+    // 新状态机记录：marker 缺 + 确定性 op 不在队 + 无在队 upsert → ③ 未执行，补齐
     SyncStore.enqueue(new OutboxEntry(rec.upsertOpId, copy.id, 'upsert', 0, 1,
       JSON.stringify(copy), actor, new Date().toISOString(), 'schedule'));
   }
-  recordActivityIfMissing('schedule', copy.id, copy.name, 'create', actor, copy.revision);
   rec.upsertEnqueued = true;
+  recordActivityIfMissing('schedule', copy.id, copy.name, 'create', actor, copy.revision);
 }
 
 // 源 Project 记录删除的幂等收敛（副本在/已完成迁移各恢复分支共用）：
@@ -489,6 +544,15 @@ function ensureSourceDeletion(p: Project, rec: MigrationRecord, actor: string, r
 // 消除旧路径 D 态窗口；任何数据写入之前 started 已落盘（①，调用方完成）。
 function runMigrationSteps(p: Project, rec: MigrationRecord, actor: string, records: MigrationRecord[]): void {
   const now: string = new Date().toISOString();
+  // 五轮 P1 防御：旧版记录（v1 时代落盘，opId 字段缺失归一为 ''）走本路径时先
+  // 补齐确定性 opId 再入队——空 opId 操作无法被服务端幂等去重，也不满足确定性
+  // 迁移 ID 语义；补齐值与 v2+ 落盘记录的生成规则一致
+  if (rec.upsertOpId === '') {
+    rec.upsertOpId = 'migup-' + rec.scheduleId;
+  }
+  if (rec.deleteOpId === '') {
+    rec.deleteOpId = 'migdel-' + p.id;
+  }
   // ② 写副本实体（确定性 ID；直写）
   const copy: Schedule = writeMigratedCopy(p, rec.scheduleId, actor, now);
   checkpoint('scheduleWrite');
@@ -535,9 +599,11 @@ function runMigrationSteps(p: Project, rec: MigrationRecord, actor: string, reco
 
 // 一次性迁移旧式单日日程 → ScheduleStore（PR #11 二轮审查修复②：状态机 v2）。
 // 返回本次迁移/收敛条数（0=无需迁移）。actor：审计与 op 的操作者。
-// confirmedRemote（四轮 P1-2）：迁移门经远端登记表核对后确认"服务端已确认存在"
-// 的 scheduleId 列表——仅对状态机上线前的旧版副本回填分支生效（本地 Activity/
-// revision 不得单独作为远端成功证据）；默认空（直调 = 全部按远端未确认处理）。
+// confirmedRemote（四轮 P1-2，五轮 P1 扩展到旧版 started 记录恢复分支）：迁移门
+// 经远端登记表核对后确认"服务端已确认存在"的 scheduleId 列表——对状态机上线前
+// 的旧版副本回填分支与旧版 started 记录（v1 时代落盘）恢复/主循环分支生效（本地
+// Activity/revision 不得单独作为远端成功证据）；默认空（直调 = 全部按远端未确认
+// 处理——补齐 upsert 的安全方向）。
 // 调用方契约：downSync 成功且迁移前投递完成后调用；迁移 op 由调用方统一投递。
 // 进程在任意持久化边界被杀均安全：恢复凭 marker + 确定性 ID/opId + 队列/审计查重
 // 从缺失步骤续跑，不重复建副本、不丢墓碑、不重复产生 op/审计、不复活用户已删数据。
@@ -576,8 +642,11 @@ export function migrateLegacySchedules(actor: string, confirmedRemote: string[] 
     }
     // 副本在 + 源已失：B 态收敛（upsert 侧缺则补齐）+ D 态防御（旧路径排序下
     // 源实体已删而墓碑未入队——按记录补墓碑，不丢墓碑；旧路径入队后才记审计，
-    // 故"无墓碑且无 delete 审计"才判定墓碑缺失，避免对已投递墓碑重复入队）
-    ensureUpsertDelivered(copy, rec, actor);
+    // 故"无墓碑且无 delete 审计"才判定墓碑缺失，避免对已投递墓碑重复入队）。
+    // 五轮 P1：旧版记录（upsertOpId=''）只认迁移门远端核验结论（remoteConfirmed）
+    // 或在队会投递的 upsert——本地 Activity/revision 不再作为跳过依据；新状态机
+    // 记录走 marker + 确定性 opId 查队判据（与主循环同一套安全判据）。
+    ensureUpsertDelivered(copy, rec, actor, confirmedRemote.indexOf(copy.id) >= 0);
     if (!rec.deleteEnqueued && !hasQueuedDeleteFor(rec.sourceProjectId)
       && !hasActivity('project', rec.sourceProjectId, 'delete')) {
       const baseRev: number = rec.sourceRev > 0 ? rec.sourceRev : 0;
@@ -629,7 +698,9 @@ export function migrateLegacySchedules(actor: string, confirmedRemote: string[] 
         saveMigrationRecords(records);
       }
       if (rec.state === 'started') {
-        ensureUpsertDelivered(copy, rec, actor);
+        // 五轮 P1：恢复判据与恢复扫描一致——旧版记录（upsertOpId=''）只认远端核验
+        // 结论或在队 upsert，本地 Activity/revision 不作为跳过依据
+        ensureUpsertDelivered(copy, rec, actor, confirmedRemote.indexOf(copy.id) >= 0);
         ensureSourceDeletion(p, rec, actor, records);
         rec.state = 'completed';
         rec.completedAt = new Date().toISOString();
