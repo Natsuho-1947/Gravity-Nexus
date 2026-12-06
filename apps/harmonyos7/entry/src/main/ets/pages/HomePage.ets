@@ -1,7 +1,8 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, formatDate, formatShort, parseDate } from '../model/Project';
+import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
+import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -16,7 +17,7 @@ export struct HomePage {
   @State statusTime: string = '';
   @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
   @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
-  @State overdueProjects: Project[] = []; // Issue #4：超时项目——已过截止但未点完成
+  @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
@@ -35,7 +36,8 @@ export struct HomePage {
     ProjectStore.ensureSeeded();
     const today: string = formatDate(new Date());
     // Issue #4：已完成的不再进首页任何列表（只在项目栏(已完成)分组可见）
-    const visible: Project[] = ProjectStore.load().filter((p: Project) => !p.hidden && !p.done);
+    // Issue #7 v8 阶段三：合并读——ScheduleStore 日程映射为伪 Project 一并参与
+    const visible: Project[] = loadProjectsAndSchedules().filter((p: Project) => !p.hidden && !p.done);
     this.todayProjects = visible.filter((p: Project) => p.startDate <= today && p.endDate >= today);
     this.openProjects = visible.filter((p: Project) => p.endDate >= today);
     // 无截止日期（''）不算超时——与 checkOverdue 排空 endDate 的语义一致（GPT 终审 R4）
@@ -128,6 +130,17 @@ export struct HomePage {
     }
   }
 
+  // 日程/项目角标：单日=日程（金色），跨天=项目
+  @Builder
+  typeBadge(p: Project) {
+    Text(isSchedule(p) ? '日程' : '项目')
+      .fontSize(9)
+      .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+      .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+      .borderRadius(6)
+      .backgroundColor($r('app.color.gnx_glass_border'))
+  }
+
   // 行程条目：色点 + 名称 + 起止日期
   @Builder
   scheduleRow(p: Project) {
@@ -140,7 +153,8 @@ export struct HomePage {
         .layoutWeight(1)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
+      this.typeBadge(p)
+      Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
         .fontSize(12)
         .fontColor($r('app.color.gnx_text_tertiary'))
     }
@@ -236,6 +250,7 @@ export struct HomePage {
                 .layoutWeight(1)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+              this.typeBadge(p)
               Text(p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始')
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_text_tertiary'))
@@ -245,7 +260,11 @@ export struct HomePage {
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color)
+            .onClick(() => {
+              // 条目级分流：日程 → 日程页，项目 → 项目页
+              this.onOpenTab(isSchedule(p) ? 14 : 3);
+            })
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.openProjects.length > 4) {
             Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
               .fontSize(11)
@@ -257,9 +276,6 @@ export struct HomePage {
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .onClick(() => {
-        this.onOpenTab(3);
-      })
     }
   }
 
@@ -269,7 +285,7 @@ export struct HomePage {
     return Math.floor(diff / 86400000);
   }
 
-  // Issue #4：超时项目卡——到期没点完成的项目集中提示，点开跳项目页处理
+  // Issue #4：超时项卡——到期没点完成的条目（日程/项目）集中提示，点开跳对应页处理
   @Builder
   overdueCard() {
     if (this.overdueProjects.length > 0) {
@@ -279,7 +295,7 @@ export struct HomePage {
             SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
               .fontSize(22)
               .fontColor([$r('app.color.gnx_error')])
-            Text('超时项目')
+            Text('超时项')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_text_primary'))
@@ -300,6 +316,7 @@ export struct HomePage {
                 .layoutWeight(1)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+              this.typeBadge(p)
               Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_error'))
@@ -309,9 +326,13 @@ export struct HomePage {
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate + '-' + p.color)
+            .onClick(() => {
+              // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
+              this.onOpenTab(isSchedule(p) ? 14 : 3);
+            })
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.overdueProjects.length > 4) {
-            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项目未展示')
+            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
               .fontSize(11)
               .fontColor($r('app.color.gnx_text_tertiary'))
               .width('100%')
@@ -320,9 +341,6 @@ export struct HomePage {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .onClick(() => {
-          this.onOpenTab(3);
-        })
       }
     }
   }

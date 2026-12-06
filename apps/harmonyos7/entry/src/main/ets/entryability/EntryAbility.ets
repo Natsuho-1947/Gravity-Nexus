@@ -2,7 +2,9 @@ import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.Ab
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { ProjectStore } from '../model/Project';
+import { ScheduleStore } from '../model/Schedule';
 import { SyncStore } from '../model/Sync';
+import { SyncSchema } from '../model/SyncSchema';
 import { ReliableStore } from '../model/ReliableStore';
 
 const DOMAIN = 0x0000;
@@ -13,8 +15,15 @@ export default class EntryAbility extends UIAbility {
     // legacy persistProp 先读旧 persistent_storage，随后 ReliableStore 以 gnx_store.json
     // 为权威覆盖/迁移（写穿透 + fsync，进程被杀/设备重启不丢数据）。
     ProjectStore.initPersistence();
+    ScheduleStore.initPersistence();
     SyncStore.init();
     ReliableStore.init(this.context);
+    // Issue #7（Schedule v8 §1）：Schema 三分支——升级走两键批量原子提交
+    // （gnx_sync_schema + registryRev=-1，一次落盘）；本地 Schema 高于客户端版本时
+    // 暂停同步、禁止自动降级（本地数据读写不受影响）。升级批量写入失败时异常上抛，
+    // 启动中止，下次启动重试（状态一致，无两键只提交其一的中间态）。
+    const syncAllowed: boolean = SyncSchema.checkOnLaunch();
+    AppStorage.setOrCreate<boolean>('gnx_sync_suspended', !syncAllowed);
     // Issue #4：启动即巡检超时——应用关闭期间跨过截止日的项目在此补记系统事件
     ProjectStore.checkOverdue();
     try {

@@ -1,5 +1,6 @@
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
+import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 
 class WeekRow {
   days: number[] = [];
@@ -177,7 +178,7 @@ export struct CalendarPage {
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
     const now: Date = new Date();
@@ -468,21 +469,27 @@ export struct CalendarPage {
         } else {
           Scroll() {
             Column({ space: 12 }) {
-              ForEach(this.dayProjects(), (p: Project) => {
-                Row({ space: 10 }) {
-                  Circle({ width: 10, height: 10 })
-                    .fill(p.color)
-                    .margin({ top: 3 })
-                  Column({ space: 4 }) {
-                    Row({ space: 6 }) {
-                      Text(p.name)
-                        .fontSize(13)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor($r('app.color.gnx_text_primary'))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                      if (p.byAgent) {
+                ForEach(this.dayProjects(), (p: Project) => {
+                  Row({ space: 10 }) {
+                    Circle({ width: 10, height: 10 })
+                      .fill(p.color)
+                      .margin({ top: 3 })
+                    Column({ space: 4 }) {
+                      Row({ space: 6 }) {
+                        Text(p.name)
+                          .fontSize(13)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor($r('app.color.gnx_text_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+                        Text(isSchedule(p) ? '日程' : '项目')
+                          .fontSize(8)
+                          .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+                          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                          .borderRadius(6)
+                          .backgroundColor($r('app.color.gnx_glass_border'))
+                        if (p.byAgent) {
                         Text('Agent')
                           .fontSize(8)
                           .fontColor($r('app.color.gnx_accent'))
@@ -623,7 +630,7 @@ export struct CalendarPage {
   // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计）
   private mutateProject(id: string, mutate: (p: Project) => void): void {
     ProjectStore.updateOne(id, 'user', mutate);
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   private changeProjectColor(id: string, color: string): void {
@@ -649,7 +656,11 @@ export struct CalendarPage {
       onDateAccept: (value: Date) => {
         const s: string = formatDate(value);
         this.mutateProject(p.id, (t: Project) => {
-          if (isStart) {
+          if (isSchedule(t)) {
+            // 日程：单日属性，改期起止同设
+            t.startDate = s;
+            t.endDate = s;
+          } else if (isStart) {
             t.startDate = s;
             if (t.endDate < s) {
               t.endDate = s;
@@ -670,7 +681,7 @@ export struct CalendarPage {
       this.questExpandedId = '';
     }
     ProjectStore.deleteOne(id, 'user');
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   // 删除前二次确认，防止误删
@@ -782,7 +793,7 @@ export struct CalendarPage {
     }
     this.deselectAll();
     this.questExpandedId = '';
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   private batchRemove(): void {
@@ -794,7 +805,7 @@ export struct CalendarPage {
       ProjectStore.deleteOne(id, 'user');
     }
     this.deselectAll();
-    this.projects = ProjectStore.load();
+    this.projects = loadProjectsAndSchedules();
   }
 
   // 批量删除前二次确认
@@ -909,7 +920,7 @@ export struct CalendarPage {
           }))
 
         Row({ space: 8 }) {
-          Text('开始')
+          Text(isSchedule(p) ? '日期' : '开始')
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_secondary'))
           Row() {
@@ -923,20 +934,22 @@ export struct CalendarPage {
           .borderRadius(14)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .onClick(() => this.pickProjectDate(p, true))
-          Text('截止')
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_secondary'))
-          Row() {
-            Text(formatShort(p.endDate))
+          if (!isSchedule(p)) {
+            Text('截止')
               .fontSize(10)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor($r('app.color.gnx_text_secondary'))
+            Row() {
+              Text(formatShort(p.endDate))
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.pickProjectDate(p, false))
           }
-          .padding({ left: 10, right: 10 })
-          .height(28)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickProjectDate(p, false))
         }
         .width('100%')
 
@@ -1077,7 +1090,7 @@ export struct CalendarPage {
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
             .onClick(() => {
               this.markDone(p.id);
-              this.projects = ProjectStore.load();
+              this.projects = loadProjectsAndSchedules();
             })
           }
           Row({ space: 4 }) {
@@ -1102,7 +1115,7 @@ export struct CalendarPage {
       .borderRadius(10)
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
     } else {
-      // 紧凑态：复选框 + 色点 + 名称 + 日期
+      // 紧凑态：复选框 + 色点 + 名称 + 日程/项目角标 + 日期
       Row({ space: 8 }) {
         this.selectBox(p)
         Circle({ width: 8, height: 8 })
@@ -1113,7 +1126,13 @@ export struct CalendarPage {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+        Text(isSchedule(p) ? '日程' : '项目')
+          .fontSize(8)
+          .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+          .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+          .borderRadius(6)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+        Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
           .fontSize(9)
           .fontColor($r('app.color.gnx_text_tertiary'))
         if (p.ccSent.length > 0) {

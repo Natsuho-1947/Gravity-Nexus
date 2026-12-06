@@ -6,25 +6,34 @@
  * 实体版本号自增、写入持久化 Outbox、追加审计事件，离线可用、联网后补投递。
  */
 
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
-import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
+import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
+import { SyncSchema } from './SyncSchema';
+
+const DOMAIN = 0x0000;
+const TAG = 'GNX';
 
 // D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
+// Issue #7 v8：操作携带 entityType（'project' | 'schedule'），服务端 ② 解析、
+// ⑤ 类型守卫、⑥b 载荷一致性校验均依赖该字段；缺失按 'project'（旧客户端兼容）
 class SyncOp {
   opId: string;
   entityId: string;
   opType: string; // 'upsert' | 'delete'
+  entityType: string; // 'project' | 'schedule'
   baseRev: number;
   newRev: number;
   actor: string;
   payload: Project | null; // delete 时为 null
 
-  constructor(opId: string, entityId: string, opType: string, baseRev: number,
+  constructor(opId: string, entityId: string, opType: string, entityType: string, baseRev: number,
     newRev: number, actor: string, payload: Project | null) {
     this.opId = opId;
     this.entityId = entityId;
     this.opType = opType;
+    this.entityType = entityType;
     this.baseRev = baseRev;
     this.newRev = newRev;
     this.actor = actor;
@@ -44,6 +53,38 @@ class OpsRequest {
 
 export const PRESET_COLORS: string[] =
   ['#B8860B', '#007AFF', '#34C759', '#FF9500', '#FF3B30', '#AF52DE', '#5856D6', '#8E8E93'];
+
+// PR #11 三轮 P1-1：迁移前对账结果。Promise settle ≠ 投递成功——drainOutbox 在
+// 网络失败（catch 兜底）与服务端 conflict（正常分类处理）时都会 settle，
+// 迁移门必须凭显式结果判定，不得把 settle 等同于对账完成。
+// PR #11 四轮 P1-1：对账成功只接受 applied/duplicate；服务端 invalid（协议拒绝）
+// 不得算成功——新增 REJECTED 区分协议拒绝与网络失败（NETWORK_FAILURE）。
+export enum ReconcileResult {
+  RECONCILED = 'RECONCILED', // 所有相关旧 Project 操作已成功投递并完成对账
+  NETWORK_FAILURE = 'NETWORK_FAILURE', // 网络或服务端请求失败（条目留队，迁移必须推迟）
+  REJECTED = 'REJECTED', // 服务端按协议拒绝（invalid）：操作隔离保留、迁移必须推迟（与网络失败区分）
+  CONFLICT = 'CONFLICT', // 存在服务端 conflict（未解决冲突，迁移必须推迟）
+  PENDING_OPS = 'PENDING_OPS', // 仍存在未处理的旧 Project Outbox 操作（迁移必须推迟）
+  SUSPENDED = 'SUSPENDED' // 同步暂停（Index 启动链已提前拦截，此为防御值）
+}
+
+// PR #11 四轮 P1-1：一次批量投递的显式结果（drainOutboxEx 承载，join 语义下在途
+// 批次的所有等待方拿到同一结果）。requestSucceeded=false 仅指网络/服务端请求失败
+// （条目留队重试）；invalidOpIds 非空 = 服务端按协议拒绝过操作（条目已隔离保留，
+// 对账不得视为成功）。
+export class DrainBatchResult {
+  requestSucceeded: boolean = false;
+  invalidOpIds: string[] = [];
+}
+
+// PR #11 三轮 P1-1 测试钩子：注入 /agent/tasks/ops 提交实现（仅 ohosTest 用；
+// 生产恒 null，走 AgentClient 真实网络请求）。签名与 AgentClient.submitOps 一致，
+// 使迁移对账门测试可在无网络环境覆盖：网络失败 / 服务端 conflict /
+// 响应缺结果（残留待处理）/ 全部成功对账 四条路径——测试走真实投递管线
+// （组包/出队/冲突登记），非模拟最终状态。
+export class DrainSubmitHook {
+  static impl: ((payloadJson: string) => Promise<OpsResponse>) | null = null;
+}
 
 export class Project {
   id: string = '';
@@ -108,11 +149,27 @@ export function ccSentLabel(p: Project): string {
   return p.ccSent.join('、');
 }
 
+// 日程 vs 项目：起止同日（且有起日）即为单日日程，其余（跨天/无日期）为项目
+// 过渡态（Issue #7 阶段三前）：恢复 PR #8 已验证的 UI 分离体验；底层 v8 独立实体
+// 上线后由 Schedule.entityType 判定取代本派生分类
+export function isSchedule(p: Project): boolean {
+  return p.startDate !== '' && p.startDate === p.endDate;
+}
+
 export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
+  // 在途投递批次的 promise（DrainBatchResult：requestSucceeded=批次请求成功完成
+  // 响应处理，false=网络/服务端请求失败，条目留队；invalidOpIds=服务端按协议
+  // 拒绝的 opId 列表，条目隔离保留）。drainOutbox 在"已在投递中"被再次调用时
+  // 返回它（join）而非立即 resolve——调用方可凭返回值区分两种语义：
+  // "投递已完成"（await 该 promise settle，如 Index 迁移链：先等迁移前旧操作
+  // 完成有效对账再启动迁移）与"投递已发起"（内部触发点 createOne/updateOne/
+  // deleteOne 拿到即继续，不等网络）。失败也 settle（catch 兜底），未完成操作
+  // 留队，不错误出队。
+  private static drainingResultPromise: Promise<DrainBatchResult> = Promise.resolve(ProjectStore.resolvedBatch());
 
   static initPersistence(): void {
     // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
@@ -231,7 +288,7 @@ export class ProjectStore {
       if (changed.length === 0) {
         return;
       }
-      const conflict: ConflictItem | null = SyncStore.conflictFor(id);
+      const conflict: ConflictItem | null = SyncStore.conflictFor('project', id);
       let baseRev: number = p.revision;
       if (conflict !== null) {
         baseRev = ProjectStore.remoteRevOf(conflict);
@@ -243,8 +300,8 @@ export class ProjectStore {
       ProjectStore.enqueueOp(p, 'upsert', baseRev, p.revision, actor);
       ProjectStore.recordEvent(actor, 'update', p, changed);
       if (conflict !== null) {
-        SyncStore.removeConflictedEntriesFor(id);
-        SyncStore.removeConflict(id);
+        SyncStore.removeConflictedEntriesFor('project', id);
+        SyncStore.removeConflict('project', id);
       }
       ProjectStore.drainOutbox();
       // 运行期改截止日期/完成态 → 立即巡检：改到过去当场记 overdue 事件，
@@ -269,7 +326,7 @@ export class ProjectStore {
     if (target === undefined) {
       return;
     }
-    const conflict: ConflictItem | null = SyncStore.conflictFor(id);
+    const conflict: ConflictItem | null = SyncStore.conflictFor('project', id);
     let baseRev: number = target.revision;
     if (conflict !== null) {
       baseRev = ProjectStore.remoteRevOf(conflict);
@@ -278,8 +335,8 @@ export class ProjectStore {
     ProjectStore.enqueueOp(target, 'delete', baseRev, baseRev + 1, actor);
     ProjectStore.recordEvent(actor, 'delete', target, []);
     if (conflict !== null) {
-      SyncStore.removeConflictedEntriesFor(id);
-      SyncStore.removeConflict(id);
+      SyncStore.removeConflictedEntriesFor('project', id);
+      SyncStore.removeConflict('project', id);
     }
     ProjectStore.drainOutbox();
   }
@@ -313,73 +370,207 @@ export class ProjectStore {
   // 投递：把未冲突的 Outbox 条目按 task-sync v0.3 批量提交（POST /agent/tasks/ops）。
   // applied/duplicate/invalid → 出队（invalid 属协议错误，重投无意义，丢弃防毒丸）；
   // conflict → 标记冲突态隔离在队列中，等第③步冲突 UI 解决；网络失败静默留队下次再试。
-  static drainOutbox(): void {
+  // PR #11 审查修复：同步暂停（Schema 高于客户端）时统一在此外口拦截——
+  // 不发上行、不推进 registryRev，条目留队待恢复后投递（本地读写不受影响）。
+  // 对外语义（PR #11 二轮/三轮）：Promise settle ≠ 投递成功——settle 只代表
+  // "批次已处理完"（成败、冲突由队列条目与冲突列表承载）；迁移链需要的
+  // "投递成功"判定由 reconcileBeforeMigration 的显式结果给出。
+  static drainOutbox(): Promise<void> {
+    return ProjectStore.drainOutboxEx().then(() => {});
+  }
+
+  // 批量投递的实现与状态承载（PR #11 三轮 P1-1 由 drainOutbox 拆出；四轮 P1-1
+  // 返回值升级为 DrainBatchResult）：
+  // - requestSucceeded=true=批次请求成功完成响应处理（含 conflict 分类登记与
+  //   invalid 隔离，不代表无冲突/无拒绝——由 invalidOpIds 与冲突列表承载）；
+  // - requestSucceeded=false=网络/服务端请求失败（条目留队，下次再试）；
+  // - invalidOpIds=服务端按协议拒绝（invalid 或未知状态）的 opId——条目隔离保留
+  //   在队列（markRejected，drain 跳过、payload 不丢），对账不得视为成功；
+  // 暂停/空队返回 requestSucceeded=true 且无拒绝。在途批次再次调用返回同一
+  // promise（join）；测试经 DrainSubmitHook 注入实现。
+  private static drainOutboxEx(): Promise<DrainBatchResult> {
+    if (SyncSchema.syncSuspended()) {
+      return Promise.resolve(ProjectStore.resolvedBatch());
+    }
     if (ProjectStore.draining) {
-      return;
+      // 已有在途批次：等待它 settle（join），不另起一批、也不立即返回
+      return ProjectStore.drainingResultPromise;
     }
     const pending: OutboxEntry[] = SyncStore.pendingOutbox();
     if (pending.length === 0) {
-      return;
+      return Promise.resolve(ProjectStore.resolvedBatch());
     }
     ProjectStore.draining = true;
     const ops: SyncOp[] = [];
     for (const e of pending) {
       const payload: Project | null = e.opType === 'upsert' ? JSON.parse(e.payload) as Project : null;
-      ops.push(new SyncOp(e.opId, e.entityId, e.opType, e.baseRev, e.newRev, e.actor, payload));
+      ops.push(new SyncOp(e.opId, e.entityId, e.opType, entityResolved(e.entityType),
+        e.baseRev, e.newRev, e.actor, payload));
     }
     const request: OpsRequest = new OpsRequest(SyncStore.deviceId(), ops);
-    AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
+    let responsePromise: Promise<OpsResponse>;
+    if (DrainSubmitHook.impl !== null) {
+      responsePromise = DrainSubmitHook.impl(JSON.stringify(request));
+    } else {
+      responsePromise = AgentClient.submitOps(JSON.stringify(request));
+    }
+    ProjectStore.drainingResultPromise = responsePromise.then((resp: OpsResponse) => {
       ProjectStore.draining = false;
       const results = resp.results instanceof Array ? resp.results : [];
       const done: string[] = [];
       const conflicts: string[] = [];
+      const invalid: string[] = [];
       for (const r of results) {
         if (r.status === 'conflict') {
           conflicts.push(r.opId);
           // D-021③：捕获冲突双方快照供冲突 UI 呈现（本地=该操作的 payload；delete 冲突则本地为空）
+          // Issue #7 v8 §7：冲突按 (entityType, entityId) 复合键登记，类型取自队列条目
           let localSnap: string = '';
+          let entryType: string = 'project';
           for (const e of pending) {
             if (e.opId === r.opId) {
               localSnap = e.opType === 'upsert' ? e.payload : '';
+              entryType = entityResolved(e.entityType);
               break;
             }
           }
           const remoteSnap: string = r.currentRecord !== null && r.currentRecord !== undefined
             ? JSON.stringify(r.currentRecord) : '';
           SyncStore.addOrReplaceConflict(new ConflictItem(r.entityId, 'edit', localSnap, remoteSnap,
-            new Date().toISOString()));
-        } else {
+            new Date().toISOString(), entryType));
+        } else if (r.status === 'applied' || r.status === 'duplicate') {
+          // PR #11 四轮 P1-1：对账成功只接受 applied / duplicate
           done.push(r.opId);
+        } else {
+          // PR #11 四轮 P1-1：invalid（协议拒绝）及一切未知状态——不得当成功出队：
+          // 隔离保留（诊断与恢复信息不丢）+ hilog 诊断，迁移门经结果感知拒绝
+          invalid.push(r.opId);
         }
       }
       SyncStore.removeDelivered(done);
       SyncStore.markConflicted(conflicts);
+      SyncStore.markRejected(invalid);
+      for (const opId of invalid) {
+        for (const e of pending) {
+          if (e.opId === opId) {
+            hilog.warn(DOMAIN, TAG,
+              'op rejected by server, quarantined in outbox: opId=%{public}s entityId=%{public}s opType=%{public}s entityType=%{public}s baseRev=%{public}d newRev=%{public}d',
+              opId, e.entityId, e.opType, entityResolved(e.entityType), e.baseRev, e.newRev);
+            break;
+          }
+        }
+      }
       if (resp.registryRev > 0) {
         SyncStore.setLastSeenRegistryRev(resp.registryRev);
       }
+      const batchResult: DrainBatchResult = new DrainBatchResult();
+      batchResult.requestSucceeded = true;
+      batchResult.invalidOpIds = invalid;
+      return batchResult;
     }).catch(() => {
       ProjectStore.draining = false;
+      return ProjectStore.failedBatch();
     });
+    return ProjectStore.drainingResultPromise;
+  }
+
+  // 四轮 P1-1：批次结果的两种平凡值（暂停/空队=成功无拒绝；网络失败=请求未成功）
+  private static resolvedBatch(): DrainBatchResult {
+    const r: DrainBatchResult = new DrainBatchResult();
+    r.requestSucceeded = true;
+    return r;
+  }
+
+  private static failedBatch(): DrainBatchResult {
+    return new DrainBatchResult();
+  }
+
+  // PR #11 三轮 P1-1：迁移前有效对账门。与 drainOutbox"settle 即返回"不同，
+  // 显式区分对账未完成的情形（NETWORK_FAILURE / REJECTED / CONFLICT /
+  // PENDING_OPS，及防御值 SUSPENDED），调用方（启动迁移链）必须凭 RECONCILED
+  // 才能执行迁移，其余一律推迟本轮迁移——不丢弃 Outbox、不删除本地 Project、
+  // 不改用户已有数据（迁移幂等，下次启动自然重试）；普通离线编辑与 Outbox
+  // 重试行为不受影响（本门只在启动迁移链上判定，不拦截普通投递入口）。
+  // 四轮 P1-1：服务端 invalid（协议拒绝）不得当成功——批次结果含拒绝 op 时
+  // 返回 REJECTED（与网络失败区分：拒绝条目已隔离保留，重试无意义，但迁移
+  // 必须推迟，防止"操作被拒绝后迁移删源导致用户修改丢失"）。
+  static reconcileBeforeMigration(): Promise<ReconcileResult> {
+    if (SyncSchema.syncSuspended()) {
+      return Promise.resolve(ReconcileResult.SUSPENDED);
+    }
+    return ProjectStore.drainOutboxEx().then((result: DrainBatchResult) => {
+      if (!result.requestSucceeded) {
+        return ReconcileResult.NETWORK_FAILURE;
+      }
+      if (result.invalidOpIds.length > 0) {
+        return ReconcileResult.REJECTED;
+      }
+      return ProjectStore.assessReconciliation();
+    });
+  }
+
+  // 对账评估（批次请求成功后）：冲突列表非空或存在冲突态 Project 条目 → CONFLICT；
+  // 存在被服务端拒绝（invalid）的隔离条目 → REJECTED（四轮 P1-1：任意实体类型——
+  // 协议拒绝无用户解决路径，留下即代表客户端与服务端契约不一致，迁移必须推迟，
+  // 下次启动经本扫描重新感知，防止"操作曾被拒绝而迁移门失忆"）；
+  // 仍有待投递旧 Project 操作（如服务端响应缺结果残留）→ PENDING_OPS；否则 RECONCILED。
+  // 日程类型操作不阻断迁移（迁移只涉及 Project 源记录与新建副本）；冲突列表含
+  // 任意实体类型——未解决冲突一律等用户处理，迁移推迟。
+  static assessReconciliation(): ReconcileResult {
+    if (SyncStore.hasConflicts()) {
+      return ReconcileResult.CONFLICT;
+    }
+    for (const e of SyncStore.outbox()) {
+      if (e.conflicted && entityResolved(e.entityType) === 'project') {
+        return ReconcileResult.CONFLICT;
+      }
+    }
+    for (const e of SyncStore.outbox()) {
+      if (e.rejected) {
+        return ReconcileResult.REJECTED;
+      }
+    }
+    for (const e of SyncStore.pendingOutbox()) {
+      if (entityResolved(e.entityType) === 'project') {
+        return ReconcileResult.PENDING_OPS;
+      }
+    }
+    return ReconcileResult.RECONCILED;
   }
 
   // D-021②：下行同步——拉取远端登记表，按契约第 7 节合并：
   // 未知且非墓碑 → 导入；远端 revision 更高且本地无待投递操作 → 采纳远端；
   // 墓碑与有 pending 操作的实体跳过（墓碑留待第③步冲突 UI 呈现）。registryRev 未变则跳过。
-  static downSync(): void {
-    AgentClient.fetchRegistry().then((reg: TaskRegistryPayload) => {
+  // PR #11 审查修复①：同步暂停（Schema 高于客户端）时统一在此入口拦截——不拉取、
+  // 不导入、不推进 registryRev。修复④：只处理 entityResolved 解析为 'project' 的记录，
+  // schedule 与未知类型（未来实体）一律跳过隔离——当前客户端不认识的数据不得被
+  // fromRemote 误导入为无日期 Project，留在登记表等支持它的客户端版本处理。
+  // 返回 Promise：网络/服务端失败时 reject（与 drainOutbox 的尽力而为不同）——
+  // Index 迁移链依赖该信号：下行失败 = 远端状态未知 = 本轮不迁移（推迟到下次联网启动）。
+  static downSync(): Promise<void> {
+    if (SyncSchema.syncSuspended()) {
+      return Promise.resolve();
+    }
+    return AgentClient.fetchRegistry().then((reg: TaskRegistryPayload) => {
       if (reg.registryRev === SyncStore.lastSeenRegistryRev()) {
         return;
       }
       const list: Project[] = ProjectStore.load();
       const pendingEntities: string[] = [];
       for (const e of SyncStore.pendingOutbox()) {
-        if (pendingEntities.indexOf(e.entityId) < 0) {
+        if (entityResolved(e.entityType) === 'project' && pendingEntities.indexOf(e.entityId) < 0) {
           pendingEntities.push(e.entityId);
         }
       }
       let changed: boolean = false;
       const remotes = reg.tasks instanceof Array ? reg.tasks : [];
       for (const r of remotes) {
+        // Issue #7 v8：schedule 记录不归 ProjectStore 处理（阶段二 ScheduleStore 自有
+        // downSync 前，项目侧忽略之）；PR #11 修复④：未知非空类型同样隔离，
+        // 只有解析为 'project' 的记录走导入/采纳/删除冲突路径
+        if (entityResolved(r.entityType) !== 'project') {
+          continue;
+        }
         let local: Project | undefined = undefined;
         for (const p of list) {
           if (p.id === r.id) {
@@ -390,7 +581,7 @@ export class ProjectStore {
         if (r.deleted) {
           // D-021③：远端墓碑 + 本地记录仍在 + 无在途操作 → 删除冲突，交冲突 UI 裁决
           // （有自己的删除在途时不算冲突，投递路径会正常处理）
-          if (local !== undefined && !SyncStore.hasOutboxFor(r.id)) {
+          if (local !== undefined && !SyncStore.hasOutboxFor('project', r.id)) {
             SyncStore.addOrReplaceConflict(new ConflictItem(r.id, 'delete', JSON.stringify(local),
               JSON.stringify(r), new Date().toISOString()));
           }
@@ -422,14 +613,13 @@ export class ProjectStore {
         ProjectStore.checkOverdue();
       }
       SyncStore.setLastSeenRegistryRev(reg.registryRev);
-    }).catch(() => {
     });
   }
 
   // D-021③：解决冲突——保留本地。本地版本基于远端 revision rebase 后重放：
   // 本地记录存在 → upsert 重放；本地已删除 → 删除意图保留，重放删除。
   static resolveKeepLocal(entityId: string): void {
-    const conflict: ConflictItem | null = SyncStore.conflictFor(entityId);
+    const conflict: ConflictItem | null = SyncStore.conflictFor('project', entityId);
     if (conflict === null) {
       return;
     }
@@ -452,15 +642,15 @@ export class ProjectStore {
     } else {
       ProjectStore.enqueueDeleteOp(entityId, remoteRev, remoteRev + 1, 'user');
     }
-    SyncStore.removeConflictedEntriesFor(entityId);
-    SyncStore.removeConflict(entityId);
+    SyncStore.removeConflictedEntriesFor('project', entityId);
+    SyncStore.removeConflict('project', entityId);
     ProjectStore.drainOutbox();
   }
 
   // D-021③：解决冲突——采用远端。远端删除 → 本地同步删除（远端即权威，无需再发操作）；
   // 远端有记录 → 覆盖本地（存在则替换字段，不存在则导入）。旧冲突与隔离条目清除。
   static resolveTakeRemote(entityId: string): void {
-    const conflict: ConflictItem | null = SyncStore.conflictFor(entityId);
+    const conflict: ConflictItem | null = SyncStore.conflictFor('project', entityId);
     if (conflict === null) {
       return;
     }
@@ -491,8 +681,8 @@ export class ProjectStore {
       ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
       ProjectStore.recordEvent(remote.origin !== '' ? remote.origin : 'agent', 'create', imported, []);
     }
-    SyncStore.removeConflictedEntriesFor(entityId);
-    SyncStore.removeConflict(entityId);
+    SyncStore.removeConflictedEntriesFor('project', entityId);
+    SyncStore.removeConflict('project', entityId);
     // 采纳远端可能改截止日期/完成态 → 立即巡检
     ProjectStore.checkOverdue();
   }

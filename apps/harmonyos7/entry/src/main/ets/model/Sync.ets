@@ -13,6 +13,7 @@ import { ReliableStore } from './ReliableStore';
 export class OutboxEntry {
   opId: string = ''; // UUID，投递幂等键
   entityId: string = '';
+  entityType: string = 'project'; // Issue #7 v8：实体类型（'project' | 'schedule'）；升级前遗留队列条目 JSON 反序列化后可能缺失，消费点一律经 entityResolved() 归一
   opType: string = ''; // 'upsert' | 'delete'
   baseRev: number = 0;
   newRev: number = 0;
@@ -20,11 +21,13 @@ export class OutboxEntry {
   actor: string = ''; // 'user' | 'agent' | 'system'
   createdAt: string = '';
   conflicted: boolean = false; // D-021②：服务端判冲突后置位，drain 跳过，待③冲突 UI 解决
+  rejected: boolean = false; // PR #11 四轮 P1-1：服务端判 invalid（协议拒绝）后置位，drain 跳过，条目保留供诊断/恢复，不得静默丢弃
 
   constructor(opId: string, entityId: string, opType: string, baseRev: number,
-    newRev: number, payload: string, actor: string, createdAt: string) {
+    newRev: number, payload: string, actor: string, createdAt: string, entityType: string = 'project') {
     this.opId = opId;
     this.entityId = entityId;
+    this.entityType = entityType;
     this.opType = opType;
     this.baseRev = baseRev;
     this.newRev = newRev;
@@ -32,6 +35,17 @@ export class OutboxEntry {
     this.actor = actor;
     this.createdAt = createdAt;
   }
+}
+
+// 实体类型归一（PR #11 审查修复）：JSON 反序列化的旧条目缺失 entityType
+// （undefined/''）时按 'project' 解释（与登记表下行 resolveEntityType 规则镜像，
+// 缺失≠未知）；已知类型原样返回；未知非空类型保留原值——由调用方隔离，
+// 不得落入 Project/Schedule 的普通写入路径（未来实体类型不被当前客户端误写）
+export function entityResolved(raw: string | undefined): string {
+  if (!raw) {
+    return 'project';
+  }
+  return raw;
 }
 
 export class ActivityEvent {
@@ -91,13 +105,16 @@ export class ExportMetaLine {
 // localJson/remoteJson 为冲突双方快照，用户四选一后消除。
 export class ConflictItem {
   entityId: string = '';
+  entityType: string = 'project'; // Issue #7 v8 §7：复合键之一（'project' | 'schedule'），旧记录缺失按 'project' 解释
   kind: string = ''; // 'edit' | 'delete'
   localJson: string = ''; // 冲突时的本地快照
   remoteJson: string = ''; // 远端 currentRecord / 墓碑快照
   createdAt: string = '';
 
-  constructor(entityId: string, kind: string, localJson: string, remoteJson: string, createdAt: string) {
+  constructor(entityId: string, kind: string, localJson: string, remoteJson: string, createdAt: string,
+    entityType: string = 'project') {
     this.entityId = entityId;
+    this.entityType = entityType;
     this.kind = kind;
     this.localJson = localJson;
     this.remoteJson = remoteJson;
@@ -175,9 +192,10 @@ export class SyncStore {
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
-  // D-021②：待投递 = 未标记冲突的条目
+  // D-021②：待投递 = 未标记冲突、未被判 invalid 拒绝（PR #11 四轮 P1-1：拒绝条目
+  // 隔离在队列防重投卡死，但保留 payload 供诊断与恢复，迁移门可感知）
   static pendingOutbox(): OutboxEntry[] {
-    return SyncStore.outbox().filter((e: OutboxEntry) => !e.conflicted);
+    return SyncStore.outbox().filter((e: OutboxEntry) => !e.conflicted && !e.rejected);
   }
 
   // D-021②：按 opId 把条目标记为冲突态（保留在队列中，drain 跳过，等冲突解决流程）
@@ -189,6 +207,22 @@ export class SyncStore {
     for (const entry of list) {
       if (opIds.indexOf(entry.opId) >= 0) {
         entry.conflicted = true;
+      }
+    }
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  // PR #11 四轮 P1-1：按 opId 把条目标记为协议拒绝态（invalid）——与冲突隔离镜像：
+  // 保留在队列（payload/审计信息不丢，不做静默丢弃），drain 永久跳过（服务端已按
+  // 协议拒绝，重投无意义），迁移门经 rejected 标记感知"曾被拒绝"（下次启动重新检查）
+  static markRejected(opIds: string[]): void {
+    if (opIds.length === 0) {
+      return;
+    }
+    const list: OutboxEntry[] = SyncStore.outbox();
+    for (const entry of list) {
+      if (opIds.indexOf(entry.opId) >= 0) {
+        entry.rejected = true;
       }
     }
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
@@ -213,41 +247,57 @@ export class SyncStore {
     return JSON.parse(text) as ConflictItem[];
   }
 
-  // 同实体去重：新冲突覆盖旧记录，避免重复投递/重复下行时列表膨胀
+  // 同实体去重（PR #11 审查修复：按 (entityType, entityId) 复合键）：
+  // 新冲突只覆盖同类型同 ID 的旧记录，不同实体类型即使 entityId 相同也各自保留，
+  // 避免项目/日程冲突互相挤掉；旧记录缺失 entityType 按 'project' 解释（兼容规则不变）
   static addOrReplaceConflict(item: ConflictItem): void {
-    const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== item.entityId);
+    const itemType: string = entityResolved(item.entityType);
+    const list: ConflictItem[] = SyncStore.conflicts()
+      .filter((c: ConflictItem) => !(entityResolved(c.entityType) === itemType && c.entityId === item.entityId));
     list.push(item);
     ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
-  static removeConflict(entityId: string): void {
-    const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== entityId);
+  static removeConflict(entityType: string, entityId: string): void {
+    const type: string = entityResolved(entityType);
+    const list: ConflictItem[] = SyncStore.conflicts()
+      .filter((c: ConflictItem) => !(entityResolved(c.entityType) === type && c.entityId === entityId));
     ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
-  static conflictFor(entityId: string): ConflictItem | null {
+  // Issue #7 v8 §7：冲突查询改为 (entityType, entityId) 复合键——两类实体的
+  // ID 命名空间按构造不相交，但冲突定位不依赖 ID 前缀
+  static conflictFor(entityType: string, entityId: string): ConflictItem | null {
     for (const c of SyncStore.conflicts()) {
-      if (c.entityId === entityId) {
+      if (entityResolved(c.entityType) === entityType && c.entityId === entityId) {
         return c;
       }
     }
     return null;
   }
 
-  // 该实体是否存在任何 Outbox 条目（含冲突隔离态）——下行遇墓碑时判断是否需要生成冲突
-  static hasOutboxFor(entityId: string): boolean {
+  // 冲突列表是否非空（PR #11 三轮 P1-1：迁移前对账门用——存在未解决冲突
+  // 一律推迟迁移，等用户经冲突 UI 解决后下次启动自然重试）
+  static hasConflicts(): boolean {
+    return SyncStore.conflicts().length > 0;
+  }
+
+  // 该实体是否存在任何 Outbox 条目（含冲突隔离态）——下行遇墓碑时判断是否需要生成冲突；
+  // Issue #7 v8 §7：复合键版本，旧队列条目 entityType 缺失按 'project' 解释
+  static hasOutboxFor(entityType: string, entityId: string): boolean {
     for (const e of SyncStore.outbox()) {
-      if (e.entityId === entityId) {
+      if (entityResolved(e.entityType) === entityType && e.entityId === entityId) {
         return true;
       }
     }
     return false;
   }
 
-  // 移除某实体全部冲突隔离条目（解决冲突时清理，被解决动作取代）
-  static removeConflictedEntriesFor(entityId: string): void {
+  // 移除某实体全部冲突隔离条目（解决冲突时清理，被解决动作取代）；复合键版本
+  static removeConflictedEntriesFor(entityType: string, entityId: string): void {
     const list: OutboxEntry[] = SyncStore.outbox()
-      .filter((e: OutboxEntry) => !(e.conflicted && e.entityId === entityId));
+      .filter((e: OutboxEntry) => !(e.conflicted && entityResolved(e.entityType) === entityType
+        && e.entityId === entityId));
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 

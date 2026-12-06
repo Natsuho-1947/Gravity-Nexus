@@ -2,6 +2,7 @@ import { HomePage } from './HomePage';
 import { AgentPage } from './AgentPage';
 import { CalendarPage } from './CalendarPage';
 import { ProjectsPage } from './ProjectsPage';
+import { SchedulePage } from './SchedulePage';
 import { NotesPage } from './NotesPage';
 import { ScheduledTasksPage } from './ScheduledTasksPage';
 import { TeamPage } from './TeamPage';
@@ -12,8 +13,10 @@ import { SkillsPage } from './SkillsPage';
 import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
-import { Project, ProjectStore } from '../model/Project';
+import { Project, ProjectStore, isSchedule } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
+import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
+import { SyncSchema } from '../model/SyncSchema';
 
 class SearchResult {
   label: string = '';
@@ -40,11 +43,37 @@ struct Index {
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
-    this.searchProjects = ProjectStore.load();
     ContactStore.ensureSeeded();
+    this.searchProjects = loadProjectsAndSchedules();
     this.searchContacts = ContactStore.load();
-    ProjectStore.downSync(); // D-021②：启动时下行同步（registryRev 变化才合并，失败静默）
-    ProjectStore.drainOutbox(); // 离线期间积压的操作联网后补投递
+    // Issue #7 v8 阶段三 + PR #11 审查修复②：旧式单日日程迁移到 ScheduleStore
+    // 必须先完成"下行同步 + 旧 Project 操作有效对账"，再基于最新远端状态执行——
+    // 迁移在 downSync 成功（远端状态已知）后进行，否则本轮推迟到下次联网启动
+    // （避免旧本地数据迁移出副本后与远端更新形成重复）。
+    // PR #11 三轮 P1-1：对账必须"有效"——drainOutbox 的 Promise settle ≠ 投递成功
+    // （网络失败 catch 兜底、服务端 conflict 均正常 settle），runMigrationIfReconciled
+    // 显式区分 网络失败/未解决冲突/仍有待处理旧 Project 操作，非 RECONCILED 一律
+    // 推迟本轮迁移（Outbox 与本地数据保持原样，迁移幂等，下次启动重试）。
+    // PR #11 四轮：invalid（协议拒绝）≠ 成功对账（REJECTED，条目隔离保留）；
+    // 五轮：状态机上线前的旧版迁移副本与旧版 started 记录均由迁移门经远端登记表
+    // 核对（本地 Activity/revision 不足为凭），远端不可达/类型版本不匹配 →
+    // 迁移推迟、本地数据保留。
+    // 同步暂停（Schema 高于客户端）时迁移一并推迟：无法核对远端状态前不迁移，
+    // 恢复兼容客户端后下次启动自然执行（迁移幂等，推迟无副作用）。
+    if (SyncSchema.syncSuspended()) {
+      return;
+    }
+    ProjectStore.downSync() // D-021②：启动时下行同步（registryRev 变化才合并；失败 reject → 迁移推迟）
+      .then(() => runMigrationIfReconciled('user')) // 三轮 P1-1 迁移门：有效对账通过才执行迁移
+      .then((migrated: boolean) => {
+        if (migrated) {
+          ProjectStore.drainOutbox(); // 迁移产生的 upsert/delete op 补投递（发起即可）
+          this.searchProjects = loadProjectsAndSchedules();
+        }
+      })
+      .catch(() => {
+        // 下行失败（离线/服务端不可达）：迁移推迟到下次联网启动
+      });
   }
 
   private searchResults(): SearchResult[] {
@@ -55,7 +84,8 @@ struct Index {
     const out: SearchResult[] = [];
     for (const p of this.searchProjects) {
       if (p.name.toLowerCase().indexOf(q) >= 0 || p.desc.toLowerCase().indexOf(q) >= 0) {
-        out.push(new SearchResult(p.name, '项目', 3, ''));
+        // 日程（单日）与项目（跨天）分属不同页签
+        out.push(new SearchResult(p.name, isSchedule(p) ? '日程' : '项目', isSchedule(p) ? 14 : 3, ''));
       }
     }
     for (const c of this.searchContacts) {
@@ -147,7 +177,8 @@ struct Index {
             Column({ space: 4 }) {
               ForEach(this.searchResults(), (r: SearchResult) => {
                 Row({ space: 8 }) {
-                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person') : $r('sys.symbol.rectangle_grid_1x2'))
+                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
+                    : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
                     .fontSize(13)
                     .fontColor([$r('app.color.gnx_text_secondary')])
                   Text(r.label)
@@ -288,6 +319,7 @@ struct Index {
               this.navSection('工作站')
               this.navItem('Agent', $r('sys.symbol.message_fill'), $r('sys.symbol.message'), 1)
               this.navItem('日历', $r('sys.symbol.calendar_fill'), $r('sys.symbol.calendar'), 2)
+              this.navItem('日程', $r('sys.symbol.clock_fill'), $r('sys.symbol.clock'), 14)
               this.navItem('项目', $r('sys.symbol.rectangle_grid_1x2'), $r('sys.symbol.rectangle_grid_1x2'), 3)
               this.navItem('笔记', $r('sys.symbol.square_and_pencil'), $r('sys.symbol.square_and_pencil'), 4)
               this.navItem('任务', $r('sys.symbol.timer'), $r('sys.symbol.timer'), 5)
@@ -353,7 +385,11 @@ struct Index {
             } else if (this.currentTab === 2) {
               CalendarPage()
             } else if (this.currentTab === 3) {
-              ProjectsPage()
+              ProjectsPage({ mode: 'project' })
+            } else if (this.currentTab === 14) {
+              // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+              // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+              SchedulePage()
             } else if (this.currentTab === 4) {
               NotesPage()
             } else if (this.currentTab === 5) {

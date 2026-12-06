@@ -17,7 +17,11 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const PORT = 8765;
+// PR #11 review fix: GNX_PORT / GNX_DATA_DIR allow the test suite to spawn an
+// isolated instance on a private port + temp dir so real data is never touched.
+// PR #11 审查修复：GNX_PORT / GNX_DATA_DIR 让测试可以拉起隔离实例（独立端口 +
+// 临时目录），绝不触碰真实数据。
+const PORT = Number(process.env.GNX_PORT) > 0 ? Number(process.env.GNX_PORT) : 8765;
 const TOKEN = 'gnx-dev-token'; // Prototype placeholder, not a real credential. / 原型占位符，非真实凭证。
 const API_VERSION = '0.3.0-phase2';
 const PHASE = 'phase2-prototype';
@@ -30,7 +34,9 @@ const OPID_WINDOW = 500; // Idempotency window: remember the last N processed op
 // this registry is a file-persisted mirror so the agent keeps its context across restarts.
 // v0.2.2: GNX 客户端仍为任务/项目的权威所有者（DECISIONS D-019）；本登记表为落盘镜像，
 // 让 Agent 在服务重启后仍保有上下文。后续换 PostgreSQL。
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.GNX_DATA_DIR && process.env.GNX_DATA_DIR !== ''
+  ? process.env.GNX_DATA_DIR
+  : path.join(__dirname, 'data');
 const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 
 function loadTasksFromDisk() {
@@ -398,12 +404,50 @@ function findTask(entityId) {
   return null;
 }
 
+// Issue #7 (Schedule v8 §4.1): resolve the entity type of a stored/persisted
+// record. Missing/empty → 'project' (all pre-schema records are projects);
+// any other non-empty string is taken as-is (forward compatibility).
+// 解析已落盘记录的实体类型：缺失/空串 → 'project'（Schema 2 之前的记录全是项目）；
+// 其余非空字符串原样返回（未来实体类型不误伤）。
+function resolveEntityType(record) {
+  if (record === null || typeof record !== 'object') {
+    return 'project';
+  }
+  const et = record.entityType;
+  return typeof et === 'string' && et !== '' ? et : 'project';
+}
+
+// Resolve the entity type an op claims to operate on (v8 §4.1 + PR #11 review
+// fix ⑥): undefined/null (absent) → 'project' (legacy op format compatibility);
+// empty string or non-string → null (op is invalid — an explicit empty value
+// must not pass validation and then silently become 'project').
+// 解析操作声称的实体类型：缺失（undefined/null）→ 'project'（旧操作格式兼容）；
+// 空字符串或非字符串 → null（操作非法——显式空值不得通过校验后再静默归 'project'）。
+// 注：登记表内已落盘记录的空 entityType（历史遗留）仍由 resolveEntityType 按
+// 'project' 读取（历史兼容），仅新入口（op 校验）拒绝空串。
+function resolveOpEntityType(op) {
+  const et = op && op.entityType;
+  if (et === undefined || et === null) {
+    return 'project';
+  }
+  if (typeof et !== 'string' || et === '') {
+    return null;
+  }
+  return et;
+}
+
 // Enforce provenance defaults on records that arrive without them (legacy
 // pushes, hand-written payloads). / 为缺少来源字段的记录补默认值（旧客户端推送、手工载荷）。
+// Issue #7 (Schedule v8 §4.1 step ⑦): a record without a usable entityType
+// defaults to 'project' — persisted records always carry an explicit type.
+// 记录缺可用 entityType 时补 'project'——落盘记录始终携带显式实体类型。
 function normalizeTask(t, revision, deleted) {
   const record = (t && typeof t === 'object') ? t : {};
   record.revision = revision;
   record.deleted = deleted;
+  if (typeof record.entityType !== 'string' || record.entityType === '') {
+    record.entityType = 'project';
+  }
   if (typeof record.origin !== 'string' || record.origin === '') {
     record.origin = 'user';
   }
@@ -424,7 +468,22 @@ function rememberOpId(opId) {
 }
 
 // POST /agent/tasks/ops — batch operations with per-op revision checks.
+// Issue #7 (Schedule v8 §4.1): nine-step pipeline with entity-type guards —
+// ① basic validation ② op entityType resolution (absent → 'project',
+// empty string or non-string → invalid, PR #11 fix ⑥) ③ opId idempotency
+// ④ locate record + stored type ⑤ type guard (op type ≠ stored type →
+// invalid, rejected with a log) ⑥a payload must be a non-null, non-array
+// object ⑥b payload entityType absent → filled with op type, explicit
+// mismatch → invalid ⑦ normalizeTask (missing entityType → 'project') ⑧
+// persist. Invariant: the persisted record's entityType always equals the
+// op's resolved type.
 // POST /agent/tasks/ops —— 批量操作，逐条按版本校验（applied/conflict/duplicate/invalid）。
+// 九步流水线（含实体类型守卫）：①基础校验 ②操作实体类型解析（缺失→'project'，
+// 空串/非字符串→invalid，PR #11 修复⑥）③opId 幂等 ④定位记录与已存类型
+// ⑤类型守卫（操作类型≠已存类型 →invalid 并留拒绝日志）⑥a payload 须为非 null
+// 非数组对象 ⑥b payload 的 entityType 缺失→补操作类型，显式不一致→invalid
+// ⑦normalizeTask（缺失补 'project'）⑧落盘。
+// 不变量：落盘记录的 entityType 恒等于操作的解析类型。
 function handleTaskOps(req, res) {
   return readBody(req)
     .then((body) => {
@@ -444,6 +503,7 @@ function handleTaskOps(req, res) {
       const results = [];
       let appliedCount = 0;
       for (const op of ops) {
+        // ① basic field validation / 基础字段校验
         const opId = op && typeof op.opId === 'string' ? op.opId : '';
         const entityId = op && typeof op.entityId === 'string' ? op.entityId : '';
         const opType = op && typeof op.opType === 'string' ? op.opType : '';
@@ -454,12 +514,33 @@ function handleTaskOps(req, res) {
           results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
           continue;
         }
+        // ② op entityType: absent → 'project' (legacy ops), non-string → invalid.
+        // ② 操作实体类型：缺失 → 'project'（旧格式操作），非字符串 → invalid。
+        const opEntityType = resolveOpEntityType(op);
+        if (opEntityType === null) {
+          results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
+          continue;
+        }
+        // ③ opId idempotency window / opId 幂等窗口
         if (processedOpIds.indexOf(opId) >= 0) {
           results.push({ opId: opId, entityId: entityId, status: 'duplicate', revision: 0 });
           continue;
         }
+        // ④ locate the record and its persisted type / 定位记录及其落盘类型
         const stored = findTask(entityId);
+        const storedEntityType = resolveEntityType(stored);
         const storedRev = stored === null ? 0 : (typeof stored.revision === 'number' ? stored.revision : 1);
+        // ⑤ type guard: an op may only operate on a record of its own entity
+        // type. Mismatch → invalid (rejected, logged); never silently applied
+        // across types (prevents a project edit from clobbering a schedule).
+        // ⑤ 类型守卫：操作只允许作用于同类型记录。不一致 → invalid（拒绝并留日志），
+        // 绝不跨类型静默改写（防止项目编辑覆盖日程记录）。
+        if (stored !== null && opEntityType !== storedEntityType) {
+          console.log('[GNX] task op rejected (entity type mismatch): entityId=' + entityId +
+            ', opEntityType=' + opEntityType + ', storedEntityType=' + storedEntityType + ', opId=' + opId);
+          results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
+          continue;
+        }
         if (stored !== null && storedRev === baseRev && opType === 'delete') {
           stored.deleted = true;
           stored.revision = newRev;
@@ -493,7 +574,27 @@ function handleTaskOps(req, res) {
           results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
           continue;
         }
-        // opType === 'upsert' with matching base revision (or fresh create at baseRev 0).
+        // ⑥a upsert payload must be a non-null, non-array object (v8 §4.1):
+        // primitives/arrays carry no entity fields and must not be persisted.
+        // ⑥a upsert 载荷须为非 null 非数组对象：原始值/数组不含实体字段，不得落盘。
+        if (op.payload === null || typeof op.payload !== 'object' || Array.isArray(op.payload)) {
+          results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
+          continue;
+        }
+        // ⑥b payload entityType: absent → filled with the op's resolved type;
+        // explicitly present but different → invalid (rejected, logged).
+        // ⑥b 载荷实体类型：缺失 → 补操作解析类型；显式但不一致 → invalid（拒绝并留日志）。
+        const payloadEntityType = op.payload.entityType;
+        if (payloadEntityType === undefined || payloadEntityType === null || payloadEntityType === '') {
+          op.payload.entityType = opEntityType;
+        } else if (payloadEntityType !== opEntityType) {
+          console.log('[GNX] task op rejected (payload entity type mismatch): entityId=' + entityId +
+            ', opEntityType=' + opEntityType + ', payloadEntityType=' + String(payloadEntityType) + ', opId=' + opId);
+          results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
+          continue;
+        }
+        // ⑦⑧ normalize + persist (opType === 'upsert' with matching base revision
+        // or fresh create at baseRev 0) / 归一化并落盘（版本匹配的 upsert 或 baseRev 0 新建）
         const record = normalizeTask(op.payload, newRev, false);
         record.id = entityId;
         // Issue #4 backward compatibility: an old client (pre-done payload) edits the
@@ -556,6 +657,24 @@ function handleTaskRoutes(req, res, url) {
           }
         } catch (e) {
           // fall through to validation below / 交由下方校验处理
+        }
+        // Issue #7 (Schedule v8 §3): refuse the legacy whole-table replacement
+        // when the registry already holds data such a client cannot represent —
+        // otherwise the replace would silently wipe it. Refused when any
+        // schedule record, tombstone, or unknown entity type is present.
+        // 全量替换同步在登记表已含旧客户端无法表达的数据时拒绝，防止整表 map 替换
+        // 静默清空：存在任一日程记录 / 墓碑 / 未知实体类型 → 409。
+        if (agentTasks.some((t) => resolveEntityType(t) === 'schedule')) {
+          return sendError(res, 409, 'SCHEDULE_RECORDS_PRESENT', 'Legacy full-table sync refused: registry contains schedule records.');
+        }
+        if (agentTasks.some((t) => t.deleted === true)) {
+          return sendError(res, 409, 'TOMBSTONES_PRESENT', 'Legacy full-table sync refused: registry contains tombstones.');
+        }
+        if (agentTasks.some((t) => {
+          const et = resolveEntityType(t);
+          return et !== 'project' && et !== 'schedule';
+        })) {
+          return sendError(res, 409, 'UNKNOWN_ENTITY_TYPES_PRESENT', 'Legacy full-table sync refused: registry contains unknown entity types.');
         }
         const prevById = {};
         for (const t of agentTasks) {

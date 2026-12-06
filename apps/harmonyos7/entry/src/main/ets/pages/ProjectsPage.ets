@@ -1,11 +1,13 @@
 import { GlassCard } from '../components/GlassCard';
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { ConflictItem } from '../model/Sync';
+import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 
 @Component
 export struct ProjectsPage {
+  // 页面形态：'project' = 项目页（跨天项目），'schedule' = 日程页（单日日程，起止同日）
+  @Prop mode: string = 'project';
   @State projects: Project[] = [];
   @State contacts: Contact[] = [];
   @State showForm: boolean = false;
@@ -21,6 +23,8 @@ export struct ProjectsPage {
   @State selecting: boolean = false; // Issue #4：复选模式（勾选任一卡片进入，清空勾选自动退出）
   @State selectedIds: string[] = []; // 已勾选项目 id
   @State showDone: boolean = false; // (已完成)分组展开
+  @State showOverdue: boolean = false; // (超时)分组展开
+  @State sectionDetailId: string = ''; // 分组条目（超时/已完成）点开的只读详情行
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -33,13 +37,37 @@ export struct ProjectsPage {
     this.projects = ProjectStore.load();
   }
 
-  // Issue #4：未完成（主列表）/ 已完成（底部折叠分组）
+  private isScheduleMode(): boolean {
+    return this.mode === 'schedule';
+  }
+
+  // 当前页形态下的条目归属：日程页收单日日程，项目页收其余（跨天/无日期）
+  private typeMatches(p: Project): boolean {
+    return this.isScheduleMode() ? isSchedule(p) : !isSchedule(p);
+  }
+
+  // Issue #4：超时判断——与首页超时卡同口径（endDate 非空且早于今天，未完成才标记）
+  private isOverdue(p: Project): boolean {
+    return !p.done && p.endDate !== '' && p.endDate < formatDate(new Date());
+  }
+
+  // Issue #4：超时天数（今天 - 截止日/日期）
+  private overdueDays(p: Project): number {
+    const diff: number = parseDate(formatDate(new Date())).getTime() - parseDate(p.endDate).getTime();
+    return Math.floor(diff / 86400000);
+  }
+
+  // Issue #4：未完成且未超时（主列表）/ 超时项（独立折叠分组）/ 已完成（底部折叠分组）
   private activeProjects(): Project[] {
-    return this.projects.filter((p: Project) => !p.done);
+    return this.projects.filter((p: Project) => !p.done && !this.isOverdue(p) && this.typeMatches(p));
+  }
+
+  private overdueProjects(): Project[] {
+    return this.projects.filter((p: Project) => this.isOverdue(p) && this.typeMatches(p));
   }
 
   private doneProjects(): Project[] {
-    return this.projects.filter((p: Project) => p.done);
+    return this.projects.filter((p: Project) => p.done && this.typeMatches(p));
   }
 
   private isSelected(id: string): boolean {
@@ -73,13 +101,21 @@ export struct ProjectsPage {
     this.selecting = false;
   }
 
-  // D-021③：从联动状态派生冲突列表（读 this.conflictsJson 保证依赖追踪）
+  // D-021③：从联动状态派生冲突列表（读 this.conflictsJson 保证依赖追踪）。
+  // PR #11 审查修复③：复合键落地后冲突列表可能同时含项目/日程两类记录
+  // （entityId 不再全局去重），项目页只展示解析为 'project' 的冲突
   private conflictList(): ConflictItem[] {
     if (this.conflictsJson === '') {
       return [];
     }
     const parsed: ConflictItem[] = JSON.parse(this.conflictsJson);
-    return parsed;
+    const out: ConflictItem[] = [];
+    for (const c of parsed) {
+      if (entityResolved(c.entityType) === 'project') {
+        out.push(c);
+      }
+    }
+    return out;
   }
 
   private conflictForEntity(id: string): ConflictItem | null {
@@ -183,7 +219,11 @@ export struct ProjectsPage {
       onDateAccept: (value: Date) => {
         const s: string = formatDate(value);
         this.mutateProject(p.id, (t: Project) => {
-          if (isStart) {
+          if (this.isScheduleMode()) {
+            // 日程页改期：起止同日，保持单日属性
+            t.startDate = s;
+            t.endDate = s;
+          } else if (isStart) {
             t.startDate = s;
             if (t.endDate < s) {
               t.endDate = s;
@@ -279,6 +319,81 @@ export struct ProjectsPage {
     });
   }
 
+  // ---------- 分组条目只读详情（超时/已完成：点击展开完整字段，不可修改，须先恢复） ----------
+
+  // ISO 时间 → 本地可读 'YYYY-MM-DD HH:mm'
+  private formatIso(iso: string): string {
+    if (iso === '') {
+      return '';
+    }
+    const d: Date = new Date(iso);
+    const mo: number = d.getMonth() + 1;
+    const day: number = d.getDate();
+    const hh: number = d.getHours();
+    const mi: number = d.getMinutes();
+    return d.getFullYear() + '-' + (mo < 10 ? '0' + mo : '' + mo) + '-' + (day < 10 ? '0' + day : '' + day) +
+      ' ' + (hh < 10 ? '0' + hh : '' + hh) + ':' + (mi < 10 ? '0' + mi : '' + mi);
+  }
+
+  private statusLabelOf(p: Project): string {
+    if (p.done) {
+      return '已完成';
+    }
+    return this.isOverdue(p) ? '已超时' : '进行中';
+  }
+
+  private flagsLabel(p: Project): string {
+    const parts: string[] = [];
+    if (p.hidden) {
+      parts.push('已隐藏');
+    }
+    if (p.byAgent) {
+      parts.push('Agent 创建');
+    }
+    return parts.join('、');
+  }
+
+  // 超时条目恢复：截止日期顺延至今日（分组按日期派生，不改日期则恢复后仍落回超时组，无法编辑）
+  private confirmRestoreOverdue(p: Project): void {
+    const today: string = formatDate(new Date());
+    this.getUIContext().showAlertDialog({
+      title: '恢复' + (this.isScheduleMode() ? '日程' : '项目'),
+      message: '将「' + p.name + '」的截止日期从 ' + p.endDate + ' 顺延至今天（' + today +
+        '），恢复到主列表后即可编辑。是否继续？',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '恢复',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.restoreOverdue(p.id);
+        }
+      }
+    });
+  }
+
+  private restoreOverdue(id: string): void {
+    const today: string = formatDate(new Date());
+    this.mutateProject(id, (t: Project) => {
+      if (this.isScheduleMode()) {
+        // 日程形态：起止同日，整体顺延
+        t.startDate = today;
+        t.endDate = today;
+      } else {
+        t.endDate = today;
+        if (t.startDate > today) {
+          t.startDate = today;
+        }
+      }
+    });
+    this.sectionDetailId = '';
+  }
+
   private batchComplete(): void {
     const ids: string[] = this.selectedIds.slice();
     for (const id of ids) {
@@ -356,15 +471,54 @@ export struct ProjectsPage {
     this.refresh();
   }
 
+  // 清除超时前二次确认
+  private confirmClearOverdue(): void {
+    this.getUIContext().showAlertDialog({
+      title: '清除超时',
+      message: '确定删除全部 ' + this.overdueProjects().length + ' 个' +
+        (this.isScheduleMode() ? '超时日程' : '超时项目') + '吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '清除',
+        fontColor: $r('app.color.gnx_accent'),
+        action: () => {
+          this.clearOverdue();
+        }
+      }
+    });
+  }
+
+  // 清除全部超时——与清空已完成同路径（deleteOne 统一删除，同步 + 审计一致）
+  private clearOverdue(): void {
+    const ids: string[] = [];
+    for (const p of this.overdueProjects()) {
+      ids.push(p.id);
+    }
+    for (const id of ids) {
+      ProjectStore.deleteOne(id, 'user');
+    }
+    this.refresh();
+  }
+
   private addProject(): void {
-    if (this.newName.trim() === '' || this.newStart === '' || this.newEnd === '') {
+    if (this.newName.trim() === '' || this.newStart === '') {
       return;
     }
-    if (this.newEnd < this.newStart) {
+    // 日程 = 单日：起止同日；项目 = 跨天：需显式结束日
+    const end: string = this.isScheduleMode() ? this.newStart : this.newEnd;
+    if (end === '' || end < this.newStart) {
       return;
     }
-    const p: Project = new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
-      this.newColor, this.newStart, this.newEnd, false, [], [], false);
+    // PR #11 审查修复⑤：UUID 生成 ID（保留 'p-' 前缀）——Date.now() 在快速连续
+    // 创建时会同毫秒碰撞；UUID 无时间依赖，已有 ID 不受影响
+    const p: Project = new Project('p-' + SyncStore.newId(), this.newName.trim(), this.newDesc.trim(),
+      this.newColor, this.newStart, end, false, [], [], false);
     ProjectStore.createOne(p, 'user');
     this.newName = '';
     this.newDesc = '';
@@ -415,6 +569,89 @@ export struct ProjectsPage {
     .onClick(() => this.toggleSelect(p.id))
   }
 
+  // 超时项折叠分组——超时日程/超时项目与主列表分离展示；单项删除 + 整组清除
+  @Builder
+  overdueSection() {
+    if (this.overdueProjects().length > 0) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([$r('app.color.gnx_text_tertiary')])
+        Text('超时 ' + this.overdueProjects().length + ' 项')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_error'))
+          .layoutWeight(1)
+        Row() {
+          Text('清除超时')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 10, right: 10 })
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(13)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.confirmClearOverdue())
+      }
+      .width('100%')
+      .height(34)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(() => {
+        this.showOverdue = !this.showOverdue;
+      })
+
+      if (this.showOverdue) {
+        ForEach(this.overdueProjects(), (p: Project) => {
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_error')])
+              Text(p.name)
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+              Text('超时 ' + this.overdueDays(p) + ' 天')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_error'))
+              Row() {
+                Text('删除')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(13)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+              .onClick(() => this.confirmRemove(p))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 34 })
+            .padding({ left: 12, right: 6 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+            })
+
+            if (this.sectionDetailId === p.id) {
+              this.readOnlyDetail(p)
+            }
+          }
+          .width('100%')
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.endDate + '-' + (this.sectionDetailId === p.id))
+      }
+    }
+  }
+
   // Issue #4：(已完成)折叠分组——仅项目栏可见；单项恢复 + 整组清空
   @Builder
   doneSection() {
@@ -450,39 +687,175 @@ export struct ProjectsPage {
 
       if (this.showDone) {
         ForEach(this.doneProjects(), (p: Project) => {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_success')])
-            Text(p.name)
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
-              .fontSize(10)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-            Row() {
-              Text('恢复')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_success')])
+              Text(p.name)
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+              Row() {
+                Text('恢复')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(26)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(13)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+              .onClick(() => this.restoreDone(p.id))
             }
-            .padding({ left: 10, right: 10 })
-            .height(26)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_glass_border'))
-            .onClick(() => this.restoreDone(p.id))
+            .width('100%')
+            .constraintSize({ minHeight: 34 })
+            .padding({ left: 12, right: 6 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+            })
+
+            if (this.sectionDetailId === p.id) {
+              this.readOnlyDetail(p)
+            }
           }
           .width('100%')
-          .constraintSize({ minHeight: 34 })
-          .padding({ left: 12, right: 6 })
-          .borderRadius(10)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        }, (p: Project) => p.id + '-' + p.name + '-' + p.doneAt)
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.doneAt + '-' + (this.sectionDetailId === p.id))
       }
     }
+  }
+
+  // ---------- 分组条目只读详情构建 ----------
+
+  // 只读详情字段行：固定宽标签 + 值（值空显示「无」）
+  @Builder
+  detailField(label: string, value: string) {
+    Row({ space: 8 }) {
+      Text(label)
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width(58)
+      Text(value === '' ? '无' : value)
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+  }
+
+  // 颜色字段行：色点 + 色值
+  @Builder
+  detailColorField(color: string) {
+    Row({ space: 8 }) {
+      Text('颜色')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width(58)
+      Row({ space: 6 }) {
+        Circle({ width: 10, height: 10 })
+          .fill(color)
+        Text(color)
+          .fontSize(10)
+          .fontColor($r('app.color.gnx_text_secondary'))
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+  }
+
+  // 分组条目完整只读详情：清晰标注全部字段，不提供任何修改入口；须先恢复才能编辑
+  @Builder
+  readOnlyDetail(p: Project) {
+    Column({ space: 5 }) {
+      Text('完整信息（只读）——如需修改，请先恢复')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+      this.detailField('状态', this.statusLabelOf(p) + (!p.done && this.isOverdue(p) ?
+        '（超时 ' + this.overdueDays(p) + ' 天）' : ''))
+      this.detailField(this.isScheduleMode() ? '日期' : '起止日期',
+        this.isScheduleMode() ? p.startDate : p.startDate + ' 至 ' + p.endDate)
+      this.detailField('备注', p.desc)
+      this.detailField('抄送', ccLabel(p))
+      this.detailField('已发送', ccSentLabel(p))
+      this.detailColorField(p.color)
+      this.detailField('标记', this.flagsLabel(p))
+      if (p.done) {
+        this.detailField('完成时间', this.formatIso(p.doneAt))
+      }
+      this.detailField('更新时间', this.formatIso(p.updatedAt))
+      this.detailField('版本', 'v' + p.revision)
+      Row({ space: 8 }) {
+        if (!p.done) {
+          Row() {
+            Text('标记完成')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_success'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => {
+            this.markDone(p.id);
+            this.sectionDetailId = '';
+            this.refresh();
+          })
+          Row() {
+            Text('恢复（顺延至今日）')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => this.confirmRestoreOverdue(p))
+        } else {
+          Row() {
+            Text('恢复')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 10, right: 10 })
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => {
+            this.restoreDone(p.id);
+            this.sectionDetailId = '';
+          })
+        }
+        Row() {
+          Text('删除')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 10, right: 10 })
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(13)
+        .backgroundColor($r('app.color.gnx_glass_border'))
+        .onClick(() => this.confirmRemove(p))
+      }
+      .width('100%')
+      .margin({ top: 4 })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 6, bottom: 8 })
+    .borderRadius(10)
+    .backgroundColor($r('app.color.gnx_glass_border'))
+    .alignItems(HorizontalAlign.Start)
   }
 
   // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）
@@ -521,6 +894,14 @@ export struct ProjectsPage {
               Text('冲突')
                 .fontSize(9)
                 .fontColor('#FF3B30')
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            }
+            if (this.isOverdue(p)) {
+              Text('超时 ' + this.overdueDays(p) + ' 天')
+                .fontSize(9)
+                .fontColor($r('app.color.gnx_error'))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
                 .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -565,7 +946,7 @@ export struct ProjectsPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate)
+          Text((this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
             + (p.cc.length > 0 ? ' · 抄送：' + ccLabel(p)
               : (p.ccSent.length > 0 ? ' · 已抄送：' + ccSentLabel(p) : '')))
             .fontSize(11)
@@ -609,6 +990,14 @@ export struct ProjectsPage {
             Text('冲突')
               .fontSize(9)
               .fontColor('#FF3B30')
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }
+          if (this.isOverdue(p)) {
+            Text('超时 ' + this.overdueDays(p) + ' 天')
+              .fontSize(9)
+              .fontColor($r('app.color.gnx_error'))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
               .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -696,20 +1085,22 @@ export struct ProjectsPage {
         .borderRadius(16)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
         .onClick(() => this.pickProjectDate(p, true))
-        Text('至')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-        Row() {
-          Text(formatShort(p.endDate))
+        if (!this.isScheduleMode()) {
+          Text('至')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor($r('app.color.gnx_text_tertiary'))
+          Row() {
+            Text(formatShort(p.endDate))
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.pickProjectDate(p, false))
         }
-        .padding({ left: 12, right: 12 })
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.pickProjectDate(p, false))
       }
       .width('100%')
 
@@ -848,7 +1239,7 @@ export struct ProjectsPage {
           SymbolGlyph($r('sys.symbol.trash'))
             .fontSize(13)
             .fontColor([$r('app.color.gnx_text_tertiary')])
-          Text('删除项目')
+          Text(this.isScheduleMode() ? '删除日程' : '删除项目')
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
@@ -1085,13 +1476,13 @@ export struct ProjectsPage {
   addForm() {
     GlassCard() {
       Column({ space: 12 }) {
-        Text('新建项目')
+        Text(this.isScheduleMode() ? '新建日程' : '新建项目')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.gnx_text_primary'))
           .width('100%')
 
-        TextInput({ placeholder: '项目名称', text: this.newName })
+        TextInput({ placeholder: this.isScheduleMode() ? '日程名称' : '项目名称', text: this.newName })
           .fontSize(13)
           .height(38)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1139,7 +1530,7 @@ export struct ProjectsPage {
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_secondary'))
           Row() {
-            Text(this.newStart === '' ? '开始日期' : formatShort(this.newStart))
+            Text(this.newStart === '' ? (this.isScheduleMode() ? '选择日期' : '开始日期') : formatShort(this.newStart))
               .fontSize(12)
               .fontColor(this.newStart === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
           }
@@ -1149,20 +1540,22 @@ export struct ProjectsPage {
           .borderRadius(16)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .onClick(() => this.pickDate(true))
-          Text('至')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-          Row() {
-            Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
+          if (!this.isScheduleMode()) {
+            Text('至')
               .fontSize(12)
-              .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor($r('app.color.gnx_text_tertiary'))
+            Row() {
+              Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
+                .fontSize(12)
+                .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.pickDate(false))
           }
-          .padding({ left: 12, right: 12 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickDate(false))
         }
         .width('100%')
 
@@ -1203,7 +1596,7 @@ export struct ProjectsPage {
   build() {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
-        Text('项目')
+        Text(this.isScheduleMode() ? '日程' : '项目')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.gnx_text_primary'))
@@ -1317,11 +1710,15 @@ export struct ProjectsPage {
         this.projectCard(p)
       }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
 
+      // 超时项折叠分组（日程栏/项目栏同构）
+      this.overdueSection()
+
       // Issue #4：已完成折叠分组（仅项目栏可见，任务栏/日历/首页不再显示已完成项）
       this.doneSection()
 
-      if (this.projects.length === 0 && !this.showForm) {
-        Text('暂无项目，点右上角 + 新建')
+      if (this.activeProjects().length === 0 && this.overdueProjects().length === 0 &&
+        this.doneProjects().length === 0 && !this.showForm) {
+        Text(this.isScheduleMode() ? '暂无日程，点右上角 + 新建' : '暂无项目，点右上角 + 新建')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
           .margin({ top: 32 })
