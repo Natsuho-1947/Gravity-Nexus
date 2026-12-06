@@ -11,7 +11,7 @@ import { ConflictItem, entityResolved } from '../model/Sync';
  *
  * v8 §5：participants（attendees）与 cc（抄送）均为 PersonRef{contactId, displayName}[]，
  * 两组独立多选互不联动；contactId 指向 ContactStore 联系人（改名/删除后靠 displayName
- * 快照显示），contactId='' 为临时外部联系人；联系人选择器复用 ContactStore，不建第二套。
+ * 快照显示）；临时外部联系人（contactId=''）仅参与者支持，抄送仅可选联系人。
  *
  * v8 §6：全天日程隐藏起止时间；定时日程 startTime < endTime（不跨午夜），
  * 表单提交前经 validateTimes 校验，卡片内时间选择器保持该不变式。
@@ -38,7 +38,6 @@ export struct SchedulePage {
   @State formAttendeeOpen: boolean = false;
   @State formCcOpen: boolean = false;
   @State formExtAttendee: string = '';
-  @State formExtCc: string = '';
   @State formError: string = '';
   // 列表交互
   @State expandedId: string = '';
@@ -46,7 +45,6 @@ export struct SchedulePage {
   @State ccPickerId: string = '';
   @State projectPickerId: string = '';
   @State extAttendeeInput: string = '';
-  @State extCcInput: string = '';
   @State selecting: boolean = false;
   @State selectedIds: string[] = [];
   @State showOverdue: boolean = false;
@@ -439,7 +437,6 @@ export struct SchedulePage {
     this.ccPickerId = '';
     this.projectPickerId = '';
     this.extAttendeeInput = '';
-    this.extCcInput = '';
   }
 
   private openCcPicker(s: Schedule): void {
@@ -448,7 +445,6 @@ export struct SchedulePage {
     this.attendeePickerId = '';
     this.projectPickerId = '';
     this.extAttendeeInput = '';
-    this.extCcInput = '';
   }
 
   private openProjectPicker(s: Schedule): void {
@@ -457,7 +453,6 @@ export struct SchedulePage {
     this.attendeePickerId = '';
     this.ccPickerId = '';
     this.extAttendeeInput = '';
-    this.extCcInput = '';
   }
 
   private toggleAttendee(s: Schedule, c: Contact): void {
@@ -515,37 +510,10 @@ export struct SchedulePage {
     this.extAttendeeInput = '';
   }
 
-  private addExternalCc(s: Schedule): void {
-    const n: string = this.extCcInput.trim();
-    if (n === '') {
-      return;
-    }
-    this.mutateSchedule(s.id, (t: Schedule) => {
-      let dup: boolean = false;
-      for (const r of t.cc) {
-        if (r.contactId === '' && r.displayName === n) {
-          dup = true;
-        }
-      }
-      if (!dup) {
-        t.cc.push(new PersonRef('', n));
-      }
-    });
-    this.extCcInput = '';
-  }
-
   private removeAttendeeAt(s: Schedule, index: number): void {
     this.mutateSchedule(s.id, (t: Schedule) => {
       if (index >= 0 && index < t.attendees.length) {
         t.attendees.splice(index, 1);
-      }
-    });
-  }
-
-  private removeCcAt(s: Schedule, index: number): void {
-    this.mutateSchedule(s.id, (t: Schedule) => {
-      if (index >= 0 && index < t.cc.length) {
-        t.cc.splice(index, 1);
       }
     });
   }
@@ -788,32 +756,9 @@ export struct SchedulePage {
     this.formExtAttendee = '';
   }
 
-  private addFormExternalCc(): void {
-    const n: string = this.formExtCc.trim();
-    if (n === '') {
-      return;
-    }
-    let dup: boolean = false;
-    for (const r of this.newCc) {
-      if (r.contactId === '' && r.displayName === n) {
-        dup = true;
-      }
-    }
-    if (!dup) {
-      this.newCc = this.newCc.concat([new PersonRef('', n)]);
-    }
-    this.formExtCc = '';
-  }
-
   private removeFormAttendeeAt(index: number): void {
     if (index >= 0 && index < this.newAttendees.length) {
       this.newAttendees.splice(index, 1);
-    }
-  }
-
-  private removeFormCcAt(index: number): void {
-    if (index >= 0 && index < this.newCc.length) {
-      this.newCc.splice(index, 1);
     }
   }
 
@@ -840,7 +785,6 @@ export struct SchedulePage {
     this.formAttendeeOpen = false;
     this.formCcOpen = false;
     this.formExtAttendee = '';
-    this.formExtCc = '';
     this.formError = '';
   }
 
@@ -878,7 +822,6 @@ export struct SchedulePage {
     this.ccPickerId = '';
     this.projectPickerId = '';
     this.extAttendeeInput = '';
-    this.extCcInput = '';
     this.expandedId = '';
   }
 
@@ -922,12 +865,13 @@ export struct SchedulePage {
     .onClick(() => onRemove())
   }
 
-  // 外部联系人输入行（参与者/抄送共用样式；isAttendee 区分写入的状态）
+  // 外部联系人输入行（仅参与者；抄送不支持外部联系人）
   @Builder
-  externalInputRow(input: string, isAttendee: boolean, onAdd: () => void) {
+  externalInputRow(onAdd: () => void) {
     Row({ space: 6 }) {
-      TextInput({ placeholder: '外部联系人姓名', text: input })
+      TextInput({ placeholder: '外部联系人姓名', text: this.extAttendeeInput })
         .fontSize(11)
+        .placeholderFont({ size: 12 })
         .height(30)
         .padding({ left: 10, right: 10 })
         .fontColor($r('app.color.gnx_text_primary'))
@@ -935,11 +879,7 @@ export struct SchedulePage {
         .borderRadius(8)
         .layoutWeight(1)
         .onChange((v: string) => {
-          if (isAttendee) {
-            this.extAttendeeInput = v;
-          } else {
-            this.extCcInput = v;
-          }
+          this.extAttendeeInput = v;
         })
       Row() {
         Text('添加')
@@ -956,29 +896,17 @@ export struct SchedulePage {
     .width('100%')
   }
 
-  // 已选外部联系人 chips（contactId='' 的条目）
+  // 已选外部联系人 chips（仅参与者；contactId='' 的条目）
   @Builder
-  externalChips(s: Schedule, isAttendee: boolean) {
-    if (isAttendee) {
-      Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
-        ForEach(s.attendees, (r: PersonRef, idx: number) => {
-          if (r.contactId === '') {
-            this.personChip(r.displayName, () => {
-              this.removeAttendeeAt(s, idx);
-            })
-          }
-        }, (r: PersonRef) => 'ext-att-' + r.displayName)
-      }
-    } else {
-      Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
-        ForEach(s.cc, (r: PersonRef, idx: number) => {
-          if (r.contactId === '') {
-            this.personChip(r.displayName, () => {
-              this.removeCcAt(s, idx);
-            })
-          }
-        }, (r: PersonRef) => 'ext-cc-' + r.displayName)
-      }
+  externalChips(s: Schedule) {
+    Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
+      ForEach(s.attendees, (r: PersonRef, idx: number) => {
+        if (r.contactId === '') {
+          this.personChip(r.displayName, () => {
+            this.removeAttendeeAt(s, idx);
+          })
+        }
+      }, (r: PersonRef) => 'ext-att-' + r.displayName)
     }
   }
 
@@ -1020,18 +948,16 @@ export struct SchedulePage {
         })
       }, (c: Contact) => c.id + '-' + c.name + '-' + (isAttendee
         ? this.hasContactRef(s.attendees, c.id) : this.hasContactRef(s.cc, c.id)))
-      this.externalChips(s, isAttendee)
-      this.externalInputRow(isAttendee ? this.extAttendeeInput : this.extCcInput, isAttendee, () => {
-        if (isAttendee) {
+      if (isAttendee) {
+        this.externalChips(s)
+        this.externalInputRow(() => {
           this.addExternalAttendee(s);
-        } else {
-          this.addExternalCc(s);
-        }
-      })
-      Text('参与者与抄送相互独立；外部联系人仅存显示名')
-        .fontSize(9)
-        .fontColor($r('app.color.gnx_text_tertiary'))
-        .width('100%')
+        })
+        Text('外部联系人仅存显示名')
+          .fontSize(9)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+      }
     }
     .width('100%')
   }
@@ -1407,7 +1333,7 @@ export struct SchedulePage {
         this.contactPickerList(s, true)
       }
 
-      // 抄送（PersonRef 多选 + 外部联系人，与参与者独立）
+      // 抄送（PersonRef 多选，仅联系人；不支持外部联系人）
       Row({ space: 8 }) {
         Text('抄送')
           .fontSize(12)
@@ -2143,6 +2069,7 @@ export struct SchedulePage {
             Row({ space: 6 }) {
               TextInput({ placeholder: '外部联系人姓名', text: this.formExtAttendee })
                 .fontSize(11)
+                .placeholderFont({ size: 12 })
                 .height(30)
                 .padding({ left: 10, right: 10 })
                 .fontColor($r('app.color.gnx_text_primary'))
@@ -2225,40 +2152,6 @@ export struct SchedulePage {
               .backgroundColor($r('app.color.gnx_nav_active_bg'))
               .onClick(() => this.toggleFormCc(c))
             }, (c: Contact) => c.id + '-' + c.name + '-' + this.hasContactRef(this.newCc, c.id))
-            Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
-              ForEach(this.newCc, (r: PersonRef, idx: number) => {
-                if (r.contactId === '') {
-                  this.personChip(r.displayName, () => {
-                    this.removeFormCcAt(idx);
-                  })
-                }
-              }, (r: PersonRef) => 'f-ext-cc-' + r.displayName)
-            }
-            Row({ space: 6 }) {
-              TextInput({ placeholder: '外部联系人姓名', text: this.formExtCc })
-                .fontSize(11)
-                .height(30)
-                .padding({ left: 10, right: 10 })
-                .fontColor($r('app.color.gnx_text_primary'))
-                .backgroundColor($r('app.color.gnx_glass_border'))
-                .borderRadius(8)
-                .layoutWeight(1)
-                .onChange((v: string) => {
-                  this.formExtCc = v;
-                })
-              Row() {
-                Text('添加')
-                  .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
-              }
-              .padding({ left: 10, right: 10 })
-              .height(30)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.addFormExternalCc())
-            }
-            .width('100%')
           }
           .width('100%')
         }
