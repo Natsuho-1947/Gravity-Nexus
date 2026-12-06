@@ -1,38 +1,50 @@
 /**
- * PR #11 审查修复回归测试（旧式日程迁移状态机）
- * PR #11 review fix regression tests — legacy schedule migration state machine.
+ * PR #11 二轮审查回归测试：迁移状态机 v2 故障注入套件（真实生产写入路径）。
+ * PR #11 second-round review regression — migration state machine v2 fault injection.
  *
- * 覆盖（修复②，回归清单 4/5/6/7）：正常迁移（started→completed 持久化）、
- * 重复调用幂等、进程中断恢复（started + 副本已建 + 原记录仍在 → 补删补记；
- * started + 副本已建 + 原记录已失 → 恢复扫描补记 completed）、状态机上线前的
- * 存量迁移回填（副本在、无记录 → 补删原记录 + 回填 completed）、completed 记录
- * 且副本已失时原 Project 重现（陈旧远端数据）→ 只补删不重建。
+ * 覆盖（修复②第二轮，A–F 六种中断恢复）：
+ * - 10 个持久化边界逐点故障注入（MigrationCrashPoint：started/scheduleWrite/
+ *   upsertEnqueue/upsertActivity/upsertMarker/deleteEnqueue/deleteActivity/
+ *   deleteMarker/projectDelete/completed）——第一次调用在真实生产写入路径上于该点
+ *   抛出中断，第二次调用恢复，逐点验证七条收敛判据（见 assertConverged）；
+ * - 全新迁移：确定性 opId/sourceRev 捕获/墓碑 baseRev/marker 落盘；
+ * - 状态机上线前存量迁移回填（副本在、无记录）：补删源记录 + 回填 completed，
+ *   upsert 已由旧路径投递过不重放（不补 op）；
+ * - completed 记录且副本已失时源 Project 重现（陈旧远端数据）：只补删不重建——
+ *   用户已删的 Schedule 不被恢复；
+ * - D 态防御（旧路径排序：源实体已删而墓碑未入队，v1 记录缺新字段）：恢复补齐
+ *   墓碑与 upsert，不丢墓碑、不重复。
  *
- * 测试环境：gnx_sync_suspended=true 阻断投递（不触网），迁移产生的 op 留在
- * Outbox 断言墓碑与 upsert 一致性；ReliableStore 未 init → setString 仅写
- * AppStorage（纯内存环境）。
+ * 测试环境：ReliableStore 未 init → setString 仅写 AppStorage（纯内存环境）；
+ * v2 迁移不经 createOne/deleteOne（不触网、不触发投递），op 留在 Outbox 供断言。
  */
 
 import { describe, it, expect } from '@ohos/hypium';
 import { Project, ProjectStore } from '../../../main/ets/model/Project';
 import { Schedule, ScheduleStore } from '../../../main/ets/model/Schedule';
-import { OutboxEntry, SyncStore, entityResolved } from '../../../main/ets/model/Sync';
-import { migrateLegacySchedules, migrationRecords, MigrationRecord } from '../../../main/ets/model/UnifiedTasks';
+import { SyncStore, entityResolved } from '../../../main/ets/model/Sync';
+import { migrateLegacySchedules, migrationRecords, MigrationRecord, MigrationCrashPoint } from '../../../main/ets/model/UnifiedTasks';
 
 function resetMigrationState(): void {
   AppStorage.setOrCreate<string>('gnx_projects', '[]');
   AppStorage.setOrCreate<string>('gnx_schedules', '[]');
   AppStorage.setOrCreate<string>('gnx_outbox', '[]');
+  AppStorage.setOrCreate<string>('gnx_activity', '[]');
   AppStorage.setOrCreate<string>('gnx_conflicts', '');
   AppStorage.setOrCreate<string>('gnx_schedule_migrations', '');
   AppStorage.setOrCreate<boolean>('gnx_sync_suspended', true);
+  MigrationCrashPoint.crashAfter = '';
 }
 
-// 单日 Project（isSchedule 派生为 true）= 旧式日程
+// 单日 Project（isSchedule 派生 true）= 旧式日程；revision=3 验证 sourceRev 捕获与墓碑 baseRev
 function legacyProject(id: string): Project {
   const p: Project = new Project(id, '旧日程', '备注', '#B8860B', '2026-12-01', '2026-12-01', false, [], [], false);
-  p.revision = 1;
+  p.revision = 3;
   return p;
+}
+
+function seedLegacy(id: string): void {
+  AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject(id)]));
 }
 
 function migratedCopy(sourceId: string): Schedule {
@@ -42,120 +54,250 @@ function migratedCopy(sourceId: string): Schedule {
   return s;
 }
 
+function countOps(entityId: string, opType: string, entityType: string): number {
+  let n: number = 0;
+  for (const e of SyncStore.outbox()) {
+    if (e.entityId === entityId && e.opType === opType && entityResolved(e.entityType) === entityType) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function countActivities(action: string, entityType: string, entityId: string): number {
+  let n: number = 0;
+  for (const ev of SyncStore.activity()) {
+    if (ev.action === action && ev.entityType === entityType && ev.entityId === entityId) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function sourceExists(id: string): boolean {
+  for (const p of ProjectStore.load()) {
+    if (p.id === id) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function copyCount(sourceId: string, scheduleId: string): number {
+  let n: number = 0;
+  for (const s of ScheduleStore.load()) {
+    if (s.id === scheduleId || s.sourceProjectId === sourceId) {
+      n++;
+    }
+  }
+  return n;
+}
+
+// 恢复后统一验收（PR #11 二轮回归清单七条）：只有一份 Schedule、upsert/墓碑各恰一份
+// 可投递、Activity 无重复、源实体已删、最终 completed、再次启动零变化（幂等）
+function assertConverged(sourceId: string, scheduleId: string): void {
+  expect(copyCount(sourceId, scheduleId)).assertEqual(1);
+  expect(countOps(scheduleId, 'upsert', 'schedule')).assertEqual(1);
+  expect(countOps(sourceId, 'delete', 'project')).assertEqual(1);
+  expect(countActivities('create', 'schedule', scheduleId)).assertEqual(1);
+  expect(countActivities('delete', 'project', sourceId)).assertEqual(1);
+  expect(sourceExists(sourceId)).assertFalse();
+  const recs: MigrationRecord[] = migrationRecords();
+  expect(recs.length).assertEqual(1);
+  expect(recs[0].state).assertEqual('completed');
+  const ops: number = SyncStore.outbox().length;
+  const acts: number = SyncStore.activity().length;
+  const scheds: number = ScheduleStore.load().length;
+  expect(migrateLegacySchedules('user')).assertEqual(0);
+  expect(SyncStore.outbox().length).assertEqual(ops);
+  expect(SyncStore.activity().length).assertEqual(acts);
+  expect(ScheduleStore.load().length).assertEqual(scheds);
+}
+
+// 故障注入：第一次调用在 checkpoint 处中断（必须抛出 MIGRATION_CRASH:{name}），
+// 第二次调用无中断恢复并收敛——测试走真实生产写入路径，非模拟最终状态
+function crashAndResume(crashAt: string): number {
+  MigrationCrashPoint.crashAfter = crashAt;
+  let threw: boolean = false;
+  try {
+    migrateLegacySchedules('user');
+  } catch (e) {
+    threw = true;
+  }
+  expect(threw).assertTrue();
+  MigrationCrashPoint.crashAfter = '';
+  return migrateLegacySchedules('user');
+}
+
 export default function migrationTest() {
   describe('GnxMigrationTest', () => {
-    it('freshMigrationPersistsStartedAndCompleted', 0, () => {
+    it('freshMigrationPersistsFullStateMachine', 0, () => {
+      // 全新迁移：started→completed 全程 + 确定性 opId + sourceRev 捕获 + marker 落盘
       resetMigrationState();
-      const seed: Project[] = [legacyProject('p-old-1')];
-      AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify(seed));
-      const count: number = migrateLegacySchedules('user');
-      expect(count).assertEqual(1);
-      // 副本：确定性 ID + sourceProjectId 留痕
-      const schedules: Schedule[] = ScheduleStore.load();
-      expect(schedules.length).assertEqual(1);
-      expect(schedules[0].id).assertEqual('s-migrated-p-old-1');
-      expect(schedules[0].sourceProjectId).assertEqual('p-old-1');
-      // 原 Project 已删（墓碑 op 入 Outbox）
-      expect(ProjectStore.load().length).assertEqual(0);
-      // 状态机记录 completed
-      const recs: MigrationRecord[] = migrationRecords();
-      expect(recs.length).assertEqual(1);
-      expect(recs[0].migrationId).assertEqual('mig-p-old-1');
-      expect(recs[0].state).assertEqual('completed');
-      // 回归清单 7：Schedule 与墓碑 op 一致——upsert(schedule) + delete(project) 均在队列
-      const entries: OutboxEntry[] = SyncStore.outbox();
-      expect(entries.length).assertEqual(2);
-      let hasScheduleUpsert: boolean = false;
-      let hasProjectDelete: boolean = false;
-      for (const e of entries) {
-        if (e.entityId === 's-migrated-p-old-1' && e.opType === 'upsert'
-          && entityResolved(e.entityType) === 'schedule') {
-          hasScheduleUpsert = true;
+      seedLegacy('p-fresh');
+      expect(migrateLegacySchedules('user')).assertEqual(1);
+      // 确定性 opId 与墓碑版本链（sourceRev=3 → baseRev 3 / newRev 4）
+      let upOpId: string = '';
+      let upBase: number = -1;
+      let upNew: number = -1;
+      let delBase: number = -1;
+      let delNew: number = -1;
+      let delOpId: string = '';
+      for (const e of SyncStore.outbox()) {
+        if (e.entityId === 's-migrated-p-fresh' && e.opType === 'upsert') {
+          upOpId = e.opId;
+          upBase = e.baseRev;
+          upNew = e.newRev;
         }
-        if (e.entityId === 'p-old-1' && e.opType === 'delete'
-          && entityResolved(e.entityType) === 'project') {
-          hasProjectDelete = true;
+        if (e.entityId === 'p-fresh' && e.opType === 'delete') {
+          delOpId = e.opId;
+          delBase = e.baseRev;
+          delNew = e.newRev;
         }
       }
-      expect(hasScheduleUpsert).assertTrue();
-      expect(hasProjectDelete).assertTrue();
-    });
-
-    it('rerunIsIdempotent', 0, () => {
-      // 回归清单 5：重复调用不重复迁移
-      resetMigrationState();
-      AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-old-2')]));
-      expect(migrateLegacySchedules('user')).assertEqual(1);
-      expect(migrateLegacySchedules('user')).assertEqual(0);
-      expect(ScheduleStore.load().length).assertEqual(1);
-      expect(migrationRecords().length).assertEqual(1);
-      // 幂等重跑不追加任何 op
-      expect(SyncStore.outbox().length).assertEqual(2);
-    });
-
-    it('interruptedStartedWithCopyAndSourceResumes', 0, () => {
-      // 回归清单 4：进程在"副本已建、原记录删除 op 未投递/未生效"处被杀——
-      // 重启后凭 started 记录 + 确定性 ID 恢复：补删原记录、补记 completed、不重建副本
-      resetMigrationState();
-      AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-old-3')]));
-      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-old-3')]));
-      AppStorage.setOrCreate<string>('gnx_schedule_migrations',
-        JSON.stringify([new MigrationRecord('mig-p-old-3', 'p-old-3', 's-migrated-p-old-3', 'started', 't0', '')]));
-      const count: number = migrateLegacySchedules('user');
-      expect(count).assertEqual(1);
-      expect(ScheduleStore.load().length).assertEqual(1);
-      expect(ProjectStore.load().length).assertEqual(0);
+      expect(upOpId).assertEqual('migup-s-migrated-p-fresh');
+      expect(upBase).assertEqual(0);
+      expect(upNew).assertEqual(1);
+      expect(delOpId).assertEqual('migdel-p-fresh');
+      expect(delBase).assertEqual(3);
+      expect(delNew).assertEqual(4);
+      // 状态机记录：completed + 扩展字段
       const recs: MigrationRecord[] = migrationRecords();
       expect(recs.length).assertEqual(1);
       expect(recs[0].state).assertEqual('completed');
+      expect(recs[0].sourceRev).assertEqual(3);
+      expect(recs[0].upsertOpId).assertEqual('migup-s-migrated-p-fresh');
+      expect(recs[0].deleteOpId).assertEqual('migdel-p-fresh');
+      expect(recs[0].upsertEnqueued).assertTrue();
+      expect(recs[0].deleteEnqueued).assertTrue();
+      assertConverged('p-fresh', 's-migrated-p-fresh');
     });
 
-    it('interruptedStartedWithCopyAndNoSourceCompletesViaRecoveryScan', 0, () => {
-      // 回归清单 4 变体：started 记录 + 副本已建 + 原 Project 已失（删除已生效）
-      // ——恢复扫描补记 completed，不再产生任何写入
+    it('crashAfterStartedRecoversAState', 0, () => {
+      // A 态：started 已持久化但 Schedule 未建
       resetMigrationState();
-      AppStorage.setOrCreate<string>('gnx_projects', '[]');
-      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-old-4')]));
-      AppStorage.setOrCreate<string>('gnx_schedule_migrations',
-        JSON.stringify([new MigrationRecord('mig-p-old-4', 'p-old-4', 's-migrated-p-old-4', 'started', 't0', '')]));
-      const count: number = migrateLegacySchedules('user');
-      expect(count).assertEqual(1);
-      expect(ScheduleStore.load().length).assertEqual(1);
-      expect(migrationRecords()[0].state).assertEqual('completed');
-      // 恢复扫描只补记账，不追加 op
-      expect(SyncStore.outbox().length).assertEqual(0);
+      seedLegacy('p-crash-a');
+      expect(crashAndResume('started')).assertEqual(1);
+      assertConverged('p-crash-a', 's-migrated-p-crash-a');
+    });
+
+    it('crashAfterScheduleWriteRecoversBState', 0, () => {
+      // B 态：Schedule 数据已写入但 upsert op 未入 Outbox——副本存在≠迁移成功，op 必须补齐
+      resetMigrationState();
+      seedLegacy('p-crash-b');
+      expect(crashAndResume('scheduleWrite')).assertEqual(1);
+      assertConverged('p-crash-b', 's-migrated-p-crash-b');
+    });
+
+    it('crashAfterUpsertEnqueueRecovers', 0, () => {
+      // upsert op 已入队、审计未记：恢复不重复入队（确定性 opId 幂等）、补审计
+      resetMigrationState();
+      seedLegacy('p-crash-c1');
+      expect(crashAndResume('upsertEnqueue')).assertEqual(1);
+      assertConverged('p-crash-c1', 's-migrated-p-crash-c1');
+    });
+
+    it('crashAfterUpsertActivityRecovers', 0, () => {
+      resetMigrationState();
+      seedLegacy('p-crash-c2');
+      expect(crashAndResume('upsertActivity')).assertEqual(1);
+      assertConverged('p-crash-c2', 's-migrated-p-crash-c2');
+    });
+
+    it('crashAfterUpsertMarkerRecovers', 0, () => {
+      resetMigrationState();
+      seedLegacy('p-crash-c3');
+      expect(crashAndResume('upsertMarker')).assertEqual(1);
+      assertConverged('p-crash-c3', 's-migrated-p-crash-c3');
+    });
+
+    it('crashAfterDeleteEnqueueRecovers', 0, () => {
+      // C 态：upsert 已入队、Project 未删——墓碑已入队，恢复不重复、补审计、删实体
+      resetMigrationState();
+      seedLegacy('p-crash-c4');
+      expect(crashAndResume('deleteEnqueue')).assertEqual(1);
+      assertConverged('p-crash-c4', 's-migrated-p-crash-c4');
+    });
+
+    it('crashAfterDeleteActivityRecovers', 0, () => {
+      resetMigrationState();
+      seedLegacy('p-crash-c5');
+      expect(crashAndResume('deleteActivity')).assertEqual(1);
+      assertConverged('p-crash-c5', 's-migrated-p-crash-c5');
+    });
+
+    it('crashAfterDeleteMarkerRecovers', 0, () => {
+      resetMigrationState();
+      seedLegacy('p-crash-c6');
+      expect(crashAndResume('deleteMarker')).assertEqual(1);
+      assertConverged('p-crash-c6', 's-migrated-p-crash-c6');
+    });
+
+    it('crashAfterProjectDeleteRecoversEState', 0, () => {
+      // E 态：两 op 已入队、源实体已删、completed 未落盘——恢复扫描补记，不重复入队
+      resetMigrationState();
+      seedLegacy('p-crash-e');
+      expect(crashAndResume('projectDelete')).assertEqual(1);
+      assertConverged('p-crash-e', 's-migrated-p-crash-e');
+    });
+
+    it('crashAfterCompletedRecoversFState', 0, () => {
+      // F 态变体：completed 已持久化（两 op 已入队）——重跑纯幂等收敛（返回 0，零重复）；
+      // "completed 未落盘"窗口由 crashAfterProjectDeleteRecoversEState 覆盖
+      resetMigrationState();
+      seedLegacy('p-crash-f');
+      expect(crashAndResume('completed')).assertEqual(0);
+      assertConverged('p-crash-f', 's-migrated-p-crash-f');
     });
 
     it('preStateMachineMigrationIsBackfilled', 0, () => {
-      // 生产环境已有状态机上线前完成的迁移（无记录）+ 旧客户端重建路径：
-      // 副本在、无记录、原 Project 仍在 → 补删原记录 + 回填 completed 记录
+      // 状态机上线前的存量迁移（副本在、无记录、原 Project 仍在）：
+      // 补删原记录（墓碑入队）+ 回填 completed；upsert 已由旧路径投递过，不补 op
       resetMigrationState();
       AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-old-5')]));
       AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-old-5')]));
-      const count: number = migrateLegacySchedules('user');
-      expect(count).assertEqual(0);
-      expect(ProjectStore.load().length).assertEqual(0);
-      expect(ScheduleStore.load().length).assertEqual(1);
+      expect(migrateLegacySchedules('user')).assertEqual(1);
+      expect(sourceExists('p-old-5')).assertFalse();
+      expect(copyCount('p-old-5', 's-migrated-p-old-5')).assertEqual(1);
+      expect(countOps('p-old-5', 'delete', 'project')).assertEqual(1);
+      expect(countOps('s-migrated-p-old-5', 'upsert', 'schedule')).assertEqual(0); // 不重放已投递的 upsert
       const recs: MigrationRecord[] = migrationRecords();
       expect(recs.length).assertEqual(1);
       expect(recs[0].state).assertEqual('completed');
       expect(recs[0].scheduleId).assertEqual('s-migrated-p-old-5');
+      // 再次启动不重复
+      const ops: number = SyncStore.outbox().length;
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(SyncStore.outbox().length).assertEqual(ops);
     });
 
-    it('completedRecordWithoutCopyDoesNotRebuild', 0, () => {
-      // completed 记录 + 副本已失（迁移后日程被用户删除）+ 原 Project 重现
-      // （远端陈旧数据）：视为已迁移——只补删原记录，不重建副本（尊重删除意图）
+    it('completedRecordWithoutCopyDoesNotResurrectSchedule', 0, () => {
+      // completed 记录 + 副本已失（迁移后日程被用户删除）+ 原 Project 重现（远端陈旧
+      // 数据）：视为已迁移——只补删原记录（新 opId 墓碑），不重建副本（尊重删除意图）
       resetMigrationState();
       AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-old-6')]));
       AppStorage.setOrCreate<string>('gnx_schedules', '[]');
       AppStorage.setOrCreate<string>('gnx_schedule_migrations',
         JSON.stringify([new MigrationRecord('mig-p-old-6', 'p-old-6', 's-migrated-p-old-6', 'completed', 't0', 't1')]));
-      const count: number = migrateLegacySchedules('user');
-      expect(count).assertEqual(0);
-      expect(ProjectStore.load().length).assertEqual(0);
-      expect(ScheduleStore.load().length).assertEqual(0);
-      expect(migrationRecords().length).assertEqual(1);
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(sourceExists('p-old-6')).assertFalse();
+      expect(copyCount('p-old-6', 's-migrated-p-old-6')).assertEqual(0); // 不复活
+      expect(countOps('p-old-6', 'delete', 'project')).assertEqual(1); // 再删除走新 UUID opId
+      expect(countOps('s-migrated-p-old-6', 'upsert', 'schedule')).assertEqual(0);
       expect(migrationRecords()[0].state).assertEqual('completed');
+    });
+
+    it('dStateDefenseReenqueuesMissingTombstone', 0, () => {
+      // D 态防御（旧路径排序：源实体已删而墓碑未入队；v1 记录缺新字段）：
+      // 恢复补齐墓碑与 upsert，不丢墓碑、不重复。原始 JSON 模拟 v1 落盘记录
+      // （缺 sourceRev/opId/marker 字段——归一化路径）
+      resetMigrationState();
+      AppStorage.setOrCreate<string>('gnx_projects', '[]');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-old-d')]));
+      AppStorage.setOrCreate<string>('gnx_schedule_migrations',
+        '[{"migrationId":"mig-p-old-d","sourceProjectId":"p-old-d","scheduleId":"s-migrated-p-old-d","state":"started","createdAt":"t0","completedAt":""}]');
+      expect(migrateLegacySchedules('user')).assertEqual(1);
+      assertConverged('p-old-d', 's-migrated-p-old-d');
     });
   });
 }

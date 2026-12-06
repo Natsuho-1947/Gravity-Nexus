@@ -6,20 +6,32 @@
  * v8 阶段三起日程独立为 ScheduleStore 实体（tab 14 → SchedulePage）。不迁移则
  * 旧数据（如"车展"）只在首页/日历可见、日程页不可见，形成数据源割裂。
  *
- * 迁移（migrateLegacySchedules，PR #11 审查修复②：持久化状态机版本）：
- * - 调用方契约：必须在 downSync 成功（远端状态已知）且未暂停同步后调用
- *   （Index 启动链：downSync → drainOutbox → migrate → drainOutbox）。
- * - 迁移状态机记录持久化在 gnx_schedule_migrations（ReliableStore STRING_KEYS 内，
- *   写穿透落盘）：每条 MigrationRecord 以确定性 migrationId='mig-{sourceProjectId}'
- *   定位，state 'started'（写入副本前落盘）→ 'completed'（删原记录后落盘）。
- * - 副本 ID 确定性：'s-migrated-{原id}'——进程在任意一步被杀，重启后凭同一 ID
- *   判定"副本已建/原记录已删"的中间态，重放安全，不重复创建、不丢数据。
- * - 单条迁移步骤：落盘 started → 建副本（createOne 入 Outbox）→ 删原 Project
- *   （deleteOne 墓碑 op）→ 落盘 completed。
- * - 恢复扫描：启动时先收敛遗留 'started' 记录——副本在 + 原记录已失 → 补记
- *   completed；副本在 + 原记录仍在 → 主循环补删补记；副本缺 → 按确定性 ID 重放创建。
- * - 状态机上线前的存量迁移（无记录）与旧客户端重建：主循环凭副本存在
- *   （id 命中或 sourceProjectId 命中）识别已完成迁移，补删原记录并回填 completed 记录。
+ * 迁移状态机 v2（PR #11 二轮审查修复②：覆盖 A–F 六种中断恢复）：
+ * - 调用方契约：必须在 downSync 成功（远端状态已知）、迁移前 Outbox 投递完成
+ *   （Index 启动链：downSync → await drainOutbox → migrate → drainOutbox）且未暂停
+ *   同步后调用；迁移产生的 op 由调用方统一投递（本模块不经 createOne/deleteOne，
+ *   不中途触发投递——迁移操作与旧操作不并行投递）。
+ * - 持久化记录 gnx_schedule_migrations（ReliableStore STRING_KEYS 内，写穿透落盘）：
+ *   MigrationRecord 以确定性 migrationId='mig-{sourceProjectId}' 定位；除 state
+ *   （'started'→'completed'）外，还持久化 sourceRev（迁移时 Project 版本，墓碑 baseRev）、
+ *   upsertOpId/deleteOpId（确定性操作幂等键）与 upsertEnqueued/deleteEnqueued
+ *   （"op 已入队"marker——与"op 仍在队"（hasQueuedOp）三重判据共同支撑重放安全）。
+ * - 单条迁移步骤排序（先持久化意图，再做破坏性/外部可见动作；每个持久化边界后跟
+ *   checkpoint 测试注入点）：① 落盘 started（捕获 sourceRev）→ ② 写副本实体（确定性
+ *   ID 's-migrated-{原id}'，直写）→ ③ upsert op 入队（确定性 opId 'migup-{scheduleId}'）
+ *   → ④ create 审计 → ⑤ 落盘 upsert marker → ⑥ 墓碑 op 入队（'migdel-{原id}'，
+ *   baseRev=sourceRev）→ ⑦ delete 审计 → ⑧ 落盘 delete marker → ⑨ 删原实体（直写）
+ *   → ⑩ 落盘 completed。⑥先于⑨入队消除 D 态窗口（旧路径实体先删后入队，中断即丢墓碑）。
+ * - 中断恢复判据：marker 布尔 + 确定性 opId 查队（含冲突态条目）+ Outbox/审计查重
+ *   + 实体存在性 + 迁移记录，缺哪步补哪步；同 opId 重放被服务端 duplicate 幂等吸收，
+ *   不重复建副本、不重复产生无意义 op、不重复记审计；"副本存在"不当作迁移成功
+ *   （B 态：副本在而 upsert op 缺失 → 必须补齐 op）。
+ * - 状态机上线前的存量迁移（无记录）与旧客户端重建：主循环凭副本存在识别，回填
+ *   completed 记录并收敛源记录删除（upsert 侧已由旧路径投递过，不重放）。
+ * - completed 记录且副本已失（迁移后日程被用户删除）时源 Project 重现（远端陈旧
+ *   数据）：只补删源记录，不重建副本——尊重用户删除意图。
+ * - 故障注入：MigrationCrashPoint.crashAfter（仅测试用，生产恒 ''）设为某 checkpoint
+ *   名后，状态机在该持久化边界完成后抛出 MIGRATION_CRASH:{name}，模拟进程被杀。
  * - isAllDay=true（旧模型无时间信息）；ccSent → legacyCcSent 归档，未发送的 cc
  *   意图不迁移——避免迁移触发发送。
  *
@@ -30,7 +42,22 @@
 
 import { Project, ProjectStore, isSchedule } from './Project';
 import { Schedule, ScheduleStore, PersonRef } from './Schedule';
+import { OutboxEntry, ActivityEvent, SyncStore, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
+
+// PR #11 二轮审查修复②：迁移故障注入钩子（仅测试用；生产恒 ''，checkpoint 恒直通）。
+// 设为某 checkpoint 名（'started'/'scheduleWrite'/…/'completed'）后，迁移状态机在
+// 该持久化边界完成后抛出 MIGRATION_CRASH:{name}——测试借此在真实生产写入路径上
+// 模拟进程中断，再重跑 migrateLegacySchedules 验证恢复。
+export class MigrationCrashPoint {
+  static crashAfter: string = '';
+}
+
+function checkpoint(name: string): void {
+  if (MigrationCrashPoint.crashAfter === name) {
+    throw new Error('MIGRATION_CRASH:' + name);
+  }
+}
 
 // Schedule → 旧视图"伪 Project"：起止同日（isSchedule 派生为 true），
 // 完成/审计四件套映射齐全；cc 取 PersonRef.displayName 快照（旧模型 cc 为姓名数组）
@@ -68,7 +95,12 @@ export function loadProjectsAndSchedules(): Project[] {
 
 // PR #11 审查修复②：迁移状态机持久化记录（key: gnx_schedule_migrations，JSON 数组）。
 // migrationId 确定性（'mig-{sourceProjectId}'）——同一旧 Project 的迁移跨进程重启
-// 凭 ID 定位同一记录；scheduleId 同为确定性（'s-migrated-{原id}'），保证重放安全
+// 凭 ID 定位同一记录；scheduleId（'s-migrated-{原id}'）与 upsertOpId/deleteOpId
+// 同为确定性，保证重放安全。v2 扩展字段（PR #11 二轮审查修复②）：sourceRev 捕获
+// 迁移时 Project 版本（推迟窗口内用户编辑过也能对上墓碑 baseRev）；upsertEnqueued/
+// deleteEnqueued 为"op 已入队"marker（true=已入队且已持久化；与队列查重互补，
+// 覆盖"已入队且已投递出队"的中断窗口）。旧记录 JSON 反序列化后新字段缺失，
+// migrationRecords() 内统一归一为安全默认值。
 export class MigrationRecord {
   migrationId: string = '';
   sourceProjectId: string = '';
@@ -76,15 +108,27 @@ export class MigrationRecord {
   state: string = ''; // 'started' | 'completed'
   createdAt: string = '';
   completedAt: string = '';
+  sourceRev: number = 0;
+  upsertOpId: string = ''; // 确定性：'migup-{scheduleId}'
+  deleteOpId: string = ''; // 确定性：'migdel-{sourceProjectId}'（completed 后源重现的再删除取新 UUID）
+  upsertEnqueued: boolean = false; // upsert op 已入队 marker
+  deleteEnqueued: boolean = false; // 墓碑 op 已入队 marker
 
   constructor(migrationId: string, sourceProjectId: string, scheduleId: string,
-    state: string, createdAt: string, completedAt: string) {
+    state: string, createdAt: string, completedAt: string,
+    sourceRev: number = 0, upsertOpId: string = '', deleteOpId: string = '',
+    upsertEnqueued: boolean = false, deleteEnqueued: boolean = false) {
     this.migrationId = migrationId;
     this.sourceProjectId = sourceProjectId;
     this.scheduleId = scheduleId;
     this.state = state;
     this.createdAt = createdAt;
     this.completedAt = completedAt;
+    this.sourceRev = sourceRev;
+    this.upsertOpId = upsertOpId;
+    this.deleteOpId = deleteOpId;
+    this.upsertEnqueued = upsertEnqueued;
+    this.deleteEnqueued = deleteEnqueued;
   }
 }
 
@@ -95,7 +139,26 @@ export function migrationRecords(): MigrationRecord[] {
   if (text === undefined || text === '') {
     return [];
   }
-  return JSON.parse(text) as MigrationRecord[];
+  const parsed: MigrationRecord[] = JSON.parse(text) as MigrationRecord[];
+  // 旧记录（状态机 v1/v2 之前落盘）缺新字段：归一为安全默认值（falsy 语义不变）
+  for (const r of parsed) {
+    if (!r.sourceRev) {
+      r.sourceRev = 0;
+    }
+    if (!r.upsertOpId) {
+      r.upsertOpId = '';
+    }
+    if (!r.deleteOpId) {
+      r.deleteOpId = '';
+    }
+    if (!r.upsertEnqueued) {
+      r.upsertEnqueued = false;
+    }
+    if (!r.deleteEnqueued) {
+      r.deleteEnqueued = false;
+    }
+  }
+  return parsed;
 }
 
 function saveMigrationRecords(list: MigrationRecord[]): void {
@@ -122,27 +185,191 @@ function findMigratedCopy(schedules: Schedule[], sourceProjectId: string, schedu
   return null;
 }
 
-// 一次性迁移旧式单日日程 → ScheduleStore（PR #11 审查修复②：持久化状态机版本）。
-// 返回本次迁移条数（0=无需迁移）。actor：审计与 op 的操作者。
-// 调用方契约：downSync 成功后调用（远端状态已知），迁移后由调用方 drainOutbox 投递
-// （ScheduleStore.createOne 不自行投递；ProjectStore.deleteOne 内部会顺带投递）。
-// 进程在任意中间态被杀均安全：started 已落盘，重启后恢复扫描/主循环按确定性 ID 收敛。
+// 队列查重（含冲突态条目：冲突条目仍在 Outbox，不得重复入队）
+function hasQueuedOp(opId: string): boolean {
+  if (opId === '') {
+    return false;
+  }
+  for (const e of SyncStore.outbox()) {
+    if (e.opId === opId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 该 Project 实体是否已有在队墓碑 op（任意 opId——覆盖旧路径 UUID opId 与
+// completed 后再删除取新 UUID 的场景，防双墓碑）
+function hasQueuedDeleteFor(entityId: string): boolean {
+  for (const e of SyncStore.outbox()) {
+    if (e.entityId === entityId && e.opType === 'delete' && entityResolved(e.entityType) === 'project') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasActivity(entityType: string, entityId: string, action: string): boolean {
+  for (const ev of SyncStore.activity()) {
+    if (ev.entityType === entityType && ev.entityId === entityId && ev.action === action) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 审计补记（查重防重复记账：崩溃在"审计写入"与"marker 落盘"之间重放不重复）
+function recordActivityIfMissing(entityType: string, entityId: string, entityName: string,
+  action: string, actor: string, revision: number): void {
+  if (hasActivity(entityType, entityId, action)) {
+    return;
+  }
+  SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+    SyncStore.deviceId(), actor, action, entityType, entityId, entityName, [], revision));
+}
+
+// 移除本地 Project 实体（直写整包，不入队不记审计——墓碑 op 由调用方保证已在队）
+function removeProjectEntity(id: string): void {
+  const rest: Project[] = ProjectStore.load().filter((p: Project) => p.id !== id);
+  ProjectStore.save(rest);
+}
+
+// 写迁移副本（确定性 ID + sourceProjectId 留痕；直写：不入队不审计，op/审计由
+// 调用方按状态机步骤补齐）。已存在同 ID 副本时原样保留（不覆盖——远端已采纳
+// 演进过的副本 rev>1 不得被重放覆写）
+function writeMigratedCopy(p: Project, scheduleId: string, actor: string, now: string): Schedule {
+  const existing: Schedule | null = ScheduleStore.scheduleById(scheduleId);
+  if (existing !== null) {
+    return existing;
+  }
+  const s: Schedule = new Schedule(scheduleId, p.name, p.desc, p.color, p.startDate, true);
+  s.status = p.done ? 'done' : 'planned';
+  s.completedAt = p.doneAt;
+  s.byAgent = p.byAgent;
+  s.hidden = p.hidden;
+  const archived: PersonRef[] = [];
+  for (const name of p.ccSent) {
+    archived.push(new PersonRef('', name));
+  }
+  s.legacyCcSent = archived;
+  s.sourceProjectId = p.id;
+  s.revision = 1;
+  s.origin = actor;
+  s.lastModifiedBy = actor;
+  s.updatedAt = now;
+  const list: Schedule[] = ScheduleStore.load();
+  list.push(s);
+  ScheduleStore.save(list);
+  return s;
+}
+
+// B 态收敛（副本已建成但 upsert op 可能未入队）：补齐 upsert op + create 审计 + marker。
+// 跳过判据（任一成立即视为已入队/已投递）：v2 marker、确定性 opId 仍在队、
+// create 审计已记（旧路径 createOne 入队后才记审计）、副本 rev>1（远端已采纳并演进，
+// 重放 upsert 会制造冲突）。副本存在≠迁移成功——op 缺失必须补齐。
+function ensureUpsertDelivered(copy: Schedule, rec: MigrationRecord, actor: string): void {
+  if (!rec.upsertEnqueued && !hasQueuedOp(rec.upsertOpId)
+    && !hasActivity('schedule', copy.id, 'create') && copy.revision <= 1) {
+    if (rec.upsertOpId === '') {
+      rec.upsertOpId = 'migup-' + copy.id;
+    }
+    SyncStore.enqueue(new OutboxEntry(rec.upsertOpId, copy.id, 'upsert', 0, 1,
+      JSON.stringify(copy), actor, new Date().toISOString(), 'schedule'));
+  }
+  recordActivityIfMissing('schedule', copy.id, copy.name, 'create', actor, copy.revision);
+  rec.upsertEnqueued = true;
+}
+
+// 源 Project 记录删除的幂等收敛（副本在/已完成迁移各恢复分支共用）：
+// - 墓碑仍在队（含冲突态）或 marker 已置 → 不再入队，只补审计、删实体；
+// - 两者皆无 → 入队墓碑（确定性 opId 'migdel-{原id}'；completed 后源重现的再删除
+//   取新 UUID——旧确定性 opId 已被服务端去重，重放无效）+ 置 marker 落盘；
+// 最后统一直写移除本地实体（不经 deleteOne：迁移操作不走普通路径投递，
+// 避免中途 drain 与 UUID opId）。
+function ensureSourceDeletion(p: Project, rec: MigrationRecord, actor: string, records: MigrationRecord[]): void {
+  if (!hasQueuedDeleteFor(p.id) && !rec.deleteEnqueued) {
+    let opId: string = rec.deleteOpId !== '' ? rec.deleteOpId : 'migdel-' + p.id;
+    if (rec.state === 'completed') {
+      opId = SyncStore.newId();
+    }
+    SyncStore.enqueue(new OutboxEntry(opId, p.id, 'delete', p.revision, p.revision + 1, '',
+      actor, new Date().toISOString(), 'project'));
+    rec.deleteOpId = opId;
+    rec.deleteEnqueued = true;
+    saveMigrationRecords(records);
+  }
+  recordActivityIfMissing('project', p.id, p.name, 'delete', actor, p.revision);
+  removeProjectEntity(p.id);
+}
+
+// 全新迁移 / 无副本 started 记录（A 态）的逐步执行：每个持久化边界后跟 checkpoint。
+// 每步幂等：marker 布尔 + 确定性 opId 查队 + 实体/审计查重，重放安全（同 opId 重放
+// 被服务端 duplicate 幂等吸收）。排序原则：墓碑 op 入队（⑥）先于源实体移除（⑨），
+// 消除旧路径 D 态窗口；任何数据写入之前 started 已落盘（①，调用方完成）。
+function runMigrationSteps(p: Project, rec: MigrationRecord, actor: string, records: MigrationRecord[]): void {
+  const now: string = new Date().toISOString();
+  // ② 写副本实体（确定性 ID；直写）
+  const copy: Schedule = writeMigratedCopy(p, rec.scheduleId, actor, now);
+  checkpoint('scheduleWrite');
+  // ③ upsert op 入队（确定性 opId；baseRev 0 → newRev 1）
+  if (!rec.upsertEnqueued && !hasQueuedOp(rec.upsertOpId)) {
+    SyncStore.enqueue(new OutboxEntry(rec.upsertOpId, rec.scheduleId, 'upsert', 0, 1,
+      JSON.stringify(copy), actor, new Date().toISOString(), 'schedule'));
+  }
+  checkpoint('upsertEnqueue');
+  // ④ create 审计（查重）
+  recordActivityIfMissing('schedule', rec.scheduleId, copy.name, 'create', actor, copy.revision);
+  checkpoint('upsertActivity');
+  // ⑤ upsert marker 落盘
+  if (!rec.upsertEnqueued) {
+    rec.upsertEnqueued = true;
+    saveMigrationRecords(records);
+  }
+  checkpoint('upsertMarker');
+  // ⑥ 墓碑 op 入队（baseRev 取 started 捕获的 sourceRev；防御性兜底当前 revision）
+  const sourceRev: number = rec.sourceRev > 0 ? rec.sourceRev : p.revision;
+  if (!rec.deleteEnqueued && !hasQueuedOp(rec.deleteOpId) && !hasQueuedDeleteFor(p.id)) {
+    SyncStore.enqueue(new OutboxEntry(rec.deleteOpId, p.id, 'delete', sourceRev, sourceRev + 1, '',
+      actor, new Date().toISOString(), 'project'));
+  }
+  checkpoint('deleteEnqueue');
+  // ⑦ delete 审计（查重）
+  recordActivityIfMissing('project', p.id, p.name, 'delete', actor, sourceRev);
+  checkpoint('deleteActivity');
+  // ⑧ delete marker 落盘
+  if (!rec.deleteEnqueued) {
+    rec.deleteEnqueued = true;
+    saveMigrationRecords(records);
+  }
+  checkpoint('deleteMarker');
+  // ⑨ 移除源 Project 实体（直写；墓碑已在队）
+  removeProjectEntity(p.id);
+  checkpoint('projectDelete');
+  // ⑩ completed 落盘
+  rec.state = 'completed';
+  rec.completedAt = new Date().toISOString();
+  saveMigrationRecords(records);
+  checkpoint('completed');
+}
+
+// 一次性迁移旧式单日日程 → ScheduleStore（PR #11 二轮审查修复②：状态机 v2）。
+// 返回本次迁移/收敛条数（0=无需迁移）。actor：审计与 op 的操作者。
+// 调用方契约：downSync 成功且迁移前投递完成后调用；迁移 op 由调用方统一投递。
+// 进程在任意持久化边界被杀均安全：恢复凭 marker + 确定性 ID/opId + 队列/审计查重
+// 从缺失步骤续跑，不重复建副本、不丢墓碑、不重复产生 op/审计、不复活用户已删数据。
 export function migrateLegacySchedules(actor: string): number {
   const now: string = new Date().toISOString();
   const records: MigrationRecord[] = migrationRecords();
+  let count: number = 0;
+
+  // ---- 恢复扫描：started 记录且源 Project 已不在本地（E/F 态：op 已入队/已投递，
+  // 实体已删而 completed 未落盘；及旧路径 D 态：实体已删而墓碑未入队）----
   const projects: Project[] = ProjectStore.load();
   const schedules: Schedule[] = ScheduleStore.load();
-  let count: number = 0;
-  let dirty: boolean = false;
-
-  // ---- 恢复扫描：收敛上次进程中断遗留的 'started' 记录 ----
-  // 副本已建 + 原 Project 已不在（删除 op 已生效）→ 迁移事实上完成，补记 completed。
-  // 其余 started 组合（副本在+原记录在 / 副本缺）由下方主循环按条目恢复。
   for (const rec of records) {
     if (rec.state !== 'started') {
       continue;
     }
-    const copy: Schedule | null = findMigratedCopy(schedules, rec.sourceProjectId, rec.scheduleId);
     let sourceStillThere: boolean = false;
     for (const p of projects) {
       if (p.id === rec.sourceProjectId) {
@@ -150,78 +377,99 @@ export function migrateLegacySchedules(actor: string): number {
         break;
       }
     }
-    if (copy !== null && !sourceStillThere) {
+    if (sourceStillThere) {
+      continue; // 主循环按条目恢复（源仍在：B/C 态等）
+    }
+    const copy: Schedule | null = findMigratedCopy(schedules, rec.sourceProjectId, rec.scheduleId);
+    if (copy === null) {
+      // started + 副本缺 + 源已失：源在迁移动手前已被用户/远端删除（v2 排序下
+      // 副本先于源删除建成，副本缺即副本从未建成）——两侧都不复活，收敛记账即可
       rec.state = 'completed';
       rec.completedAt = now;
       count++;
-      dirty = true;
+      saveMigrationRecords(records);
+      continue;
     }
-  }
-  if (dirty) {
+    // 副本在 + 源已失：B 态收敛（upsert 侧缺则补齐）+ D 态防御（旧路径排序下
+    // 源实体已删而墓碑未入队——按记录补墓碑，不丢墓碑；旧路径入队后才记审计，
+    // 故"无墓碑且无 delete 审计"才判定墓碑缺失，避免对已投递墓碑重复入队）
+    ensureUpsertDelivered(copy, rec, actor);
+    if (!rec.deleteEnqueued && !hasQueuedDeleteFor(rec.sourceProjectId)
+      && !hasActivity('project', rec.sourceProjectId, 'delete')) {
+      const baseRev: number = rec.sourceRev > 0 ? rec.sourceRev : 0;
+      let opId: string = rec.deleteOpId !== '' ? rec.deleteOpId : 'migdel-' + rec.sourceProjectId;
+      SyncStore.enqueue(new OutboxEntry(opId, rec.sourceProjectId, 'delete', baseRev, baseRev + 1, '',
+        actor, new Date().toISOString(), 'project'));
+      rec.deleteOpId = opId;
+      rec.deleteEnqueued = true;
+    }
+    recordActivityIfMissing('project', rec.sourceProjectId, copy.name, 'delete', actor,
+      rec.sourceRev > 0 ? rec.sourceRev : copy.revision);
+    rec.state = 'completed';
+    rec.completedAt = now;
+    count++;
     saveMigrationRecords(records);
-    dirty = false;
   }
 
-  // ---- 主循环：扫描遗留单日 Project ----
-  const legacy: Project[] = projects.filter((p: Project) => isSchedule(p));
+  // ---- 主循环：本地仍存在的遗留单日 Project（全新迁移 + A/B/C 态中断恢复 + 存量回填）----
+  const legacy: Project[] = ProjectStore.load().filter((p: Project) => isSchedule(p));
   for (const p of legacy) {
     const migId: string = 'mig-' + p.id;
     const scheduleId: string = 's-migrated-' + p.id;
-    const copy: Schedule | null = findMigratedCopy(schedules, p.id, scheduleId);
+    const upsertOpId: string = 'migup-' + scheduleId;
+    const deleteOpId: string = 'migdel-' + p.id;
+    const copy: Schedule | null = findMigratedCopy(ScheduleStore.load(), p.id, scheduleId);
     let rec: MigrationRecord | null = findMigrationRecord(records, migId);
 
     if (copy !== null) {
-      // 副本已存在（状态机上线前的存量迁移、旧客户端重建、或上一轮 started 中断）：
-      // 不重复建副本，只补删原记录；无记录则回填 completed（scheduleId 以实际副本为准）
-      ProjectStore.deleteOne(p.id, actor);
+      // 副本已在（B/C 态中断、状态机上线前存量迁移、旧客户端重建）：
+      // 不重建副本，补齐 upsert 侧缺口（副本存在≠迁移成功），再收敛源记录删除
       if (rec === null) {
-        rec = new MigrationRecord(migId, p.id, copy.id, 'completed', now, now);
+        // 存量迁移回填：副本由旧路径产生（upsert 已入队投递过——marker 置 true
+        // 不重放），补建记录后续走 started 收敛
+        rec = new MigrationRecord(migId, p.id, copy.id, 'started', now, '',
+          p.revision, 'migup-' + copy.id, deleteOpId, true, false);
         records.push(rec);
-      } else if (rec.state === 'started') {
+        saveMigrationRecords(records);
+      }
+      if (rec.state === 'started') {
+        ensureUpsertDelivered(copy, rec, actor);
+        ensureSourceDeletion(p, rec, actor, records);
         rec.state = 'completed';
-        rec.completedAt = now;
+        rec.completedAt = new Date().toISOString();
+        count++;
+        saveMigrationRecords(records);
+      } else {
+        // completed 记录 + 源重现（远端陈旧数据）：只补删源记录，不重建副本
+        ensureSourceDeletion(p, rec, actor, records);
+      }
+      continue;
+    }
+
+    // 副本缺 + 已有"副本曾建成"证据（completed 记录；或 started 且 upsert 已入队/
+    // create 审计已记 → 迁移后副本被用户删除）：尊重删除意图，不重建副本，只收敛源记录
+    if (rec !== null && (rec.state === 'completed'
+      || rec.upsertEnqueued || hasActivity('schedule', rec.scheduleId, 'create'))) {
+      ensureSourceDeletion(p, rec, actor, records);
+      if (rec.state === 'started') {
+        rec.state = 'completed';
+        rec.completedAt = new Date().toISOString();
         count++;
       }
       saveMigrationRecords(records);
       continue;
     }
 
-    // completed 记录但副本已失（迁移后日程被用户删除）且原 Project 重现
-    // （远端陈旧数据/备份恢复）：视为已迁移，只补删原记录，不重建副本——
-    // 尊重用户删除意图，且不重复创建。非单日重现（他端改期为区间）不进本循环，
-    // 不受迁移状态机影响
-    if (rec !== null && rec.state === 'completed') {
-      ProjectStore.deleteOne(p.id, actor);
-      continue;
-    }
-
-    // 无副本：正常迁移，或按 started 记录恢复（确定性 ID → 重放创建安全）
+    // 无副本无证据：全新迁移，或 A 态（started 已落盘、任何数据写入前被杀）恢复——
+    // 从缺失步骤续跑（确定性 ID/操作 ID → 重放安全）
     if (rec === null) {
-      rec = new MigrationRecord(migId, p.id, scheduleId, 'started', now, '');
+      rec = new MigrationRecord(migId, p.id, scheduleId, 'started', now, '',
+        p.revision, upsertOpId, deleteOpId, false, false);
       records.push(rec);
+      saveMigrationRecords(records); // ① started 先于任何数据写入落盘
     }
-    // ① 任何数据写入之前先落盘 started（进程此后被杀可凭记录恢复）
-    saveMigrationRecords(records);
-    // ② 建副本（id 确定性：s-migrated-{原id}；sourceProjectId 留痕）
-    const s: Schedule = new Schedule(rec.scheduleId, p.name, p.desc, p.color, p.startDate, true);
-    s.status = p.done ? 'done' : 'planned';
-    s.completedAt = p.doneAt;
-    s.byAgent = p.byAgent;
-    s.hidden = p.hidden;
-    const archived: PersonRef[] = [];
-    for (const name of p.ccSent) {
-      archived.push(new PersonRef('', name));
-    }
-    s.legacyCcSent = archived;
-    s.sourceProjectId = p.id;
-    ScheduleStore.createOne(s, actor);
-    schedules.push(s);
-    // ③ 删原记录（正常删除路径：墓碑 op + 审计）
-    ProjectStore.deleteOne(p.id, actor);
-    // ④ 落盘 completed
-    rec.state = 'completed';
-    rec.completedAt = new Date().toISOString();
-    saveMigrationRecords(records);
+    checkpoint('started');
+    runMigrationSteps(p, rec, actor, records);
     count++;
   }
   return count;

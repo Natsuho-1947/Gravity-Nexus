@@ -56,11 +56,13 @@ struct Index {
       return;
     }
     ProjectStore.downSync() // D-021②：启动时下行同步（registryRev 变化才合并；失败 reject → 迁移推迟）
+      .then(() => ProjectStore.drainOutbox()) // PR #11 二轮审查修复①：等待迁移前积压操作投递"完成"再迁移
+      // （drainOutbox 在途时返回同一 promise，此处 await 其 settle）——旧 Project 操作与
+      // 迁移操作不无控制并行投递；投递失败也 settle，未完成操作留队由迁移后统一投递兜底
       .then(() => {
-        ProjectStore.drainOutbox(); // 离线期间积压的操作联网后补投递（尽力而为）
         const migrated: number = migrateLegacySchedules('user');
         if (migrated > 0) {
-          ProjectStore.drainOutbox(); // 迁移产生的 upsert/delete op 补投递
+          ProjectStore.drainOutbox(); // 迁移产生的 upsert/delete op 补投递（发起即可）
           this.searchProjects = loadProjectsAndSchedules();
         }
       })

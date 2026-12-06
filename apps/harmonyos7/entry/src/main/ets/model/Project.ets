@@ -125,6 +125,13 @@ export class ProjectStore {
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
+  // PR #11 二轮审查修复①：在途投递批次的 promise。drainOutbox 在"已在投递中"被再次
+  // 调用时返回它（join）而非立即 resolve——调用方可凭返回值区分两种语义：
+  // "投递已完成"（等待该 promise settle，如 Index 迁移链：先等迁移前旧操作投递落定
+  // 再启动迁移，旧 Project 操作不与迁移操作无控制并行）与"投递已发起"（内部触发点
+  // createOne/updateOne/deleteOne 拿到即继续，不等网络）。投递失败也 settle（catch
+  // 兜底），未完成操作留队，不错误出队。
+  private static drainingPromise: Promise<void> = Promise.resolve();
 
   static initPersistence(): void {
     // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
@@ -327,10 +334,18 @@ export class ProjectStore {
   // conflict → 标记冲突态隔离在队列中，等第③步冲突 UI 解决；网络失败静默留队下次再试。
   // PR #11 审查修复：同步暂停（Schema 高于客户端）时统一在此外口拦截——
   // 不发上行、不推进 registryRev，条目留队待恢复后投递（本地读写不受影响）。
-  // 返回 Promise 在投递批次完成后 resolve（Index 迁移链依赖该时序），失败也 resolve（尽力而为）。
+  // 返回 Promise 语义（PR #11 二轮审查修复①）：
+  // - 暂停/空队/已在投递中 → 暂停与空队立即 resolve；在途则返回同一 drainingPromise
+  //   （join 该批次，settles 时即"投递已完成"）；
+  // - 新批次 → 返回该批次的 promise，投递批次完成后 settle（Index 迁移链依赖该时序）；
+  // - 失败也 settle（尽力而为，未完成操作留队，不错误出队）。
   static drainOutbox(): Promise<void> {
-    if (ProjectStore.draining || SyncSchema.syncSuspended()) {
+    if (SyncSchema.syncSuspended()) {
       return Promise.resolve();
+    }
+    if (ProjectStore.draining) {
+      // 已有在途批次：等待它 settle（join），不另起一批、也不立即返回
+      return ProjectStore.drainingPromise;
     }
     const pending: OutboxEntry[] = SyncStore.pendingOutbox();
     if (pending.length === 0) {
@@ -344,7 +359,7 @@ export class ProjectStore {
         e.baseRev, e.newRev, e.actor, payload));
     }
     const request: OpsRequest = new OpsRequest(SyncStore.deviceId(), ops);
-    return AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
+    ProjectStore.drainingPromise = AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
       ProjectStore.draining = false;
       const results = resp.results instanceof Array ? resp.results : [];
       const done: string[] = [];
@@ -379,6 +394,7 @@ export class ProjectStore {
     }).catch(() => {
       ProjectStore.draining = false;
     });
+    return ProjectStore.drainingPromise;
   }
 
   // D-021②：下行同步——拉取远端登记表，按契约第 7 节合并：
