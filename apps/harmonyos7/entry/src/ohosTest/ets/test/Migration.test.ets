@@ -12,9 +12,15 @@
  *   /agent/tasks/ops 响应，走真实投递管线（组包/出队/冲突登记）覆盖：
  *   网络失败推迟 / 服务端 conflict 推迟 / 响应缺结果残留待处理推迟 /
  *   全部成功对账后迁移 / 推迟后下次启动恢复 / 同步暂停推迟；
- * - 旧版副本回填（三轮 P1-2）：副本存在 ≠ upsert 已投递——旧版 createOne 在
- *   实体落盘后、op 入队前中断（无 Outbox/无审计/无记录）→ 回填必须补齐 upsert
- *   与墓碑；有投递证据（create 审计已记）→ 不重复制造 upsert（避免冲突噪声）；
+ * - 迁移门（四轮 P1-1）：服务端 invalid（协议拒绝）≠ 成功对账——REJECTED 与
+ *   网络失败区分；invalid 条目隔离保留在 Outbox（不静默丢弃用户修改），
+ *   本轮与下次启动迁移均推迟（迁移门不失忆）；
+ * - 旧版副本回填（三轮 P1-2 → 四轮 P1-2）：副本存在 ≠ upsert 已投递；四轮起
+ *   本地证据（create 审计、revision>1）不再单独作为远端成功证据——旧版副本由
+ *   迁移门经远端登记表核对（RemoteRegistryHook 注入，核对 Schedule ID、
+ *   entityType、revision）：远端缺失 → 补齐 upsert+墓碑 / 远端匹配 → 不重放 /
+ *   类型或版本不匹配 → 登记冲突快照不盲目覆盖、迁移推迟 / 登记表不可达 →
+ *   不删源不标记完成、推迟重查；在队 upsert op（迟早投递）免补不双入队；
  * - completed 记录且副本已失时源 Project 重现（陈旧远端数据）：只补删不重建——
  *   用户已删的 Schedule 不被恢复；
  * - D 态防御（旧路径排序：源实体已删而墓碑未入队，v1 记录缺新字段）：恢复补齐
@@ -29,9 +35,9 @@ import { describe, it, expect } from '@ohos/hypium';
 import { Project, ProjectStore, DrainSubmitHook } from '../../../main/ets/model/Project';
 import { Schedule, ScheduleStore } from '../../../main/ets/model/Schedule';
 import { OutboxEntry, ActivityEvent, SyncStore, entityResolved } from '../../../main/ets/model/Sync';
-import { OpsResponse, OpSubmitResult, RemoteTaskRecord } from '../../../main/ets/net/AgentClient';
+import { OpsResponse, OpSubmitResult, RemoteTaskRecord, TaskRegistryPayload } from '../../../main/ets/net/AgentClient';
 import { migrateLegacySchedules, migrationRecords, MigrationRecord, MigrationCrashPoint,
-  runMigrationIfReconciled } from '../../../main/ets/model/UnifiedTasks';
+  runMigrationIfReconciled, RemoteRegistryHook } from '../../../main/ets/model/UnifiedTasks';
 
 function resetMigrationState(): void {
   AppStorage.setOrCreate<string>('gnx_projects', '[]');
@@ -43,6 +49,7 @@ function resetMigrationState(): void {
   AppStorage.setOrCreate<boolean>('gnx_sync_suspended', true);
   MigrationCrashPoint.crashAfter = '';
   DrainSubmitHook.impl = null;
+  RemoteRegistryHook.impl = null;
 }
 
 // 迁移门测试前置：恢复同步（resetMigrationState 默认暂停——状态机测试防误投递；
@@ -200,8 +207,60 @@ function conflictResult(opId: string, entityId: string, remoteRev: number): OpSu
   };
 }
 
+// 四轮 P1-1：服务端按协议拒绝（invalid）——对账不得当成功，操作隔离保留
+function invalidResult(opId: string, entityId: string): OpSubmitResult {
+  return {
+    opId: opId,
+    entityId: entityId,
+    status: 'invalid',
+    revision: 0,
+    currentRev: 0,
+    currentRecord: remoteRecord(entityId, 1)
+  };
+}
+
 function opsResponseOf(results: OpSubmitResult[], registryRev: number): OpsResponse {
   return { results: results, registryRev: registryRev };
+}
+
+// ---- 四轮 P1-2：远端登记表核对注入构造 ----
+
+function remoteScheduleRecord(id: string, revision: number): RemoteTaskRecord {
+  return {
+    id: id,
+    entityType: 'schedule',
+    name: '远端日程',
+    desc: '',
+    color: '#B8860B',
+    startDate: '2026-12-01',
+    endDate: '2026-12-01',
+    byAgent: false,
+    cc: [],
+    ccSent: [],
+    hidden: false,
+    done: false,
+    doneAt: '',
+    revision: revision,
+    origin: 'user',
+    lastModifiedBy: 'user',
+    updatedAt: '2026-12-06T00:00:00.000Z',
+    deleted: false
+  };
+}
+
+function registryOf(tasks: RemoteTaskRecord[], registryRev: number): TaskRegistryPayload {
+  return { tasks: tasks, registryRev: registryRev, syncedAt: '2026-12-06T00:00:00.000Z' };
+}
+
+// 四轮 P1-2 场景种子：旧版迁移副本（状态机上线前）——源 Project 在 + 副本在 +
+// create 审计已记（旧 createOne 本地步骤完成的诱饵证据，四轮起不得作为远端成功
+// 证据）+ 无 Outbox op + 无迁移状态记录
+function seedPreStateMachineCopy(sourceId: string): void {
+  seedLegacy(sourceId);
+  const copy: Schedule = migratedCopy(sourceId);
+  AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+  SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+    SyncStore.deviceId(), 'user', 'create', 'schedule', copy.id, copy.name, [], copy.revision));
 }
 
 export default function migrationTest() {
@@ -326,10 +385,11 @@ export default function migrationTest() {
     });
 
     it('preStateMachineBackfillWithoutUpsertEvidenceEnqueuesUpsert', 0, () => {
-      // 三轮 P1-2 回归（指令场景）：旧版副本实体已落盘（旧 createOne 在实体落盘后、
+      // 三/四轮 P1-2 回归（指令场景）：旧版副本实体已落盘（旧 createOne 在实体落盘后、
       // Outbox 入队前中断）；无 Schedule Outbox、无 Schedule create Activity、
-      // 无迁移状态记录；重启回填 → upsert 与墓碑都必须补齐（不得凭副本存在跳过
-      // upsert 后删源记录——那会丢失远端 Schedule）；再次启动幂等
+      // 无迁移状态记录；直调迁移（无远端确认）→ upsert 与墓碑都必须补齐（四轮 P1-2：
+      // 本地证据缺失时唯二免补依据=远端登记表确认或在队 op，此处皆无——不得凭副本
+      // 存在跳过 upsert 后删源记录，那会丢失远端 Schedule）；再次启动幂等
       resetMigrationState();
       AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-p12-1')]));
       AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-p12-1')]));
@@ -337,17 +397,18 @@ export default function migrationTest() {
       assertConverged('p-p12-1', 's-migrated-p-p12-1');
     });
 
-    it('preStateMachineBackfillWithUpsertEvidenceSkipsUpsert', 0, () => {
-      // 三轮 P1-2 反向：能确认 upsert 已投递（create 审计已记=旧 createOne 完整
-      // 跑完）→ 不重复制造无意义 upsert（避免冲突噪声），只补墓碑收敛源记录
+    it('preStateMachineBackfillWithConfirmedRemoteSkipsUpsert', 0, () => {
+      // 四轮 P1-2：本地证据（create 审计已记=旧 createOne 完成本地步骤的诱饵）不再
+      // 单独作为远端成功证据；唯迁移门远端登记表核对确认（confirmedRemote 传入，
+      // 类型/版本匹配且未删除）才免补 upsert——只补墓碑收敛源记录，不制造重复操作
       resetMigrationState();
       AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-p12-2')]));
       AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-p12-2')]));
       SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
         SyncStore.deviceId(), 'user', 'create', 'schedule', 's-migrated-p-p12-2', '旧日程', [], 1));
-      expect(migrateLegacySchedules('user')).assertEqual(1);
+      expect(migrateLegacySchedules('user', ['s-migrated-p-p12-2'])).assertEqual(1);
       expect(copyCount('p-p12-2', 's-migrated-p-p12-2')).assertEqual(1);
-      expect(countOps('s-migrated-p-p12-2', 'upsert', 'schedule')).assertEqual(0); // 不重放已投递 upsert
+      expect(countOps('s-migrated-p-p12-2', 'upsert', 'schedule')).assertEqual(0); // 远端确认 → 不重放
       expect(countOps('p-p12-2', 'delete', 'project')).assertEqual(1);
       expect(sourceExists('p-p12-2')).assertFalse();
       expect(countActivities('create', 'schedule', 's-migrated-p-p12-2')).assertEqual(1); // 审计不重复
@@ -355,13 +416,31 @@ export default function migrationTest() {
       const recs: MigrationRecord[] = migrationRecords();
       expect(recs.length).assertEqual(1);
       expect(recs[0].state).assertEqual('completed');
-      expect(recs[0].upsertEnqueued).assertTrue(); // 证据落进 marker
+      expect(recs[0].upsertEnqueued).assertTrue(); // 远端确认落进 marker
       // 再次启动不重复（幂等）
       const ops: number = SyncStore.outbox().length;
       const acts: number = SyncStore.activity().length;
       expect(migrateLegacySchedules('user')).assertEqual(0);
       expect(SyncStore.outbox().length).assertEqual(ops);
       expect(SyncStore.activity().length).assertEqual(acts);
+    });
+
+    it('preStateMachineBackfillWithQueuedUpsertAvoidsDoubleEnqueue', 0, () => {
+      // 四轮 P1-2：副本在 + 仍有会投递的在队 upsert op（旧 createOne 的 UUID opId）
+      // → op 在队迟早投递，回填不得双入队；补墓碑收敛源记录后幂等
+      resetMigrationState();
+      AppStorage.setOrCreate<string>('gnx_projects', JSON.stringify([legacyProject('p-p12-3')]));
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([migratedCopy('p-p12-3')]));
+      SyncStore.enqueue(new OutboxEntry('op-old-uuid-3', 's-migrated-p-p12-3', 'upsert', 0, 1,
+        JSON.stringify(migratedCopy('p-p12-3')), 'user', new Date().toISOString(), 'schedule'));
+      expect(migrateLegacySchedules('user')).assertEqual(1);
+      expect(countOps('s-migrated-p-p12-3', 'upsert', 'schedule')).assertEqual(1); // 仅旧 op，无双入队
+      expect(countOps('p-p12-3', 'delete', 'project')).assertEqual(1);
+      expect(sourceExists('p-p12-3')).assertFalse();
+      expect(migrationRecords()[0].state).assertEqual('completed');
+      const ops: number = SyncStore.outbox().length;
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(SyncStore.outbox().length).assertEqual(ops);
     });
 
     it('completedRecordWithoutCopyDoesNotResurrectSchedule', 0, () => {
@@ -512,6 +591,194 @@ export default function migrationTest() {
       expect(copyCount('p-sus-1', 's-migrated-p-sus-1')).assertEqual(0);
       expect(migrationRecords().length).assertEqual(0);
       expect(countOps('p-sus-1', 'upsert', 'project')).assertEqual(1); // 留队待恢复
+    });
+
+    it('invalidProjectOpRejectsReconciliationAndDefersMigration', 0, async () => {
+      // 四轮 P1-1：服务端返回 invalid（协议拒绝）→ 不得当成功对账（REJECTED 与
+      // 网络失败区分）→ 本轮迁移不执行；操作隔离保留在 Outbox（不静默丢弃——
+      // payload/诊断信息在，用户修改不丢）；源 Project 与用户数据原样；
+      // 下次启动重新检查：隔离条目使迁移继续推迟（迁移门不失忆）
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedLegacy('p-inv-1');
+      seedPendingProjectOp('op-old-inv', 'p-inv-1', 4);
+      DrainSubmitHook.impl = (): Promise<OpsResponse> => {
+        return Promise.resolve(opsResponseOf([invalidResult('op-old-inv', 'p-inv-1')], 90));
+      };
+      const migrated: boolean = await runMigrationIfReconciled('user');
+      expect(migrated).assertFalse();
+      expect(sourceExists('p-inv-1')).assertTrue(); // 源保留，用户修改不丢
+      expect(copyCount('p-inv-1', 's-migrated-p-inv-1')).assertEqual(0); // 未迁移
+      expect(migrationRecords().length).assertEqual(0); // 未标记迁移
+      expect(countActivities('delete', 'project', 'p-inv-1')).assertEqual(0); // 未删源
+      let rejected: boolean = false;
+      for (const e of SyncStore.outbox()) {
+        if (e.opId === 'op-old-inv' && e.rejected) {
+          rejected = true;
+        }
+      }
+      expect(rejected).assertTrue(); // 隔离保留而非删除
+      expect(countOps('p-inv-1', 'upsert', 'project')).assertEqual(1);
+      // 下次启动重新检查：drain 跳过隔离条目，对账评估感知 rejected → 迁移仍推迟
+      const second: boolean = await runMigrationIfReconciled('user');
+      expect(second).assertFalse();
+      expect(sourceExists('p-inv-1')).assertTrue();
+      expect(copyCount('p-inv-1', 's-migrated-p-inv-1')).assertEqual(0);
+      expect(migrationRecords().length).assertEqual(0);
+      expect(countOps('p-inv-1', 'upsert', 'project')).assertEqual(1); // 隔离条目仍在
+    });
+  });
+
+  // ---- 四轮 P1-2：旧版副本远端登记表核对（本地 Activity/revision 非远端成功证据） ----
+  describe('GnxMigrationBackfillTest', () => {
+    it('backfillWithoutRemoteScheduleEnqueuesUpsertAndTombstone', 0, async () => {
+      // 副本存在、create 审计存在（诱饵证据）、Outbox 无 op；远端登记表无该
+      // Schedule → 必须补齐 Schedule upsert 与 Project 墓碑（本地证据不算数）
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedPreStateMachineCopy('p-bf-1');
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([], 87));
+      };
+      const migrated: boolean = await runMigrationIfReconciled('user');
+      expect(migrated).assertTrue();
+      expect(copyCount('p-bf-1', 's-migrated-p-bf-1')).assertEqual(1);
+      expect(countOps('s-migrated-p-bf-1', 'upsert', 'schedule')).assertEqual(1); // 远端缺失 → 补齐
+      expect(countOps('p-bf-1', 'delete', 'project')).assertEqual(1); // 墓碑收敛
+      expect(sourceExists('p-bf-1')).assertFalse();
+      expect(countActivities('create', 'schedule', 's-migrated-p-bf-1')).assertEqual(1); // 审计不重复
+      expect(countActivities('delete', 'project', 'p-bf-1')).assertEqual(1);
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].state).assertEqual('completed');
+      // 再次启动验证幂等：迁移 op 全部投递成功后，无迁移动作、无重复 op/审计
+      DrainSubmitHook.impl = (): Promise<OpsResponse> => {
+        return Promise.resolve(opsResponseOf([
+          appliedResult('migup-s-migrated-p-bf-1', 's-migrated-p-bf-1', 1),
+          appliedResult('migdel-p-bf-1', 'p-bf-1', 4)
+        ], 88));
+      };
+      const again: boolean = await runMigrationIfReconciled('user');
+      expect(again).assertFalse();
+      expect(countOps('s-migrated-p-bf-1', 'upsert', 'schedule')).assertEqual(0); // 已投递出队
+      expect(countActivities('create', 'schedule', 's-migrated-p-bf-1')).assertEqual(1);
+      expect(countActivities('delete', 'project', 'p-bf-1')).assertEqual(1);
+      expect(migrationRecords().length).assertEqual(1);
+      expect(migrationRecords()[0].state).assertEqual('completed');
+      expect(sourceExists('p-bf-1')).assertFalse();
+    });
+
+    it('backfillWithMatchingRemoteScheduleSkipsUpsert', 0, async () => {
+      // 副本存在、远端已有匹配 Schedule（同 ID、entityType=schedule、revision 不
+      // 低于本地、未删除）→ 服务端已确认实体存在，不重复制造无意义 upsert
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedPreStateMachineCopy('p-bf-2');
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleRecord('s-migrated-p-bf-2', 2)], 87));
+      };
+      const migrated: boolean = await runMigrationIfReconciled('user');
+      expect(migrated).assertTrue();
+      expect(copyCount('p-bf-2', 's-migrated-p-bf-2')).assertEqual(1);
+      expect(countOps('s-migrated-p-bf-2', 'upsert', 'schedule')).assertEqual(0); // 远端已有 → 不重放
+      expect(countOps('p-bf-2', 'delete', 'project')).assertEqual(1); // 墓碑照常收敛
+      expect(sourceExists('p-bf-2')).assertFalse();
+      expect(countActivities('create', 'schedule', 's-migrated-p-bf-2')).assertEqual(1);
+      expect(countActivities('delete', 'project', 'p-bf-2')).assertEqual(1);
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].state).assertEqual('completed');
+      expect(recs[0].upsertEnqueued).assertTrue(); // 远端确认落进 marker
+      // 再次启动幂等：墓碑投递后无迁移动作、无重复
+      DrainSubmitHook.impl = (): Promise<OpsResponse> => {
+        return Promise.resolve(opsResponseOf([appliedResult('migdel-p-bf-2', 'p-bf-2', 4)], 88));
+      };
+      const again: boolean = await runMigrationIfReconciled('user');
+      expect(again).assertFalse();
+      expect(countOps('p-bf-2', 'delete', 'project')).assertEqual(0); // 已投递出队
+      expect(countActivities('delete', 'project', 'p-bf-2')).assertEqual(1);
+      expect(migrationRecords().length).assertEqual(1);
+    });
+
+    it('backfillWithRemoteTypeMismatchEntersConflictPath', 0, async () => {
+      // 远端同 ID 记录但 entityType 不匹配（'project'）→ 不得盲目覆盖远端数据：
+      // 登记冲突快照（本地副本 vs 远端记录）进入安全处理，本轮迁移推迟，源保留
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedPreStateMachineCopy('p-bf-3');
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteRecord('s-migrated-p-bf-3', 5)], 87));
+      };
+      const migrated: boolean = await runMigrationIfReconciled('user');
+      expect(migrated).assertFalse();
+      expect(sourceExists('p-bf-3')).assertTrue(); // 不删源
+      expect(copyCount('p-bf-3', 's-migrated-p-bf-3')).assertEqual(1); // 副本保留
+      expect(migrationRecords().length).assertEqual(0); // 未标记迁移
+      expect(countOps('s-migrated-p-bf-3', 'upsert', 'schedule')).assertEqual(0); // 不覆盖远端
+      expect(countOps('p-bf-3', 'delete', 'project')).assertEqual(0); // 未收敛墓碑
+      const conflicts = SyncStore.conflicts();
+      expect(conflicts.length).assertEqual(1);
+      expect(conflicts[0].entityId).assertEqual('s-migrated-p-bf-3');
+      expect(entityResolved(conflicts[0].entityType)).assertEqual('schedule');
+      // 下次启动：冲突未解决 → 迁移继续推迟（数据原样）
+      const second: boolean = await runMigrationIfReconciled('user');
+      expect(second).assertFalse();
+      expect(sourceExists('p-bf-3')).assertTrue();
+      expect(migrationRecords().length).assertEqual(0);
+    });
+
+    it('backfillWithRemoteRevisionMismatchEntersConflictPath', 0, async () => {
+      // 远端同 ID 且类型匹配但 revision 低于本地副本（版本倒挂）→ 不得盲目覆盖：
+      // 登记冲突快照，本轮迁移推迟，源与副本保留
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedPreStateMachineCopy('p-bf-4');
+      const evolved: Schedule = migratedCopy('p-bf-4');
+      evolved.revision = 3; // 本地副本已演进（rev3）
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([evolved]));
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleRecord('s-migrated-p-bf-4', 1)], 87)); // 远端 rev1
+      };
+      const migrated: boolean = await runMigrationIfReconciled('user');
+      expect(migrated).assertFalse();
+      expect(sourceExists('p-bf-4')).assertTrue();
+      expect(copyCount('p-bf-4', 's-migrated-p-bf-4')).assertEqual(1);
+      expect(migrationRecords().length).assertEqual(0);
+      expect(countOps('s-migrated-p-bf-4', 'upsert', 'schedule')).assertEqual(0);
+      expect(countOps('p-bf-4', 'delete', 'project')).assertEqual(0);
+      const conflicts = SyncStore.conflicts();
+      expect(conflicts.length).assertEqual(1);
+      expect(conflicts[0].entityId).assertEqual('s-migrated-p-bf-4');
+      expect(entityResolved(conflicts[0].entityType)).assertEqual('schedule');
+    });
+
+    it('backfillWithInaccessibleRemoteDefersMigration', 0, async () => {
+      // 远端登记表不可访问 → 无法确认远端状态 → 不删除源 Project、不标记迁移
+      // 完成，推迟迁移保留本地数据；下次启动恢复可达后重查正常收敛（幂等）
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedPreStateMachineCopy('p-bf-5');
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.reject(new Error('registry unreachable'));
+      };
+      const migrated: boolean = await runMigrationIfReconciled('user');
+      expect(migrated).assertFalse();
+      expect(sourceExists('p-bf-5')).assertTrue(); // 不删源
+      expect(copyCount('p-bf-5', 's-migrated-p-bf-5')).assertEqual(1); // 副本保留
+      expect(migrationRecords().length).assertEqual(0); // 不标记迁移完成
+      expect(countOps('s-migrated-p-bf-5', 'upsert', 'schedule')).assertEqual(0);
+      expect(countOps('p-bf-5', 'delete', 'project')).assertEqual(0);
+      // 再次启动：远端恢复可达且匹配 → 正常收敛（远端确认 → 不重放 upsert）
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleRecord('s-migrated-p-bf-5', 1)], 87));
+      };
+      const second: boolean = await runMigrationIfReconciled('user');
+      expect(second).assertTrue();
+      expect(sourceExists('p-bf-5')).assertFalse();
+      expect(countOps('s-migrated-p-bf-5', 'upsert', 'schedule')).assertEqual(0); // 远端确认 → 不重放
+      expect(countOps('p-bf-5', 'delete', 'project')).assertEqual(1);
+      expect(migrationRecords().length).assertEqual(1);
+      expect(migrationRecords()[0].state).assertEqual('completed');
     });
   });
 }

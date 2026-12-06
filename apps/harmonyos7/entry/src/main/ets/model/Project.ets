@@ -6,10 +6,14 @@
  * 实体版本号自增、写入持久化 Outbox、追加审计事件，离线可用、联网后补投递。
  */
 
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
 import { SyncSchema } from './SyncSchema';
+
+const DOMAIN = 0x0000;
+const TAG = 'GNX';
 
 // D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
 // Issue #7 v8：操作携带 entityType（'project' | 'schedule'），服务端 ② 解析、
@@ -53,12 +57,24 @@ export const PRESET_COLORS: string[] =
 // PR #11 三轮 P1-1：迁移前对账结果。Promise settle ≠ 投递成功——drainOutbox 在
 // 网络失败（catch 兜底）与服务端 conflict（正常分类处理）时都会 settle，
 // 迁移门必须凭显式结果判定，不得把 settle 等同于对账完成。
+// PR #11 四轮 P1-1：对账成功只接受 applied/duplicate；服务端 invalid（协议拒绝）
+// 不得算成功——新增 REJECTED 区分协议拒绝与网络失败（NETWORK_FAILURE）。
 export enum ReconcileResult {
   RECONCILED = 'RECONCILED', // 所有相关旧 Project 操作已成功投递并完成对账
   NETWORK_FAILURE = 'NETWORK_FAILURE', // 网络或服务端请求失败（条目留队，迁移必须推迟）
+  REJECTED = 'REJECTED', // 服务端按协议拒绝（invalid）：操作隔离保留、迁移必须推迟（与网络失败区分）
   CONFLICT = 'CONFLICT', // 存在服务端 conflict（未解决冲突，迁移必须推迟）
   PENDING_OPS = 'PENDING_OPS', // 仍存在未处理的旧 Project Outbox 操作（迁移必须推迟）
   SUSPENDED = 'SUSPENDED' // 同步暂停（Index 启动链已提前拦截，此为防御值）
+}
+
+// PR #11 四轮 P1-1：一次批量投递的显式结果（drainOutboxEx 承载，join 语义下在途
+// 批次的所有等待方拿到同一结果）。requestSucceeded=false 仅指网络/服务端请求失败
+// （条目留队重试）；invalidOpIds 非空 = 服务端按协议拒绝过操作（条目已隔离保留，
+// 对账不得视为成功）。
+export class DrainBatchResult {
+  requestSucceeded: boolean = false;
+  invalidOpIds: string[] = [];
 }
 
 // PR #11 三轮 P1-1 测试钩子：注入 /agent/tasks/ops 提交实现（仅 ohosTest 用；
@@ -145,14 +161,15 @@ export class ProjectStore {
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
-  // 在途投递批次的 promise（resolve(boolean)：true=批次请求成功完成响应处理，
-  // false=网络/服务端请求失败，条目留队）。drainOutbox 在"已在投递中"被再次调用时
+  // 在途投递批次的 promise（DrainBatchResult：requestSucceeded=批次请求成功完成
+  // 响应处理，false=网络/服务端请求失败，条目留队；invalidOpIds=服务端按协议
+  // 拒绝的 opId 列表，条目隔离保留）。drainOutbox 在"已在投递中"被再次调用时
   // 返回它（join）而非立即 resolve——调用方可凭返回值区分两种语义：
   // "投递已完成"（await 该 promise settle，如 Index 迁移链：先等迁移前旧操作
   // 完成有效对账再启动迁移）与"投递已发起"（内部触发点 createOne/updateOne/
-  // deleteOne 拿到即继续，不等网络）。失败也 settle（catch 兜底转 false），
-  // 未完成操作留队，不错误出队。
-  private static drainingResultPromise: Promise<boolean> = Promise.resolve(true);
+  // deleteOne 拿到即继续，不等网络）。失败也 settle（catch 兜底），未完成操作
+  // 留队，不错误出队。
+  private static drainingResultPromise: Promise<DrainBatchResult> = Promise.resolve(ProjectStore.resolvedBatch());
 
   static initPersistence(): void {
     // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
@@ -362,14 +379,18 @@ export class ProjectStore {
     return ProjectStore.drainOutboxEx().then(() => {});
   }
 
-  // 批量投递的实现与状态承载（PR #11 三轮 P1-1 由 drainOutbox 拆出）：
-  // resolve(true)=批次请求成功完成（含 conflict 分类、出队与冲突登记；
-  // 不代表无冲突——冲突由冲突列表承载）；resolve(false)=网络/服务端请求失败
-  // （条目留队，下次再试）；暂停/空队 resolve(true)。
-  // 在途批次再次调用返回同一 promise（join）；测试经 DrainSubmitHook 注入实现。
-  private static drainOutboxEx(): Promise<boolean> {
+  // 批量投递的实现与状态承载（PR #11 三轮 P1-1 由 drainOutbox 拆出；四轮 P1-1
+  // 返回值升级为 DrainBatchResult）：
+  // - requestSucceeded=true=批次请求成功完成响应处理（含 conflict 分类登记与
+  //   invalid 隔离，不代表无冲突/无拒绝——由 invalidOpIds 与冲突列表承载）；
+  // - requestSucceeded=false=网络/服务端请求失败（条目留队，下次再试）；
+  // - invalidOpIds=服务端按协议拒绝（invalid 或未知状态）的 opId——条目隔离保留
+  //   在队列（markRejected，drain 跳过、payload 不丢），对账不得视为成功；
+  // 暂停/空队返回 requestSucceeded=true 且无拒绝。在途批次再次调用返回同一
+  // promise（join）；测试经 DrainSubmitHook 注入实现。
+  private static drainOutboxEx(): Promise<DrainBatchResult> {
     if (SyncSchema.syncSuspended()) {
-      return Promise.resolve(true);
+      return Promise.resolve(ProjectStore.resolvedBatch());
     }
     if (ProjectStore.draining) {
       // 已有在途批次：等待它 settle（join），不另起一批、也不立即返回
@@ -377,7 +398,7 @@ export class ProjectStore {
     }
     const pending: OutboxEntry[] = SyncStore.pendingOutbox();
     if (pending.length === 0) {
-      return Promise.resolve(true);
+      return Promise.resolve(ProjectStore.resolvedBatch());
     }
     ProjectStore.draining = true;
     const ops: SyncOp[] = [];
@@ -398,6 +419,7 @@ export class ProjectStore {
       const results = resp.results instanceof Array ? resp.results : [];
       const done: string[] = [];
       const conflicts: string[] = [];
+      const invalid: string[] = [];
       for (const r of results) {
         if (r.status === 'conflict') {
           conflicts.push(r.opId);
@@ -416,42 +438,81 @@ export class ProjectStore {
             ? JSON.stringify(r.currentRecord) : '';
           SyncStore.addOrReplaceConflict(new ConflictItem(r.entityId, 'edit', localSnap, remoteSnap,
             new Date().toISOString(), entryType));
-        } else {
+        } else if (r.status === 'applied' || r.status === 'duplicate') {
+          // PR #11 四轮 P1-1：对账成功只接受 applied / duplicate
           done.push(r.opId);
+        } else {
+          // PR #11 四轮 P1-1：invalid（协议拒绝）及一切未知状态——不得当成功出队：
+          // 隔离保留（诊断与恢复信息不丢）+ hilog 诊断，迁移门经结果感知拒绝
+          invalid.push(r.opId);
         }
       }
       SyncStore.removeDelivered(done);
       SyncStore.markConflicted(conflicts);
+      SyncStore.markRejected(invalid);
+      for (const opId of invalid) {
+        for (const e of pending) {
+          if (e.opId === opId) {
+            hilog.warn(DOMAIN, TAG,
+              'op rejected by server, quarantined in outbox: opId=%{public}s entityId=%{public}s opType=%{public}s entityType=%{public}s baseRev=%{public}d newRev=%{public}d',
+              opId, e.entityId, e.opType, entityResolved(e.entityType), e.baseRev, e.newRev);
+            break;
+          }
+        }
+      }
       if (resp.registryRev > 0) {
         SyncStore.setLastSeenRegistryRev(resp.registryRev);
       }
-      return true;
+      const batchResult: DrainBatchResult = new DrainBatchResult();
+      batchResult.requestSucceeded = true;
+      batchResult.invalidOpIds = invalid;
+      return batchResult;
     }).catch(() => {
       ProjectStore.draining = false;
-      return false;
+      return ProjectStore.failedBatch();
     });
     return ProjectStore.drainingResultPromise;
   }
 
+  // 四轮 P1-1：批次结果的两种平凡值（暂停/空队=成功无拒绝；网络失败=请求未成功）
+  private static resolvedBatch(): DrainBatchResult {
+    const r: DrainBatchResult = new DrainBatchResult();
+    r.requestSucceeded = true;
+    return r;
+  }
+
+  private static failedBatch(): DrainBatchResult {
+    return new DrainBatchResult();
+  }
+
   // PR #11 三轮 P1-1：迁移前有效对账门。与 drainOutbox"settle 即返回"不同，
-  // 显式区分对账未完成的三类情形（NETWORK_FAILURE / CONFLICT / PENDING_OPS，
-  // 及防御值 SUSPENDED），调用方（启动迁移链）必须凭 RECONCILED 才能执行迁移，
-  // 其余一律推迟本轮迁移——不丢弃 Outbox、不删除本地 Project、不改用户已有数据
-  // （迁移幂等，下次启动自然重试）；普通离线编辑与 Outbox 重试行为不受影响
-  // （本门只在启动迁移链上判定，不拦截普通投递入口）。
+  // 显式区分对账未完成的情形（NETWORK_FAILURE / REJECTED / CONFLICT /
+  // PENDING_OPS，及防御值 SUSPENDED），调用方（启动迁移链）必须凭 RECONCILED
+  // 才能执行迁移，其余一律推迟本轮迁移——不丢弃 Outbox、不删除本地 Project、
+  // 不改用户已有数据（迁移幂等，下次启动自然重试）；普通离线编辑与 Outbox
+  // 重试行为不受影响（本门只在启动迁移链上判定，不拦截普通投递入口）。
+  // 四轮 P1-1：服务端 invalid（协议拒绝）不得当成功——批次结果含拒绝 op 时
+  // 返回 REJECTED（与网络失败区分：拒绝条目已隔离保留，重试无意义，但迁移
+  // 必须推迟，防止"操作被拒绝后迁移删源导致用户修改丢失"）。
   static reconcileBeforeMigration(): Promise<ReconcileResult> {
     if (SyncSchema.syncSuspended()) {
       return Promise.resolve(ReconcileResult.SUSPENDED);
     }
-    return ProjectStore.drainOutboxEx().then((ok: boolean) => {
-      if (!ok) {
+    return ProjectStore.drainOutboxEx().then((result: DrainBatchResult) => {
+      if (!result.requestSucceeded) {
         return ReconcileResult.NETWORK_FAILURE;
+      }
+      if (result.invalidOpIds.length > 0) {
+        return ReconcileResult.REJECTED;
       }
       return ProjectStore.assessReconciliation();
     });
   }
 
   // 对账评估（批次请求成功后）：冲突列表非空或存在冲突态 Project 条目 → CONFLICT；
+  // 存在被服务端拒绝（invalid）的隔离条目 → REJECTED（四轮 P1-1：任意实体类型——
+  // 协议拒绝无用户解决路径，留下即代表客户端与服务端契约不一致，迁移必须推迟，
+  // 下次启动经本扫描重新感知，防止"操作曾被拒绝而迁移门失忆"）；
   // 仍有待投递旧 Project 操作（如服务端响应缺结果残留）→ PENDING_OPS；否则 RECONCILED。
   // 日程类型操作不阻断迁移（迁移只涉及 Project 源记录与新建副本）；冲突列表含
   // 任意实体类型——未解决冲突一律等用户处理，迁移推迟。
@@ -462,6 +523,11 @@ export class ProjectStore {
     for (const e of SyncStore.outbox()) {
       if (e.conflicted && entityResolved(e.entityType) === 'project') {
         return ReconcileResult.CONFLICT;
+      }
+    }
+    for (const e of SyncStore.outbox()) {
+      if (e.rejected) {
+        return ReconcileResult.REJECTED;
       }
     }
     for (const e of SyncStore.pendingOutbox()) {

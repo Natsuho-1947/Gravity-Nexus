@@ -21,6 +21,7 @@ export class OutboxEntry {
   actor: string = ''; // 'user' | 'agent' | 'system'
   createdAt: string = '';
   conflicted: boolean = false; // D-021②：服务端判冲突后置位，drain 跳过，待③冲突 UI 解决
+  rejected: boolean = false; // PR #11 四轮 P1-1：服务端判 invalid（协议拒绝）后置位，drain 跳过，条目保留供诊断/恢复，不得静默丢弃
 
   constructor(opId: string, entityId: string, opType: string, baseRev: number,
     newRev: number, payload: string, actor: string, createdAt: string, entityType: string = 'project') {
@@ -191,9 +192,10 @@ export class SyncStore {
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
-  // D-021②：待投递 = 未标记冲突的条目
+  // D-021②：待投递 = 未标记冲突、未被判 invalid 拒绝（PR #11 四轮 P1-1：拒绝条目
+  // 隔离在队列防重投卡死，但保留 payload 供诊断与恢复，迁移门可感知）
   static pendingOutbox(): OutboxEntry[] {
-    return SyncStore.outbox().filter((e: OutboxEntry) => !e.conflicted);
+    return SyncStore.outbox().filter((e: OutboxEntry) => !e.conflicted && !e.rejected);
   }
 
   // D-021②：按 opId 把条目标记为冲突态（保留在队列中，drain 跳过，等冲突解决流程）
@@ -205,6 +207,22 @@ export class SyncStore {
     for (const entry of list) {
       if (opIds.indexOf(entry.opId) >= 0) {
         entry.conflicted = true;
+      }
+    }
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
+  // PR #11 四轮 P1-1：按 opId 把条目标记为协议拒绝态（invalid）——与冲突隔离镜像：
+  // 保留在队列（payload/审计信息不丢，不做静默丢弃），drain 永久跳过（服务端已按
+  // 协议拒绝，重投无意义），迁移门经 rejected 标记感知"曾被拒绝"（下次启动重新检查）
+  static markRejected(opIds: string[]): void {
+    if (opIds.length === 0) {
+      return;
+    }
+    const list: OutboxEntry[] = SyncStore.outbox();
+    for (const entry of list) {
+      if (opIds.indexOf(entry.opId) >= 0) {
+        entry.rejected = true;
       }
     }
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
