@@ -36,10 +36,15 @@ export class OutboxEntry {
   }
 }
 
-// 实体类型归一：JSON 反序列化的旧条目缺失 entityType 字段时按 'project' 解释
-// （与登记表下行 resolveEntityType 规则镜像，缺失≠未知）
+// 实体类型归一（PR #11 审查修复）：JSON 反序列化的旧条目缺失 entityType
+// （undefined/''）时按 'project' 解释（与登记表下行 resolveEntityType 规则镜像，
+// 缺失≠未知）；已知类型原样返回；未知非空类型保留原值——由调用方隔离，
+// 不得落入 Project/Schedule 的普通写入路径（未来实体类型不被当前客户端误写）
 export function entityResolved(raw: string | undefined): string {
-  return raw === 'schedule' ? 'schedule' : 'project';
+  if (!raw) {
+    return 'project';
+  }
+  return raw;
 }
 
 export class ActivityEvent {
@@ -224,16 +229,21 @@ export class SyncStore {
     return JSON.parse(text) as ConflictItem[];
   }
 
-  // 同实体去重：新冲突覆盖旧记录，避免重复投递/重复下行时列表膨胀
+  // 同实体去重（PR #11 审查修复：按 (entityType, entityId) 复合键）：
+  // 新冲突只覆盖同类型同 ID 的旧记录，不同实体类型即使 entityId 相同也各自保留，
+  // 避免项目/日程冲突互相挤掉；旧记录缺失 entityType 按 'project' 解释（兼容规则不变）
   static addOrReplaceConflict(item: ConflictItem): void {
-    const list: ConflictItem[] = SyncStore.conflicts().filter((c: ConflictItem) => c.entityId !== item.entityId);
+    const itemType: string = entityResolved(item.entityType);
+    const list: ConflictItem[] = SyncStore.conflicts()
+      .filter((c: ConflictItem) => !(entityResolved(c.entityType) === itemType && c.entityId === item.entityId));
     list.push(item);
     ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 
   static removeConflict(entityType: string, entityId: string): void {
+    const type: string = entityResolved(entityType);
     const list: ConflictItem[] = SyncStore.conflicts()
-      .filter((c: ConflictItem) => !(entityResolved(c.entityType) === entityType && c.entityId === entityId));
+      .filter((c: ConflictItem) => !(entityResolved(c.entityType) === type && c.entityId === entityId));
     ReliableStore.setString(SyncStore.CONFLICTS_KEY, JSON.stringify(list));
   }
 

@@ -1,7 +1,7 @@
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { ConflictItem } from '../model/Sync';
+import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 
 @Component
@@ -101,13 +101,21 @@ export struct ProjectsPage {
     this.selecting = false;
   }
 
-  // D-021③：从联动状态派生冲突列表（读 this.conflictsJson 保证依赖追踪）
+  // D-021③：从联动状态派生冲突列表（读 this.conflictsJson 保证依赖追踪）。
+  // PR #11 审查修复③：复合键落地后冲突列表可能同时含项目/日程两类记录
+  // （entityId 不再全局去重），项目页只展示解析为 'project' 的冲突
   private conflictList(): ConflictItem[] {
     if (this.conflictsJson === '') {
       return [];
     }
     const parsed: ConflictItem[] = JSON.parse(this.conflictsJson);
-    return parsed;
+    const out: ConflictItem[] = [];
+    for (const c of parsed) {
+      if (entityResolved(c.entityType) === 'project') {
+        out.push(c);
+      }
+    }
+    return out;
   }
 
   private conflictForEntity(id: string): ConflictItem | null {
@@ -507,7 +515,9 @@ export struct ProjectsPage {
     if (end === '' || end < this.newStart) {
       return;
     }
-    const p: Project = new Project('p-' + Date.now().toString(), this.newName.trim(), this.newDesc.trim(),
+    // PR #11 审查修复⑤：UUID 生成 ID（保留 'p-' 前缀）——Date.now() 在快速连续
+    // 创建时会同毫秒碰撞；UUID 无时间依赖，已有 ID 不受影响
+    const p: Project = new Project('p-' + SyncStore.newId(), this.newName.trim(), this.newDesc.trim(),
       this.newColor, this.newStart, end, false, [], [], false);
     ProjectStore.createOne(p, 'user');
     this.newName = '';

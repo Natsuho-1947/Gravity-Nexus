@@ -2,7 +2,7 @@ import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, PersonRef, validateTimes } from '../model/Schedule';
-import { ConflictItem, entityResolved } from '../model/Sync';
+import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 
 /**
  * Issue #7（Schedule v8 阶段三）：独立日程页——数据源切换为 ScheduleStore（gnx_schedules），
@@ -802,7 +802,9 @@ export struct SchedulePage {
       this.formError = err;
       return;
     }
-    const s: Schedule = new Schedule('s-' + Date.now().toString(), name, this.newDesc.trim(),
+    // PR #11 审查修复⑤：UUID 生成 ID（保留 's-' 前缀）——Date.now() 在快速连续
+    // 创建时会同毫秒碰撞；UUID 无时间依赖，已有 ID 不受影响
+    const s: Schedule = new Schedule('s-' + SyncStore.newId(), name, this.newDesc.trim(),
       this.newColor, this.newDate, this.newIsAllDay);
     s.startTime = probe.startTime;
     s.endTime = probe.endTime;

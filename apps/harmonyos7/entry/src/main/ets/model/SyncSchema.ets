@@ -32,6 +32,16 @@ export class SyncSchema {
     return v ?? 1;
   }
 
+  // 同步暂停统一查询（PR #11 审查修复）：EntryAbility 启动三分支检查后写入
+  // 'gnx_sync_suspended'（true = Schema 高于客户端，同步域冻结）。
+  // 上行（Outbox 投递）/下行（登记表拉取）/registryRev 推进的全部入口
+  // （ProjectStore.drainOutbox / downSync、Index 旧式日程迁移链）在动手前必须
+  // 先查这里——集中一处判断，杜绝各入口各自为政漏检。
+  // 暂停只冻结同步域：本地数据读写不受影响，恢复正常 Schema 客户端后下次启动自然解冻。
+  static syncSuspended(): boolean {
+    return AppStorage.get<boolean>('gnx_sync_suspended') === true;
+  }
+
   // 启动三分支检查（EntryAbility.onCreate，ReliableStore.init 之后）。
   // 返回是否允许同步；升级批量写入失败时异常上抛，由启动流程中止（下次启动重试，状态一致）
   static checkOnLaunch(): boolean {

@@ -16,6 +16,7 @@ import { ActivityPage } from './ActivityPage';
 import { Project, ProjectStore, isSchedule } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, migrateLegacySchedules } from '../model/UnifiedTasks';
+import { SyncSchema } from '../model/SyncSchema';
 
 class SearchResult {
   label: string = '';
@@ -42,14 +43,30 @@ struct Index {
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
-    // Issue #7 v8 阶段三：旧式单日日程（isSchedule 派生）一次性迁移到 ScheduleStore，
-    // 原 Project 记录走 deleteOne 墓碑路径；幂等（sourceProjectId 查重）
-    migrateLegacySchedules('user');
-    this.searchProjects = loadProjectsAndSchedules();
     ContactStore.ensureSeeded();
+    this.searchProjects = loadProjectsAndSchedules();
     this.searchContacts = ContactStore.load();
-    ProjectStore.downSync(); // D-021②：启动时下行同步（registryRev 变化才合并，失败静默）
-    ProjectStore.drainOutbox(); // 离线期间积压的操作联网后补投递
+    // Issue #7 v8 阶段三 + PR #11 审查修复②：旧式单日日程迁移到 ScheduleStore
+    // 必须先完成"下行同步 + 待处理操作核对"，再基于最新远端状态执行——
+    // 迁移在 downSync 成功（远端状态已知）后进行，否则本轮推迟到下次联网启动
+    // （避免旧本地数据迁移出副本后与远端更新形成重复）。
+    // 同步暂停（Schema 高于客户端）时迁移一并推迟：无法核对远端状态前不迁移，
+    // 恢复兼容客户端后下次启动自然执行（迁移幂等，推迟无副作用）。
+    if (SyncSchema.syncSuspended()) {
+      return;
+    }
+    ProjectStore.downSync() // D-021②：启动时下行同步（registryRev 变化才合并；失败 reject → 迁移推迟）
+      .then(() => {
+        ProjectStore.drainOutbox(); // 离线期间积压的操作联网后补投递（尽力而为）
+        const migrated: number = migrateLegacySchedules('user');
+        if (migrated > 0) {
+          ProjectStore.drainOutbox(); // 迁移产生的 upsert/delete op 补投递
+          this.searchProjects = loadProjectsAndSchedules();
+        }
+      })
+      .catch(() => {
+        // 下行失败（离线/服务端不可达）：迁移推迟到下次联网启动
+      });
   }
 
   private searchResults(): SearchResult[] {

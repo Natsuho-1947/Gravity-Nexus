@@ -9,6 +9,7 @@
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
+import { SyncSchema } from './SyncSchema';
 
 // D-021②：/agent/tasks/ops 请求体（task-sync v0.3）
 // Issue #7 v8：操作携带 entityType（'project' | 'schedule'），服务端 ② 解析、
@@ -324,13 +325,16 @@ export class ProjectStore {
   // 投递：把未冲突的 Outbox 条目按 task-sync v0.3 批量提交（POST /agent/tasks/ops）。
   // applied/duplicate/invalid → 出队（invalid 属协议错误，重投无意义，丢弃防毒丸）；
   // conflict → 标记冲突态隔离在队列中，等第③步冲突 UI 解决；网络失败静默留队下次再试。
-  static drainOutbox(): void {
-    if (ProjectStore.draining) {
-      return;
+  // PR #11 审查修复：同步暂停（Schema 高于客户端）时统一在此外口拦截——
+  // 不发上行、不推进 registryRev，条目留队待恢复后投递（本地读写不受影响）。
+  // 返回 Promise 在投递批次完成后 resolve（Index 迁移链依赖该时序），失败也 resolve（尽力而为）。
+  static drainOutbox(): Promise<void> {
+    if (ProjectStore.draining || SyncSchema.syncSuspended()) {
+      return Promise.resolve();
     }
     const pending: OutboxEntry[] = SyncStore.pendingOutbox();
     if (pending.length === 0) {
-      return;
+      return Promise.resolve();
     }
     ProjectStore.draining = true;
     const ops: SyncOp[] = [];
@@ -340,7 +344,7 @@ export class ProjectStore {
         e.baseRev, e.newRev, e.actor, payload));
     }
     const request: OpsRequest = new OpsRequest(SyncStore.deviceId(), ops);
-    AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
+    return AgentClient.submitOps(JSON.stringify(request)).then((resp: OpsResponse) => {
       ProjectStore.draining = false;
       const results = resp.results instanceof Array ? resp.results : [];
       const done: string[] = [];
@@ -380,15 +384,24 @@ export class ProjectStore {
   // D-021②：下行同步——拉取远端登记表，按契约第 7 节合并：
   // 未知且非墓碑 → 导入；远端 revision 更高且本地无待投递操作 → 采纳远端；
   // 墓碑与有 pending 操作的实体跳过（墓碑留待第③步冲突 UI 呈现）。registryRev 未变则跳过。
-  static downSync(): void {
-    AgentClient.fetchRegistry().then((reg: TaskRegistryPayload) => {
+  // PR #11 审查修复①：同步暂停（Schema 高于客户端）时统一在此入口拦截——不拉取、
+  // 不导入、不推进 registryRev。修复④：只处理 entityResolved 解析为 'project' 的记录，
+  // schedule 与未知类型（未来实体）一律跳过隔离——当前客户端不认识的数据不得被
+  // fromRemote 误导入为无日期 Project，留在登记表等支持它的客户端版本处理。
+  // 返回 Promise：网络/服务端失败时 reject（与 drainOutbox 的尽力而为不同）——
+  // Index 迁移链依赖该信号：下行失败 = 远端状态未知 = 本轮不迁移（推迟到下次联网启动）。
+  static downSync(): Promise<void> {
+    if (SyncSchema.syncSuspended()) {
+      return Promise.resolve();
+    }
+    return AgentClient.fetchRegistry().then((reg: TaskRegistryPayload) => {
       if (reg.registryRev === SyncStore.lastSeenRegistryRev()) {
         return;
       }
       const list: Project[] = ProjectStore.load();
       const pendingEntities: string[] = [];
       for (const e of SyncStore.pendingOutbox()) {
-        if (pendingEntities.indexOf(e.entityId) < 0) {
+        if (entityResolved(e.entityType) === 'project' && pendingEntities.indexOf(e.entityId) < 0) {
           pendingEntities.push(e.entityId);
         }
       }
@@ -396,8 +409,9 @@ export class ProjectStore {
       const remotes = reg.tasks instanceof Array ? reg.tasks : [];
       for (const r of remotes) {
         // Issue #7 v8：schedule 记录不归 ProjectStore 处理（阶段二 ScheduleStore 自有
-        // downSync 前，项目侧忽略之，防止被 fromRemote 误导入为无日期 Project）
-        if (r.entityType === 'schedule') {
+        // downSync 前，项目侧忽略之）；PR #11 修复④：未知非空类型同样隔离，
+        // 只有解析为 'project' 的记录走导入/采纳/删除冲突路径
+        if (entityResolved(r.entityType) !== 'project') {
           continue;
         }
         let local: Project | undefined = undefined;
@@ -442,7 +456,6 @@ export class ProjectStore {
         ProjectStore.checkOverdue();
       }
       SyncStore.setLastSeenRegistryRev(reg.registryRev);
-    }).catch(() => {
     });
   }
 

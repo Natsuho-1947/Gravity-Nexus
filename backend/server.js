@@ -17,7 +17,11 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const PORT = 8765;
+// PR #11 review fix: GNX_PORT / GNX_DATA_DIR allow the test suite to spawn an
+// isolated instance on a private port + temp dir so real data is never touched.
+// PR #11 审查修复：GNX_PORT / GNX_DATA_DIR 让测试可以拉起隔离实例（独立端口 +
+// 临时目录），绝不触碰真实数据。
+const PORT = Number(process.env.GNX_PORT) > 0 ? Number(process.env.GNX_PORT) : 8765;
 const TOKEN = 'gnx-dev-token'; // Prototype placeholder, not a real credential. / 原型占位符，非真实凭证。
 const API_VERSION = '0.3.0-phase2';
 const PHASE = 'phase2-prototype';
@@ -30,7 +34,9 @@ const OPID_WINDOW = 500; // Idempotency window: remember the last N processed op
 // this registry is a file-persisted mirror so the agent keeps its context across restarts.
 // v0.2.2: GNX 客户端仍为任务/项目的权威所有者（DECISIONS D-019）；本登记表为落盘镜像，
 // 让 Agent 在服务重启后仍保有上下文。后续换 PostgreSQL。
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.GNX_DATA_DIR && process.env.GNX_DATA_DIR !== ''
+  ? process.env.GNX_DATA_DIR
+  : path.join(__dirname, 'data');
 const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 
 function loadTasksFromDisk() {
@@ -411,15 +417,20 @@ function resolveEntityType(record) {
   return typeof et === 'string' && et !== '' ? et : 'project';
 }
 
-// Resolve the entity type an op claims to operate on (v8 §4.1): absent →
-// 'project' (legacy op format), non-string → null (op is invalid).
-// 解析操作声称的实体类型：缺失 → 'project'（旧操作格式）；非字符串 → null（操作非法）。
+// Resolve the entity type an op claims to operate on (v8 §4.1 + PR #11 review
+// fix ⑥): undefined/null (absent) → 'project' (legacy op format compatibility);
+// empty string or non-string → null (op is invalid — an explicit empty value
+// must not pass validation and then silently become 'project').
+// 解析操作声称的实体类型：缺失（undefined/null）→ 'project'（旧操作格式兼容）；
+// 空字符串或非字符串 → null（操作非法——显式空值不得通过校验后再静默归 'project'）。
+// 注：登记表内已落盘记录的空 entityType（历史遗留）仍由 resolveEntityType 按
+// 'project' 读取（历史兼容），仅新入口（op 校验）拒绝空串。
 function resolveOpEntityType(op) {
   const et = op && op.entityType;
   if (et === undefined || et === null) {
     return 'project';
   }
-  if (typeof et !== 'string') {
+  if (typeof et !== 'string' || et === '') {
     return null;
   }
   return et;
@@ -459,17 +470,19 @@ function rememberOpId(opId) {
 // POST /agent/tasks/ops — batch operations with per-op revision checks.
 // Issue #7 (Schedule v8 §4.1): nine-step pipeline with entity-type guards —
 // ① basic validation ② op entityType resolution (absent → 'project',
-// non-string → invalid) ③ opId idempotency ④ locate record + stored type
-// ⑤ type guard (op type ≠ stored type → invalid, rejected with a log)
-// ⑥a payload must be a non-null, non-array object ⑥b payload entityType
-// absent → filled with op type, explicit mismatch → invalid ⑦ normalizeTask
-// (missing entityType → 'project') ⑧ persist. Invariant: the persisted
-// record's entityType always equals the op's resolved type.
+// empty string or non-string → invalid, PR #11 fix ⑥) ③ opId idempotency
+// ④ locate record + stored type ⑤ type guard (op type ≠ stored type →
+// invalid, rejected with a log) ⑥a payload must be a non-null, non-array
+// object ⑥b payload entityType absent → filled with op type, explicit
+// mismatch → invalid ⑦ normalizeTask (missing entityType → 'project') ⑧
+// persist. Invariant: the persisted record's entityType always equals the
+// op's resolved type.
 // POST /agent/tasks/ops —— 批量操作，逐条按版本校验（applied/conflict/duplicate/invalid）。
 // 九步流水线（含实体类型守卫）：①基础校验 ②操作实体类型解析（缺失→'project'，
-// 非字符串→invalid）③opId 幂等 ④定位记录与已存类型 ⑤类型守卫（操作类型≠已存类型
-// →invalid 并留拒绝日志）⑥a payload 须为非 null 非数组对象 ⑥b payload 的 entityType
-// 缺失→补操作类型，显式不一致→invalid ⑦normalizeTask（缺失补 'project'）⑧落盘。
+// 空串/非字符串→invalid，PR #11 修复⑥）③opId 幂等 ④定位记录与已存类型
+// ⑤类型守卫（操作类型≠已存类型 →invalid 并留拒绝日志）⑥a payload 须为非 null
+// 非数组对象 ⑥b payload 的 entityType 缺失→补操作类型，显式不一致→invalid
+// ⑦normalizeTask（缺失补 'project'）⑧落盘。
 // 不变量：落盘记录的 entityType 恒等于操作的解析类型。
 function handleTaskOps(req, res) {
   return readBody(req)
