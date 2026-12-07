@@ -516,14 +516,20 @@ function ensureUpsertDelivered(copy: Schedule, rec: MigrationRecord, actor: stri
   recordActivityIfMissing('schedule', copy.id, copy.name, 'create', actor, copy.revision);
 }
 
-// 源 Project 记录删除的幂等收敛（副本在/已完成迁移各恢复分支共用）：
-// - 墓碑仍在队（含冲突态）或 marker 已置 → 不再入队，只补审计、删实体；
-// - 两者皆无 → 入队墓碑（确定性 opId 'migdel-{原id}'；completed 后源重现的再删除
-//   取新 UUID——旧确定性 opId 已被服务端去重，重放无效）+ 置 marker 落盘；
-// 最后统一直写移除本地实体（不经 deleteOne：迁移操作不走普通路径投递，
-// 避免中途 drain 与 UUID opId）。
+// 源 Project 记录删除的幂等收敛（副本在/已完成迁移各恢复分支共用）。三态区分
+// （PR #12 审查修复：completed 后源重现必须能重新收敛）：
+// - ① 墓碑仍在队（含冲突态条目）→ 已有可投递墓碑，不得重复入队；
+// - ② 从未入队（marker 缺）→ 入队墓碑：非 completed 用确定性 opId
+//   'migdel-{原id}'（同 opId 重放被服务端 duplicate 幂等吸收）；completed
+//   （backfill 合成记录）取新 UUID；
+// - ③ marker 已置但队列已无此墓碑（已投递出队/中断丢失）+ 源 Project 仍存在
+//   或重现（远端陈旧数据）→ 必须重新入队：completed 的旧 opId 已被服务端
+//   去重，重放无效，取新 UUID；非 completed 重放确定性 opId 由 duplicate 吸收。
+// deleteEnqueued marker 只证明"入队过"、不证明"仍可投递"——不作跳过依据。
+// 新墓碑入队 + marker 落盘之后统一直写移除本地实体（不经 deleteOne：迁移操作
+// 不走普通路径投递，避免中途 drain 与 UUID opId）——实体删除必须晚于墓碑入队。
 function ensureSourceDeletion(p: Project, rec: MigrationRecord, actor: string, records: MigrationRecord[]): void {
-  if (!hasQueuedDeleteFor(p.id) && !rec.deleteEnqueued) {
+  if (!hasQueuedDeleteFor(p.id)) {
     let opId: string = rec.deleteOpId !== '' ? rec.deleteOpId : 'migdel-' + p.id;
     if (rec.state === 'completed') {
       opId = SyncStore.newId();
@@ -892,8 +898,10 @@ function rehomeResolvedCopy(copy: Schedule, list: Schedule[]): void {
 // 的迁移记录到 completed 并收敛源 Project 删除——不收敛则迁移门/主循环下次启动
 // 重查同一远端记录会重新登记同一冲突（无限回环）。无记录的旧版副本对（状态机
 // 上线前的 backfill pair）落一条 completed 记录阻断主循环"全新迁移"重建副本。
-// 幂等：记录已 completed / 源已不在 / 墓碑在队 各自兜底；非迁移链路 ID 前缀
-// 不匹配则无操作（正常日程冲突的 B 语义不牵连迁移）。
+// 新合成/推进的 completed 记录无论源 Project 是否存在都必须落盘（PR #12 审查
+// 修复：合成记录只存在于内存则重启后无法识别"已裁决"，主循环按"全新迁移"
+// 重建已让位的副本）。幂等：记录已 completed / 源已不在 / 墓碑在队 各自兜底；
+// 非迁移链路 ID 前缀不匹配则无操作（正常日程冲突的 B 语义不牵连迁移）。
 function convergeMigrationOnResolvedCopy(entityId: string): void {
   const prefix: string = 's-migrated-';
   if (!entityId.startsWith(prefix)) {
@@ -907,6 +915,7 @@ function convergeMigrationOnResolvedCopy(entityId: string): void {
   const records: MigrationRecord[] = migrationRecords();
   const migrationId: string = 'mig-' + sourceId;
   let rec: MigrationRecord | null = findMigrationRecord(records, migrationId);
+  const synthesized: boolean = rec === null;
   if (rec === null) {
     rec = new MigrationRecord(migrationId, sourceId, entityId, 'completed', now, now, 0,
       'migup-' + entityId, 'migdel-' + sourceId, true, false);
@@ -920,16 +929,27 @@ function convergeMigrationOnResolvedCopy(entityId: string): void {
     }
   }
   if (source !== undefined) {
-    if (rec.state !== 'completed') {
+    const stateChanged: boolean = rec.state !== 'completed';
+    if (stateChanged) {
       rec.state = 'completed';
       rec.completedAt = now;
     }
+    // completed 记录（含新合成的）先落盘再收敛源删除：ensureSourceDeletion
+    // "墓碑仍在队"跳过入队的路径不会自行落盘，合成记录必须在此持久化
     saveMigrationRecords(records);
     ensureSourceDeletion(source, rec, 'user', records);
-  } else if (rec.state !== 'completed') {
-    rec.state = 'completed';
-    rec.completedAt = now;
-    saveMigrationRecords(records);
+  } else {
+    // 源已不在：新合成或刚推进的 completed 记录仍须持久化——不能依赖后续分支
+    // 偶然调用 saveMigrationRecords（PR #12 审查修复：合成记录只在内存则
+    // 重启后丢失，源 Project 重现时按"全新迁移"重建已让位的副本）
+    const stateChanged: boolean = rec.state !== 'completed';
+    if (stateChanged) {
+      rec.state = 'completed';
+      rec.completedAt = now;
+    }
+    if (synthesized || stateChanged) {
+      saveMigrationRecords(records);
+    }
   }
 }
 
