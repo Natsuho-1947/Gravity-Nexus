@@ -301,6 +301,18 @@ export class SyncStore {
     ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
   }
 
+  // 移除某实体全部协议拒绝隔离条目（冲突解决时清理——用户对冲突的显式裁决已
+  // 取代该实体的历史拒绝操作；不清理则迁移门 assessReconciliation 会永远感知
+  // rejected 而推迟）。四轮 P1-1 的"隔离不静默丢弃"针对自动路径：这里的清理
+  // 由用户显式裁决触发，语义为"裁决动作取代旧操作"，与 removeConflictedEntriesFor
+  // 镜像；复合键版本
+  static removeRejectedEntriesFor(entityType: string, entityId: string): void {
+    const list: OutboxEntry[] = SyncStore.outbox()
+      .filter((e: OutboxEntry) => !(e.rejected && entityResolved(e.entityType) === entityType
+        && e.entityId === entityId));
+    ReliableStore.setString(SyncStore.OUTBOX_KEY, JSON.stringify(list));
+  }
+
   // ---- Issue #4：超时事件去重标记 ----
   // 键格式 "entityId|endDate"：同一项目同一截止周期只记一次超时事件；
   // 活动日志是环形缓冲（可能被逐出），去重必须依赖独立持久化键。

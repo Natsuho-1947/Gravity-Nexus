@@ -741,3 +741,294 @@ export function migrateLegacySchedules(actor: string, confirmedRemote: string[] 
   }
   return count;
 }
+
+// ============================================================================
+// 日程冲突解决（entityType='schedule' 复合键 ConflictItem 的用户裁决路径，
+// SchedulePage 冲突面板调用）。实现置于本模块而非 ScheduleStore：mismatch
+// 场景需要迁移状态机内部设施（migrationRecords/ensureSourceDeletion），而
+// UnifiedTasks.ets → Schedule.ets 的既有依赖方向不可反向引用。
+// ============================================================================
+
+// 背景：PR #11 起冲突列表可能登记 entityType='schedule' 的记录（迁移门 mismatch
+// 与 drain 的日程 op 冲突），但 ProjectStore.resolveKeepLocal/resolveTakeRemote
+// 只处理 'project'——日程冲突无 UI、无解决路径，迁移门（assessReconciliation
+// 见未决冲突即 CONFLICT）永久卡死。本组函数补齐日程侧四选一中的"保留本地/
+// 采用远端"（手动合并 = 展开本地卡片编辑，走 ScheduleStore.updateOne 冲突感知
+// rebase；稍后 = 不处理）。
+//
+// 场景分类（remoteJson = 冲突快照的远端侧）：
+// - A 正常冲突：远端为 schedule 记录（drain 版本冲突 / 迁移门版本倒挂）——
+//   keep = 基于远端 revision rebase 重放 upsert；take = 采纳远端内容；
+// - B 远端墓碑（迁移门 mismatch 之一）：keep = rebase upsert（服务端同类型
+//   upsert 命中墓碑 rev 即复活）；take = 删除本地副本（远端即权威，不发操作）；
+// - C 类型不匹配（迁移门 mismatch 之一：远端同 ID 记录非 schedule 类型）：
+//   服务端类型守卫使该 ID 对日程永久不可写（任何后续 schedule op 一律 invalid），
+//   keep = 副本重定居到新 ID 按新建重放（内容零丢失）；take = 删除本地副本
+//   （远端记录由 project 侧 downSync 自然流入）。
+// B/C 涉及迁移链路时必须收敛（convergeMigrationOnResolvedCopy）：'s-migrated-'
+// 确定性副本 ID 被用户裁决后推进迁移记录到 completed 并收敛源 Project 删除——
+// 否则下次启动迁移门/主循环重查同一远端记录会重新登记同一冲突（无限回环）。
+
+// 远端 schedule 记录 → 本地 Schedule（take remote 的导入分支）。服务端为登记表：
+// payload 原样落盘（attendees/cc 保持 PersonRef 结构，无字段映射）；畸形/部分
+// 记录按 ScheduleStore.load() 同一套默认值兜底，不得把 undefined 带进本地状态。
+function scheduleFromRemoteJson(remoteJson: string): Schedule {
+  const r: Schedule = JSON.parse(remoteJson) as Schedule;
+  const s: Schedule = new Schedule(
+    typeof r.id === 'string' && r.id !== '' ? r.id : SyncStore.newId(),
+    typeof r.name === 'string' ? r.name : '',
+    typeof r.desc === 'string' ? r.desc : '',
+    typeof r.color === 'string' && r.color !== '' ? r.color : '#B8860B',
+    typeof r.date === 'string' ? r.date : '',
+    r.isAllDay !== false);
+  s.startTime = typeof r.startTime === 'string' ? r.startTime : '';
+  s.endTime = typeof r.endTime === 'string' ? r.endTime : '';
+  if (r.status === 'done' || r.status === 'cancelled') {
+    s.status = r.status;
+  }
+  s.completedAt = typeof r.completedAt === 'string' ? r.completedAt : '';
+  s.projectId = typeof r.projectId === 'string' ? r.projectId : '';
+  s.attendees = r.attendees instanceof Array ? r.attendees.slice() : [];
+  s.cc = r.cc instanceof Array ? r.cc.slice() : [];
+  s.legacyCcSent = r.legacyCcSent instanceof Array ? r.legacyCcSent.slice() : [];
+  s.byAgent = r.byAgent === true;
+  s.hidden = r.hidden === true;
+  s.sourceProjectId = typeof r.sourceProjectId === 'string' ? r.sourceProjectId : '';
+  s.revision = r.revision > 0 ? r.revision : 1;
+  const originStr: string = typeof r.origin === 'string' ? r.origin : '';
+  s.origin = originStr !== '' ? originStr : 'user';
+  const modByStr: string = typeof r.lastModifiedBy === 'string' ? r.lastModifiedBy : '';
+  s.lastModifiedBy = modByStr !== '' ? modByStr : s.origin;
+  s.updatedAt = typeof r.updatedAt === 'string' ? r.updatedAt : '';
+  return s;
+}
+
+// 采纳远端记录到既有本地副本（take remote，副本仍在）：与 ProjectStore.applyRemote
+// 同一"缺失=无表态"语义——远端缺失/类型不符的字段保留本地值，不得清空本地内容；
+// revision 以远端为准（采纳即对齐权威版本）。
+function applyRemoteSchedule(s: Schedule, r: Schedule): void {
+  if (typeof r.name === 'string') {
+    s.name = r.name;
+  }
+  if (typeof r.desc === 'string') {
+    s.desc = r.desc;
+  }
+  if (typeof r.color === 'string' && r.color !== '') {
+    s.color = r.color;
+  }
+  if (typeof r.date === 'string') {
+    s.date = r.date;
+  }
+  if (typeof r.isAllDay === 'boolean') {
+    s.isAllDay = r.isAllDay;
+  }
+  if (typeof r.startTime === 'string') {
+    s.startTime = r.startTime;
+  }
+  if (typeof r.endTime === 'string') {
+    s.endTime = r.endTime;
+  }
+  if (r.status === 'planned' || r.status === 'done' || r.status === 'cancelled') {
+    s.status = r.status;
+  }
+  if (typeof r.completedAt === 'string') {
+    s.completedAt = r.completedAt;
+  }
+  if (typeof r.projectId === 'string') {
+    s.projectId = r.projectId;
+  }
+  if (r.attendees instanceof Array) {
+    s.attendees = r.attendees.slice();
+  }
+  if (r.cc instanceof Array) {
+    s.cc = r.cc.slice();
+  }
+  if (r.legacyCcSent instanceof Array) {
+    s.legacyCcSent = r.legacyCcSent.slice();
+  }
+  if (typeof r.byAgent === 'boolean') {
+    s.byAgent = r.byAgent;
+  }
+  if (typeof r.hidden === 'boolean') {
+    s.hidden = r.hidden;
+  }
+  if (typeof r.sourceProjectId === 'string') {
+    s.sourceProjectId = r.sourceProjectId;
+  }
+  if (r.revision > 0) {
+    s.revision = r.revision;
+  }
+  if (typeof r.origin === 'string' && r.origin !== '') {
+    s.origin = r.origin;
+  }
+  if (typeof r.lastModifiedBy === 'string' && r.lastModifiedBy !== '') {
+    s.lastModifiedBy = r.lastModifiedBy;
+  }
+  if (typeof r.updatedAt === 'string') {
+    s.updatedAt = r.updatedAt;
+  }
+}
+
+// keep local 的 C 场景（类型不匹配）：原 ID 被服务端类型守卫永久封闭（任何
+// schedule op 一律 invalid），"保留本地"在原 ID 上协议不可达——副本就地重定居
+// 到新 's-' ID 按全新建路径重放（revision 1 / baseRev 0），内容/参与者/来源
+// 字段零丢失；审计按 create 记账（新建语义）。旧 ID 的队列残留由调用方清理。
+function rehomeResolvedCopy(copy: Schedule, list: Schedule[]): void {
+  const now: string = new Date().toISOString();
+  const newId: string = 's-' + SyncStore.newId();
+  copy.id = newId;
+  copy.revision = 1;
+  copy.lastModifiedBy = 'user';
+  copy.updatedAt = now;
+  ScheduleStore.save(list);
+  SyncStore.enqueue(new OutboxEntry(SyncStore.newId(), newId, 'upsert', 0, 1,
+    JSON.stringify(copy), 'user', now, 'schedule'));
+  SyncStore.record(new ActivityEvent(SyncStore.newId(), now, SyncStore.deviceId(),
+    'user', 'create', 'schedule', newId, copy.name, [], 1));
+}
+
+// 迁移链路收敛（take remote 的 B/C 分支 + keep local 的 C 分支共用）：
+// 's-migrated-{sourceId}' 确定性副本 ID 被用户裁决（让位/重定居）后，推进该源
+// 的迁移记录到 completed 并收敛源 Project 删除——不收敛则迁移门/主循环下次启动
+// 重查同一远端记录会重新登记同一冲突（无限回环）。无记录的旧版副本对（状态机
+// 上线前的 backfill pair）落一条 completed 记录阻断主循环"全新迁移"重建副本。
+// 幂等：记录已 completed / 源已不在 / 墓碑在队 各自兜底；非迁移链路 ID 前缀
+// 不匹配则无操作（正常日程冲突的 B 语义不牵连迁移）。
+function convergeMigrationOnResolvedCopy(entityId: string): void {
+  const prefix: string = 's-migrated-';
+  if (!entityId.startsWith(prefix)) {
+    return;
+  }
+  const sourceId: string = entityId.substring(prefix.length);
+  if (sourceId === '') {
+    return;
+  }
+  const now: string = new Date().toISOString();
+  const records: MigrationRecord[] = migrationRecords();
+  const migrationId: string = 'mig-' + sourceId;
+  let rec: MigrationRecord | null = findMigrationRecord(records, migrationId);
+  if (rec === null) {
+    rec = new MigrationRecord(migrationId, sourceId, entityId, 'completed', now, now, 0,
+      'migup-' + entityId, 'migdel-' + sourceId, true, false);
+    records.push(rec);
+  }
+  let source: Project | undefined = undefined;
+  for (const p of ProjectStore.load()) {
+    if (p.id === sourceId) {
+      source = p;
+      break;
+    }
+  }
+  if (source !== undefined) {
+    if (rec.state !== 'completed') {
+      rec.state = 'completed';
+      rec.completedAt = now;
+    }
+    saveMigrationRecords(records);
+    ensureSourceDeletion(source, rec, 'user', records);
+  } else if (rec.state !== 'completed') {
+    rec.state = 'completed';
+    rec.completedAt = now;
+    saveMigrationRecords(records);
+  }
+}
+
+// 四选一：保留本地。A/B 场景基于远端 revision rebase 重放（与
+// ProjectStore.resolveKeepLocal 同构：本地副本在 → upsert（命中墓碑 rev 即复活）；
+// 副本已删 → 重放删除意图）；C 场景（类型不匹配）原 ID 协议不可达 → 副本重定居
+// 新 ID 按新建重放。旧冲突与该实体的冲突/拒绝隔离条目清除后统一投递。
+export function resolveScheduleConflictKeepLocal(entityId: string): void {
+  const conflict: ConflictItem | null = SyncStore.conflictFor('schedule', entityId);
+  if (conflict === null) {
+    return;
+  }
+  const remote: RemoteTaskRecord | null = conflict.remoteJson !== ''
+    ? JSON.parse(conflict.remoteJson) as RemoteTaskRecord : null;
+  const remoteRev: number = remote !== null && remote.revision > 0 ? remote.revision : 0;
+  const typeMismatch: boolean = remote !== null && entityResolved(remote.entityType) !== 'schedule';
+  const list: Schedule[] = ScheduleStore.load();
+  let local: Schedule | undefined = undefined;
+  for (const s of list) {
+    if (s.id === entityId) {
+      local = s;
+      break;
+    }
+  }
+  if (local !== undefined) {
+    if (typeMismatch) {
+      rehomeResolvedCopy(local, list);
+      convergeMigrationOnResolvedCopy(entityId);
+    } else {
+      local.revision = remoteRev + 1;
+      local.lastModifiedBy = 'user';
+      local.updatedAt = new Date().toISOString();
+      ScheduleStore.save(list);
+      SyncStore.enqueue(new OutboxEntry(SyncStore.newId(), entityId, 'upsert', remoteRev,
+        remoteRev + 1, JSON.stringify(local), 'user', new Date().toISOString(), 'schedule'));
+      SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+        SyncStore.deviceId(), 'user', 'sync', 'schedule', local.id, local.name, [], local.revision));
+    }
+  } else if (typeMismatch) {
+    // 副本已删 + 远端异类型占位：该 ID 双向不可写（类型守卫），无操作可重放——
+    // 仅收敛迁移链路，不留协议上不可能兑现的队列条目
+    convergeMigrationOnResolvedCopy(entityId);
+  } else {
+    // 副本已删（删除意图在先）：重放墓碑（基于远端 revision）
+    SyncStore.enqueue(new OutboxEntry(SyncStore.newId(), entityId, 'delete', remoteRev,
+      remoteRev + 1, '', 'user', new Date().toISOString(), 'schedule'));
+  }
+  SyncStore.removeConflictedEntriesFor('schedule', entityId);
+  SyncStore.removeRejectedEntriesFor('schedule', entityId);
+  SyncStore.removeConflict('schedule', entityId);
+  ProjectStore.drainOutbox();
+}
+
+// 四选一：采用远端。远端 schedule 记录在世（A）→ 采纳内容（副本在则覆盖字段、
+// 副本缺则导入；远端已是权威状态，不发操作）；远端墓碑/无记录/类型不匹配（B/C）
+// → 本地副本让位（删除本地，远端即权威）并收敛迁移链路。旧冲突与隔离条目清除。
+export function resolveScheduleConflictTakeRemote(entityId: string): void {
+  const conflict: ConflictItem | null = SyncStore.conflictFor('schedule', entityId);
+  if (conflict === null) {
+    return;
+  }
+  const remote: RemoteTaskRecord | null = conflict.remoteJson !== ''
+    ? JSON.parse(conflict.remoteJson) as RemoteTaskRecord : null;
+  const list: Schedule[] = ScheduleStore.load();
+  let local: Schedule | undefined = undefined;
+  for (const s of list) {
+    if (s.id === entityId) {
+      local = s;
+      break;
+    }
+  }
+  if (remote !== null && !remote.deleted && entityResolved(remote.entityType) === 'schedule') {
+    // A：采纳远端 schedule 记录
+    if (local !== undefined) {
+      applyRemoteSchedule(local, JSON.parse(conflict.remoteJson) as Schedule);
+      ScheduleStore.save(list);
+      SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+        SyncStore.deviceId(), remote.lastModifiedBy !== '' ? remote.lastModifiedBy : remote.origin,
+        'sync', 'schedule', local.id, local.name, [], local.revision));
+    } else {
+      const imported: Schedule = scheduleFromRemoteJson(conflict.remoteJson);
+      imported.id = entityId;
+      list.push(imported);
+      ScheduleStore.save(list);
+      SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+        SyncStore.deviceId(), remote.origin !== '' ? remote.origin : 'agent',
+        'create', 'schedule', imported.id, imported.name, [], imported.revision));
+    }
+  } else {
+    // B/C：远端墓碑/无记录/异类型——本地副本让位
+    if (local !== undefined) {
+      const rest: Schedule[] = list.filter((s: Schedule) => s.id !== entityId);
+      ScheduleStore.save(rest);
+      SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+        SyncStore.deviceId(), 'user', 'delete', 'schedule', local.id, local.name, [], local.revision));
+    }
+    convergeMigrationOnResolvedCopy(entityId);
+  }
+  SyncStore.removeConflictedEntriesFor('schedule', entityId);
+  SyncStore.removeRejectedEntriesFor('schedule', entityId);
+  SyncStore.removeConflict('schedule', entityId);
+}
