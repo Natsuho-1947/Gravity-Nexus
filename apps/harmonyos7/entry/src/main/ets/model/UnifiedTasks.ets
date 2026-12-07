@@ -405,9 +405,15 @@ function hasQueuedOp(opId: string): boolean {
 }
 
 // 该 Project 实体是否已有在队墓碑 op（任意 opId——覆盖旧路径 UUID opId 与
-// completed 后再删除取新 UUID 的场景，防双墓碑）
+// completed 后再删除取新 UUID 的场景，防双墓碑）。六轮审查修复：被判 invalid
+// 拒绝的隔离条目（rejected）不会被服务端再次接受、不会再次投递——不得视为
+// "已有可投递墓碑"，否则 ensureSourceDeletion 跳过新墓碑入队后删除本地源，
+// 远端旧记录残留；冲突态条目仍在等待用户裁决，照常计入（不得重复入队）。
 function hasQueuedDeleteFor(entityId: string): boolean {
   for (const e of SyncStore.outbox()) {
+    if (e.rejected) {
+      continue;
+    }
     if (e.entityId === entityId && e.opType === 'delete' && entityResolved(e.entityType) === 'project') {
       return true;
     }
@@ -518,7 +524,9 @@ function ensureUpsertDelivered(copy: Schedule, rec: MigrationRecord, actor: stri
 
 // 源 Project 记录删除的幂等收敛（副本在/已完成迁移各恢复分支共用）。三态区分
 // （PR #12 审查修复：completed 后源重现必须能重新收敛）：
-// - ① 墓碑仍在队（含冲突态条目）→ 已有可投递墓碑，不得重复入队；
+// - ① 有效墓碑仍在队（含冲突态条目；rejected 隔离条目已被 hasQueuedDeleteFor
+//   排除——服务端拒绝过的操作不会再投递，不算"已有可投递墓碑"）→ 不得重复
+//   入队；
 // - ② 从未入队（marker 缺）→ 入队墓碑：非 completed 用确定性 opId
 //   'migdel-{原id}'（同 opId 重放被服务端 duplicate 幂等吸收）；completed
 //   （backfill 合成记录）取新 UUID；
