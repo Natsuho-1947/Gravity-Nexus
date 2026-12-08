@@ -3,6 +3,8 @@ import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLOR
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, PersonRef, validateTimes } from '../model/Schedule';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
+import { RemoteTaskRecord } from '../net/AgentClient';
+import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../model/UnifiedTasks';
 
 /**
  * Issue #7（Schedule v8 阶段三）：独立日程页——数据源切换为 ScheduleStore（gnx_schedules），
@@ -196,6 +198,75 @@ export struct SchedulePage {
       }
     }
     return null;
+  }
+
+  // 冲突涉及的本地当前记录（可能已被用户继续编辑，展示以当前为准）
+  private currentLocal(entityId: string): Schedule | null {
+    for (const s of this.schedules) {
+      if (s.id === entityId) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  private conflictTitle(c: ConflictItem): string {
+    const local: Schedule | null = this.currentLocal(c.entityId);
+    if (local !== null) {
+      return local.name;
+    }
+    if (c.localJson !== '') {
+      const snap: Schedule = JSON.parse(c.localJson) as Schedule;
+      return snap.name;
+    }
+    if (c.remoteJson !== '') {
+      const r: RemoteTaskRecord = JSON.parse(c.remoteJson) as RemoteTaskRecord;
+      return r.name;
+    }
+    return c.entityId;
+  }
+
+  private conflictKindLabel(c: ConflictItem): string {
+    if (c.remoteJson === '') {
+      return '本地与远端版本不一致';
+    }
+    const r: RemoteTaskRecord = JSON.parse(c.remoteJson) as RemoteTaskRecord;
+    if (r.deleted) {
+      return '远端已删除，本地仍有记录';
+    }
+    if (entityResolved(r.entityType) !== 'schedule') {
+      return '远端同 ID 记录类型异常（非日程）';
+    }
+    return '本地与远端版本不一致';
+  }
+
+  // 四选一：保留本地（rebase 重放；迁移 mismatch 时副本重定居新 ID）
+  private resolveKeep(c: ConflictItem): void {
+    resolveScheduleConflictKeepLocal(c.entityId);
+    this.refresh();
+    if (this.conflictList().length === 0) {
+      this.conflictPanelOpen = false;
+    }
+  }
+
+  // 四选一：采用远端（覆盖/删除本地，远端即权威）
+  private resolveTake(c: ConflictItem): void {
+    resolveScheduleConflictTakeRemote(c.entityId);
+    this.refresh();
+    if (this.conflictList().length === 0) {
+      this.conflictPanelOpen = false;
+    }
+  }
+
+  // 四选一：手动合并——展开本地卡片直接编辑，保存时走 updateOne 冲突感知 rebase（保留本地语义）
+  private resolveMerge(c: ConflictItem): void {
+    this.conflictPanelOpen = false;
+    this.expandedId = c.entityId;
+  }
+
+  // 四选一：稍后处理
+  private resolveLater(): void {
+    this.conflictPanelOpen = false;
   }
 
   // ---------- 写路径（ScheduleStore 统一入口：版本自增、Outbox、审计） ----------
@@ -1021,6 +1092,233 @@ export struct SchedulePage {
         .width('100%')
     }
     .width('100%')
+  }
+
+  // 单条日程冲突卡——本地 vs 远端并排对比 + 四选一（与 ProjectsPage 冲突卡同构）
+  @Builder
+  conflictCard(c: ConflictItem) {
+    GlassCard() {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+            .fontSize(14)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text(this.conflictTitle(c))
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+
+        Text(this.conflictKindLabel(c))
+          .fontSize(10)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+
+        // 本地版本
+        this.conflictSide(c, true)
+        // 远端版本
+        this.conflictSide(c, false)
+
+        Row({ space: 8 }) {
+          Row() {
+            Text('保留本地')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_accent'))
+          .layoutWeight(1)
+          .onClick(() => this.resolveKeep(c))
+
+          Row() {
+            Text('采用远端')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .layoutWeight(1)
+          .onClick(() => this.resolveTake(c))
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          if (this.currentLocal(c.entityId) !== null) {
+            Row() {
+              Text('手动合并')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .layoutWeight(1)
+            .onClick(() => this.resolveMerge(c))
+          }
+          Row() {
+            Text('稍后处理')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+          }
+          .padding({ left: 14, right: 14 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .layoutWeight(1)
+          .onClick(() => this.resolveLater())
+        }
+        .width('100%')
+      }
+      .width('100%')
+    }
+  }
+
+  // 冲突单侧展示：本地=当前记录（无则快照，再无则"已删除"）；远端=快照（墓碑则"已删除"）
+  @Builder
+  conflictSide(c: ConflictItem, isLocal: boolean) {
+    Column({ space: 4 }) {
+      Text(isLocal ? '本地版本' : '远端版本')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+
+      if (isLocal) {
+        this.localSideBody(c)
+      } else {
+        this.remoteSideBody(c)
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(10)
+    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  localSideBody(c: ConflictItem) {
+    if (this.currentLocal(c.entityId) !== null) {
+      Text(this.localField(c.entityId, 'name'))
+        .fontSize(12)
+        .fontColor($r('app.color.gnx_text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.localField(c.entityId, 'desc') === '' ? '（无内容）' : this.localField(c.entityId, 'desc'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.localField(c.entityId, 'dateLine'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+    } else if (c.localJson !== '') {
+      Text('本地已删除（此为删除前快照）')
+        .fontSize(11)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .width('100%')
+      Text(this.conflictTitle(c))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+    } else {
+      Text('本地已删除')
+        .fontSize(11)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .width('100%')
+    }
+  }
+
+  @Builder
+  remoteSideBody(c: ConflictItem) {
+    if (c.remoteJson !== '') {
+      Text(this.remoteField(c, 'name'))
+        .fontSize(12)
+        .fontColor($r('app.color.gnx_text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.remoteField(c, 'desc') === '' ? '（无内容）' : this.remoteField(c, 'desc'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.remoteField(c, 'dateLine'))
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+    } else {
+      Text('远端记录不可用')
+        .fontSize(11)
+        .fontColor($r('app.color.gnx_text_secondary'))
+        .width('100%')
+    }
+  }
+
+  // 本地当前记录取字段（dateLine = 日期 + 定时日程的起止时间）
+  private localField(entityId: string, field: string): string {
+    const s: Schedule | null = this.currentLocal(entityId);
+    if (s === null) {
+      return '';
+    }
+    if (field === 'name') {
+      return s.name;
+    }
+    if (field === 'desc') {
+      return s.desc;
+    }
+    if (s.isAllDay) {
+      return s.date;
+    }
+    return s.date + ' ' + s.startTime + '-' + s.endTime;
+  }
+
+  // 远端字段取值（墓碑/异类型记录/缺失字段的容错展示；schedule 记录为本地模型
+  // 原样序列化，按 Schedule 解析读取日程专有字段）
+  private remoteField(c: ConflictItem, field: string): string {
+    if (c.remoteJson === '') {
+      return '';
+    }
+    const r: RemoteTaskRecord = JSON.parse(c.remoteJson) as RemoteTaskRecord;
+    if (r.deleted) {
+      return field === 'name' ? '（远端已删除此日程）' : '';
+    }
+    if (entityResolved(r.entityType) !== 'schedule') {
+      return field === 'name' ? '（远端为非日程记录）' : '';
+    }
+    const s: Schedule = JSON.parse(c.remoteJson) as Schedule;
+    if (field === 'name') {
+      return typeof s.name === 'string' && s.name !== '' ? s.name : '（未命名）';
+    }
+    if (field === 'desc') {
+      return typeof s.desc === 'string' ? s.desc : '';
+    }
+    const dateStr: string = typeof s.date === 'string' ? s.date : '';
+    if (s.isAllDay !== false) {
+      return dateStr;
+    }
+    const startStr: string = typeof s.startTime === 'string' ? s.startTime : '';
+    const endStr: string = typeof s.endTime === 'string' ? s.endTime : '';
+    return dateStr + ' ' + startStr + '-' + endStr;
   }
 
   @Builder
@@ -2291,7 +2589,7 @@ export struct SchedulePage {
         this.addForm()
       }
 
-      // 日程冲突横幅（完整四选一裁决随阶段二 SyncCoordinator）
+      // 日程冲突横幅——有未决冲突时始终可见，点击展开处理面板（四选一裁决）
       if (this.conflictList().length > 0) {
         GlassCard() {
           Row({ space: 10 }) {
@@ -2303,7 +2601,7 @@ export struct SchedulePage {
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_text_primary'))
               .layoutWeight(1)
-            Text(this.conflictPanelOpen ? '收起' : '查看')
+            Text(this.conflictPanelOpen ? '收起' : '处理')
               .fontSize(12)
               .fontColor($r('app.color.gnx_accent'))
           }
@@ -2312,6 +2610,12 @@ export struct SchedulePage {
             this.conflictPanelOpen = !this.conflictPanelOpen;
           })
         }
+      }
+
+      if (this.conflictPanelOpen) {
+        ForEach(this.conflictList(), (c: ConflictItem) => {
+          this.conflictCard(c)
+        }, (c: ConflictItem) => c.entityId + '-' + c.kind)
       }
 
       ForEach(this.activeSchedules(), (s: Schedule) => {

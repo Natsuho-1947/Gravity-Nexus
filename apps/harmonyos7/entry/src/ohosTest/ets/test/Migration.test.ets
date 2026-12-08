@@ -34,6 +34,13 @@
  *   用户已删的 Schedule 不被恢复；
  * - D 态防御（旧路径排序：源实体已删而墓碑未入队，v1 记录缺新字段）：恢复补齐
  *   墓碑与 upsert，不丢墓碑、不重复。
+ * - PR #12 审查修复回归：completed 记录 + 源 Project 重现（陈旧远端数据）的
+ *   再收敛三态——旧墓碑已投递出队 → 新 UUID 墓碑重新入队（不复用旧 opId）/
+ *   旧墓碑仍在队 → 不重复入队只删本地源；无记录裁决合成的 completed 记录
+ *   立即持久化（重启可读），源重现时不重建已让位副本、生成新源删除墓碑。
+ * - 六轮审查修复回归：hasQueuedDeleteFor 排除 rejected 隔离条目（服务端拒绝过
+ *   的操作不会再次投递，不得视为有效在队墓碑）——rejected 墓碑 + 源重现 →
+ *   重新安排有效删除操作且隔离记录保留；conflicted/pending 墓碑照常防双入队。
  *
  * 测试环境：ReliableStore 未 init → setString 仅写 AppStorage（纯内存环境）；
  * v2 迁移不经 createOne/deleteOne（不触网、不触发投递），op 留在 Outbox 供断言；
@@ -43,10 +50,11 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { Project, ProjectStore, DrainSubmitHook } from '../../../main/ets/model/Project';
 import { Schedule, ScheduleStore } from '../../../main/ets/model/Schedule';
-import { OutboxEntry, ActivityEvent, SyncStore, entityResolved } from '../../../main/ets/model/Sync';
+import { OutboxEntry, ActivityEvent, SyncStore, entityResolved, ConflictItem } from '../../../main/ets/model/Sync';
 import { OpsResponse, OpSubmitResult, RemoteTaskRecord, TaskRegistryPayload } from '../../../main/ets/net/AgentClient';
 import { migrateLegacySchedules, migrationRecords, MigrationRecord, MigrationCrashPoint,
-  runMigrationIfReconciled, RemoteRegistryHook } from '../../../main/ets/model/UnifiedTasks';
+  runMigrationIfReconciled, RemoteRegistryHook,
+  resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../../../main/ets/model/UnifiedTasks';
 
 function resetMigrationState(): void {
   AppStorage.setOrCreate<string>('gnx_projects', '[]');
@@ -292,6 +300,71 @@ function seedLureCopy(sourceId: string): void {
   AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([evolved]));
   SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
     SyncStore.deviceId(), 'user', 'create', 'schedule', 's-migrated-' + sourceId, '旧日程', [], 5));
+}
+
+// ---- 日程冲突解决（schedule 复合键冲突的用户裁决路径）种子与断言 ----
+
+// 通用日程冲突种子（kind='edit'，entityType='schedule' 复合键）
+function seedScheduleConflict(entityId: string, localJson: string, remoteJson: string): void {
+  SyncStore.addOrReplaceConflict(new ConflictItem(entityId, 'edit', localJson, remoteJson,
+    new Date().toISOString(), 'schedule'));
+}
+
+// 普通日程（非迁移副本）
+function plainSchedule(id: string, name: string, revision: number): Schedule {
+  const s: Schedule = new Schedule(id, name, '备注', '#007AFF', '2026-12-10', true);
+  s.revision = revision;
+  return s;
+}
+
+// 远端 schedule 墓碑记录
+function remoteTombstoneSchedule(id: string, revision: number): RemoteTaskRecord {
+  const r: RemoteTaskRecord = remoteScheduleRecord(id, revision);
+  r.deleted = true;
+  return r;
+}
+
+// 冲突/拒绝隔离条目种子（entityType='schedule'；flag='conflicted' | 'rejected'）
+function seedQuarantinedOp(opId: string, entityId: string, flag: string): void {
+  const e: OutboxEntry = new OutboxEntry(opId, entityId, 'upsert', 1, 2, '{}',
+    'user', new Date().toISOString(), 'schedule');
+  if (flag === 'conflicted') {
+    e.conflicted = true;
+  } else {
+    e.rejected = true;
+  }
+  SyncStore.enqueue(e);
+}
+
+function quarantinedOpCount(opId: string): number {
+  let n: number = 0;
+  for (const e of SyncStore.outbox()) {
+    if (e.opId === opId) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function upsertBaseRevOf(entityId: string): number {
+  for (const e of SyncStore.outbox()) {
+    if (e.entityId === entityId && e.opType === 'upsert') {
+      return e.baseRev;
+    }
+  }
+  return -1;
+}
+
+// 动态 DrainSubmitHook 的请求解析形态（OpsRequest/SyncOp 为 Project.ets 模块
+// 私有类，测试侧以接口镜像 wire 格式——按请求内 op 逐条回 applied）
+interface HookOp {
+  opId: string;
+  entityId: string;
+  newRev: number;
+}
+
+interface HookRequest {
+  ops: HookOp[];
 }
 
 export default function migrationTest() {
@@ -1056,6 +1129,414 @@ export default function migrationTest() {
       expect(migrateLegacySchedules('user')).assertEqual(0);
       expect(SyncStore.outbox().length).assertEqual(ops);
       expect(countOps('s-migrated-p-v2-2', 'upsert', 'schedule')).assertEqual(0);
+    });
+  });
+
+  // ---- 日程冲突解决：schedule 复合键冲突的保留本地/采用远端 ----
+  // 场景 A（正常冲突，远端为 schedule 记录）/ B（远端墓碑，迁移门 mismatch）/
+  // C（远端同 ID 记录非 schedule 类型——服务端类型守卫使原 ID 永久不可写）。
+  // 裁决后冲突/拒绝隔离条目清除、迁移链路收敛（防迁移门重查回环）。
+  describe('GnxScheduleConflictResolutionTest', () => {
+    it('keepLocalRebasesCopyOntoRemoteRevision', 0, () => {
+      // A 场景：保留本地 = 基于远端 revision rebase 重放；该实体的
+      // 冲突/拒绝隔离条目一并清除（裁决动作取代旧操作）
+      resetMigrationState();
+      const copy: Schedule = plainSchedule('s-a', '本地版本', 2);
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedQuarantinedOp('op-conf-a', 's-a', 'conflicted');
+      seedQuarantinedOp('op-rej-a', 's-a', 'rejected');
+      seedScheduleConflict('s-a', JSON.stringify(copy), JSON.stringify(remoteScheduleRecord('s-a', 5)));
+      resolveScheduleConflictKeepLocal('s-a');
+      const after: Schedule | null = ScheduleStore.scheduleById('s-a');
+      expect(after !== null).assertTrue();
+      if (after !== null) {
+        expect(after.revision).assertEqual(6); // rebase 到远端 rev5 + 1
+        expect(after.name).assertEqual('本地版本'); // 内容保留
+      }
+      expect(countOps('s-a', 'upsert', 'schedule')).assertEqual(1);
+      expect(upsertBaseRevOf('s-a')).assertEqual(5); // baseRev 对齐远端版本
+      expect(quarantinedOpCount('op-conf-a')).assertEqual(0); // 冲突隔离清除
+      expect(quarantinedOpCount('op-rej-a')).assertEqual(0); // 拒绝隔离清除
+      expect(SyncStore.conflicts().length).assertEqual(0);
+      expect(countActivities('sync', 'schedule', 's-a')).assertEqual(1);
+    });
+
+    it('takeRemoteAdoptsRemoteContentOverCopy', 0, () => {
+      // A 场景：采用远端 = 覆盖本地字段、对齐远端 revision（远端即权威，不发操作）
+      resetMigrationState();
+      const copy: Schedule = plainSchedule('s-a', '本地版本', 2);
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedScheduleConflict('s-a', JSON.stringify(copy), JSON.stringify(remoteScheduleRecord('s-a', 5)));
+      resolveScheduleConflictTakeRemote('s-a');
+      const after: Schedule | null = ScheduleStore.scheduleById('s-a');
+      expect(after !== null).assertTrue();
+      if (after !== null) {
+        expect(after.name).assertEqual('远端日程'); // remoteScheduleRecord 的名字
+        expect(after.revision).assertEqual(5);
+      }
+      expect(countOps('s-a', 'upsert', 'schedule')).assertEqual(0); // 不发操作
+      expect(countActivities('sync', 'schedule', 's-a')).assertEqual(1);
+      expect(SyncStore.conflicts().length).assertEqual(0);
+    });
+
+    it('takeRemoteImportsRemoteScheduleWhenLocalMissing', 0, () => {
+      // A 场景（本地已删）：采用远端 = 重新导入远端记录；畸形/部分字段按默认值兜底
+      resetMigrationState();
+      seedScheduleConflict('s-miss', '', JSON.stringify(remoteScheduleRecord('s-miss', 3)));
+      resolveScheduleConflictTakeRemote('s-miss');
+      const imported: Schedule | null = ScheduleStore.scheduleById('s-miss');
+      expect(imported !== null).assertTrue();
+      if (imported !== null) {
+        expect(imported.name).assertEqual('远端日程');
+        expect(imported.revision).assertEqual(3);
+        expect(imported.date).assertEqual(''); // remoteScheduleRecord 无 date 字段 → 默认兜底
+      }
+      expect(countActivities('create', 'schedule', 's-miss')).assertEqual(1);
+      expect(SyncStore.conflicts().length).assertEqual(0);
+    });
+
+    it('keepLocalOnRemoteTombstoneEnqueuesResurrection', 0, () => {
+      // B 场景（远端墓碑）：保留本地 = rebase upsert（服务端同类型 upsert 命中
+      // 墓碑 rev 即复活）；keep 无让位语义，迁移链路不在此路径收敛
+      resetMigrationState();
+      seedLegacy('p-bt');
+      const copy: Schedule = migratedCopy('p-bt');
+      copy.revision = 2;
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictKeepLocal(copy.id);
+      const after: Schedule | null = ScheduleStore.scheduleById('s-migrated-p-bt');
+      expect(after !== null).assertTrue();
+      if (after !== null) {
+        expect(after.revision).assertEqual(5); // 墓碑 rev4 + 1
+      }
+      expect(countOps('s-migrated-p-bt', 'upsert', 'schedule')).assertEqual(1);
+      expect(upsertBaseRevOf('s-migrated-p-bt')).assertEqual(4);
+      expect(sourceExists('p-bt')).assertTrue(); // keep 不收敛源
+      expect(migrationRecords().length).assertEqual(0);
+      expect(SyncStore.conflicts().length).assertEqual(0);
+    });
+
+    it('takeRemoteOnRemoteTombstoneConvergesBackfillPair', 0, () => {
+      // B 场景：采用远端 = 本地副本让位 + 迁移链路收敛（合成 completed 记录
+      // 阻断主循环"全新迁移"重建副本 + 源删除 + 源墓碑入队）——不收敛则迁移门
+      // 下次重查重新登记同一冲突（回环）
+      resetMigrationState();
+      seedLegacy('p-bt2');
+      const copy: Schedule = migratedCopy('p-bt2');
+      copy.revision = 2;
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedQuarantinedOp('op-conf-bt2', copy.id, 'conflicted');
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(ScheduleStore.scheduleById('s-migrated-p-bt2') === null).assertTrue(); // 副本让位
+      expect(countActivities('delete', 'schedule', 's-migrated-p-bt2')).assertEqual(1); // 让位审计
+      expect(quarantinedOpCount('op-conf-bt2')).assertEqual(0);
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1); // 合成 completed 记录
+      expect(recs[0].state).assertEqual('completed');
+      expect(sourceExists('p-bt2')).assertFalse(); // 源收敛删除
+      expect(countOps('p-bt2', 'delete', 'project')).assertEqual(1); // 源墓碑入队
+      expect(SyncStore.conflicts().length).assertEqual(0);
+      expect(migrateLegacySchedules('user')).assertEqual(0); // 下次启动零迁移动作（无回环）
+    });
+
+    it('keepLocalOnTypeMismatchRehomesCopyToFreshId', 0, () => {
+      // C 场景（远端同 ID 记录非 schedule 类型）：服务端类型守卫使原 ID 对日程
+      // 永久不可写——保留本地 = 副本重定居新 's-' ID 按新建重放（内容零丢失），
+      // 旧 ID 的冲突/拒绝隔离条目清除，迁移记录收敛 completed + 源删除
+      resetMigrationState();
+      seedLegacy('p-ck');
+      const copy: Schedule = migratedCopy('p-ck');
+      copy.revision = 5;
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedQuarantinedOp('op-conf-ck', copy.id, 'conflicted');
+      seedQuarantinedOp('op-rej-ck', copy.id, 'rejected');
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteRecord(copy.id, 5)));
+      resolveScheduleConflictKeepLocal(copy.id);
+      const schedules: Schedule[] = ScheduleStore.load();
+      expect(schedules.length).assertEqual(1);
+      const rehomed: Schedule = schedules[0];
+      expect(rehomed.id !== 's-migrated-p-ck').assertTrue(); // 重定居新 ID
+      expect(rehomed.id.startsWith('s-')).assertTrue();
+      expect(rehomed.sourceProjectId).assertEqual('p-ck'); // 内容/来源零丢失
+      expect(rehomed.revision).assertEqual(1); // 全新建路径
+      expect(countOps(rehomed.id, 'upsert', 'schedule')).assertEqual(1);
+      expect(upsertBaseRevOf(rehomed.id)).assertEqual(0);
+      expect(countActivities('create', 'schedule', rehomed.id)).assertEqual(1);
+      expect(quarantinedOpCount('op-conf-ck')).assertEqual(0); // 旧 ID 队列残留清除
+      expect(quarantinedOpCount('op-rej-ck')).assertEqual(0);
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].state).assertEqual('completed');
+      expect(sourceExists('p-ck')).assertFalse();
+      expect(countOps('p-ck', 'delete', 'project')).assertEqual(1);
+      expect(SyncStore.conflicts().length).assertEqual(0);
+    });
+
+    it('takeRemoteOnTypeMismatchYieldsCopyAndConverges', 0, () => {
+      // C 场景：采用远端 = 本地副本让位（远端记录由 project 侧处理）+ 迁移收敛
+      resetMigrationState();
+      seedLegacy('p-ct');
+      const copy: Schedule = migratedCopy('p-ct');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteRecord(copy.id, 5)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(ScheduleStore.load().length).assertEqual(0); // 副本让位
+      expect(countActivities('delete', 'schedule', copy.id)).assertEqual(1);
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].state).assertEqual('completed');
+      expect(sourceExists('p-ct')).assertFalse();
+      expect(countOps('p-ct', 'delete', 'project')).assertEqual(1);
+      expect(SyncStore.conflicts().length).assertEqual(0);
+    });
+
+    it('resolvedTombstoneConflictUnblocksMigrationGate', 0, async () => {
+      // 端到端（PR #11 死角回归）：迁移门 mismatch（墓碑）登记 schedule 冲突 →
+      // 迁移永久推迟；采用远端解决后，下次启动迁移门不再重新登记冲突（死锁解除）
+      resetMigrationState();
+      resumeSyncForGateTest();
+      seedPreStateMachineCopy('p-e2e');
+      RemoteRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteTombstoneSchedule('s-migrated-p-e2e', 2)], 87));
+      };
+      const first: boolean = await runMigrationIfReconciled('user');
+      expect(first).assertFalse(); // mismatch → 推迟
+      expect(SyncStore.conflicts().length).assertEqual(1);
+      resolveScheduleConflictTakeRemote('s-migrated-p-e2e');
+      expect(SyncStore.conflicts().length).assertEqual(0);
+      // 下次启动：合成 completed 记录 + 源已删 → 无远端核验对象，源墓碑正常
+      // 投递（动态 hook 按请求内 op 逐条回 applied），不再重新登记冲突
+      DrainSubmitHook.impl = (requestJson: string): Promise<OpsResponse> => {
+        const req: HookRequest = JSON.parse(requestJson) as HookRequest;
+        const results: OpSubmitResult[] = [];
+        for (const op of req.ops) {
+          results.push(appliedResult(op.opId, op.entityId, op.newRev));
+        }
+        return Promise.resolve(opsResponseOf(results, 88));
+      };
+      RemoteRegistryHook.impl = null;
+      const second: boolean = await runMigrationIfReconciled('user');
+      expect(second).assertFalse(); // 无迁移动作（已收敛）
+      expect(SyncStore.conflicts().length).assertEqual(0); // 死锁解除：无新冲突
+      expect(ScheduleStore.load().length).assertEqual(0); // 副本未被重建
+      expect(migrationRecords().length).assertEqual(1);
+      expect(migrationRecords()[0].state).assertEqual('completed');
+      expect(countOps('p-e2e', 'delete', 'project')).assertEqual(0); // 墓碑已投递出队
+    });
+  });
+
+  // ---- PR #12 审查修复回归：completed 迁移记录的源删除必须支持重新收敛 ----
+  // 旧 bug：① ensureSourceDeletion 以 deleteEnqueued marker 作跳过依据——completed
+  // 记录的旧墓碑已投递出队后源 Project 重现（远端陈旧数据）时不再入队新墓碑，
+  // 本地源被删而远端记录残留，downSync 会再次导入；② convergeMigrationOnResolvedCopy
+  // 新合成的 completed 记录在源已不在路径未持久化——重启后主循环按"全新迁移"
+  // 重建已让位的副本。
+  describe('GnxMigrationReconvergenceTest', () => {
+    it('completedRecordWithDeliveredTombstoneRegeneratesFreshDeleteOp', 0, () => {
+      // 审查场景 A：completed 记录 + deleteEnqueued=true + 旧墓碑已投递出队 +
+      // 源 Project 重现 → 旧 marker 不得阻止重新收敛：生成新 UUID 删除操作
+      // （不复用已被服务端去重的旧确定性 opId）、本地源删除、重复执行不重复生成
+      resetMigrationState();
+      seedLegacy('p-rd1');
+      const copy: Schedule = migratedCopy('p-rd1');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      // completed 记录 + 双 marker 置位（旧墓碑 'migdel-p-rd1' 已投递，不在 Outbox）
+      AppStorage.setOrCreate<string>('gnx_schedule_migrations', JSON.stringify([
+        new MigrationRecord('mig-p-rd1', 'p-rd1', 's-migrated-p-rd1', 'completed', 't0', 't1',
+          3, 'migup-s-migrated-p-rd1', 'migdel-p-rd1', true, true)]));
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(ScheduleStore.load().length).assertEqual(0); // 副本让位
+      expect(countOps('p-rd1', 'delete', 'project')).assertEqual(1); // 新墓碑重新入队
+      let newOpId: string = '';
+      for (const e of SyncStore.outbox()) {
+        if (e.entityId === 'p-rd1' && e.opType === 'delete') {
+          newOpId = e.opId;
+        }
+      }
+      expect(newOpId !== '').assertTrue();
+      expect(newOpId !== 'migdel-p-rd1').assertTrue(); // 不复用旧 opId（已投递被去重）
+      expect(sourceExists('p-rd1')).assertFalse(); // 本地源删除
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].state).assertEqual('completed');
+      expect(recs[0].deleteOpId).assertEqual(newOpId); // 记录跟踪新墓碑
+      expect(recs[0].deleteEnqueued).assertTrue();
+      // 同一裁决重复执行（冲突已消费）+ 下次启动迁移：不重复生成墓碑
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(countOps('p-rd1', 'delete', 'project')).assertEqual(1);
+    });
+
+    it('completedRecordWithQueuedTombstoneSkipsReenqueueButRemovesSource', 0, () => {
+      // 审查场景 B：completed 记录 + 旧墓碑仍在 Outbox（冲突态条目）+ 源 Project
+      // 重现 → 已有可投递墓碑不得重复入队；本地源正常收敛删除
+      resetMigrationState();
+      seedLegacy('p-rd2');
+      const copy: Schedule = migratedCopy('p-rd2');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      AppStorage.setOrCreate<string>('gnx_schedule_migrations', JSON.stringify([
+        new MigrationRecord('mig-p-rd2', 'p-rd2', 's-migrated-p-rd2', 'completed', 't0', 't1',
+          3, 'migup-s-migrated-p-rd2', 'migdel-p-rd2', true, true)]));
+      // 旧墓碑仍在队（冲突态 project 墓碑——未裁决前不得被顶掉，也不得双入队）
+      const seeded: OutboxEntry = new OutboxEntry('migdel-p-rd2', 'p-rd2', 'delete', 3, 4, '',
+        'user', new Date().toISOString(), 'project');
+      seeded.conflicted = true;
+      SyncStore.enqueue(seeded);
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(countOps('p-rd2', 'delete', 'project')).assertEqual(1); // 仅种子那份，无新增
+      expect(sourceExists('p-rd2')).assertFalse(); // 本地源正常收敛删除
+      expect(SyncStore.conflicts().length).assertEqual(0);
+    });
+
+    it('synthesizedCompletedRecordIsPersistedWithoutSource', 0, () => {
+      // 审查场景 C：无迁移记录 + 源 Project 已不存在 + 远端冲突裁决 → 合成
+      // completed 记录必须立即持久化（不能依赖后续分支偶然 save）；重新读取
+      // （重启后）仍能读到；已让位的 Schedule 不被重建
+      resetMigrationState();
+      AppStorage.setOrCreate<string>('gnx_projects', '[]');
+      const copy: Schedule = migratedCopy('p-rd3');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(ScheduleStore.load().length).assertEqual(0); // 副本让位
+      // 重新读取持久层（模拟重启后读取）：合成记录已落盘
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].migrationId).assertEqual('mig-p-rd3');
+      expect(recs[0].state).assertEqual('completed');
+      expect(recs[0].completedAt !== '').assertTrue();
+      expect(recs[0].scheduleId).assertEqual('s-migrated-p-rd3');
+      // 下次启动：不重新创建已让位的 Schedule
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(ScheduleStore.load().length).assertEqual(0);
+    });
+
+    it('persistedSynthesizedRecordConvergesReappearedSourceWithoutRecreation', 0, () => {
+      // 审查场景 D（端到端）：无迁移记录 + 源不存在时裁决（合成记录持久化）→
+      // 源 Project 再次出现（远端陈旧数据）→ 主循环识别此前 completed 记录：
+      // 不重建已让位的 Schedule、正确生成新的源删除墓碑（新 UUID，非旧确定性 opId）
+      resetMigrationState();
+      AppStorage.setOrCreate<string>('gnx_projects', '[]');
+      const copy: Schedule = migratedCopy('p-rd4');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      // 源 Project 重现（远端陈旧数据流入）
+      seedLegacy('p-rd4');
+      expect(migrateLegacySchedules('user')).assertEqual(0); // 识别 completed，无迁移动作
+      expect(ScheduleStore.load().length).assertEqual(0); // 不重建已让位的 Schedule
+      expect(sourceExists('p-rd4')).assertFalse(); // 源收敛删除
+      expect(countOps('p-rd4', 'delete', 'project')).assertEqual(1); // 新源删除墓碑
+      let newOpId: string = '';
+      for (const e of SyncStore.outbox()) {
+        if (e.entityId === 'p-rd4' && e.opType === 'delete') {
+          newOpId = e.opId;
+        }
+      }
+      expect(newOpId !== '').assertTrue();
+      expect(newOpId !== 'migdel-p-rd4').assertTrue(); // 新 UUID，不复用旧确定性 opId
+      // 幂等：再次启动不重复生成墓碑
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(countOps('p-rd4', 'delete', 'project')).assertEqual(1);
+    });
+
+    it('rejectedTombstoneIsNotDeliverableAndFreshDeleteIsEnqueued', 0, () => {
+      // 六轮审查场景 A：rejected Project 墓碑（服务端 invalid 隔离，永不投递）+
+      // completed 记录 + 源 Project 重现 → rejected 不视为有效在队墓碑：生成新的
+      // 有效删除操作（新 opId 不复用被拒绝的 opId），本地源在新墓碑入队并持久化
+      // 后删除；原 rejected 隔离记录不得被静默清除
+      resetMigrationState();
+      seedLegacy('p-rj1');
+      const copy: Schedule = migratedCopy('p-rj1');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      AppStorage.setOrCreate<string>('gnx_schedule_migrations', JSON.stringify([
+        new MigrationRecord('mig-p-rj1', 'p-rj1', 's-migrated-p-rj1', 'completed', 't0', 't1',
+          3, 'migup-s-migrated-p-rj1', 'migdel-p-rj1', true, true)]));
+      const rejectedOp: OutboxEntry = new OutboxEntry('migdel-p-rj1', 'p-rj1', 'delete', 3, 4, '',
+        'user', new Date().toISOString(), 'project');
+      rejectedOp.rejected = true;
+      SyncStore.enqueue(rejectedOp);
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      let rejectedPreserved: boolean = false;
+      let freshOpId: string = '';
+      for (const e of SyncStore.outbox()) {
+        if (e.opId === 'migdel-p-rj1') {
+          rejectedPreserved = e.rejected;
+        }
+        if (e.entityId === 'p-rj1' && e.opType === 'delete' && e.opId !== 'migdel-p-rj1') {
+          freshOpId = e.opId;
+        }
+      }
+      expect(rejectedPreserved).assertTrue(); // 原 rejected 隔离记录原样保留
+      expect(freshOpId !== '').assertTrue(); // 新的有效删除操作已入队
+      expect(freshOpId !== 'migdel-p-rj1').assertTrue(); // 不复用被拒绝操作的 opId
+      expect(sourceExists('p-rj1')).assertFalse(); // 本地源在新墓碑入队后删除
+      const recs: MigrationRecord[] = migrationRecords();
+      expect(recs.length).assertEqual(1);
+      expect(recs[0].deleteOpId).assertEqual(freshOpId); // 新墓碑已持久化
+      // 幂等：下次启动不重复生成
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      let freshCount: number = 0;
+      for (const e of SyncStore.outbox()) {
+        if (e.entityId === 'p-rj1' && e.opType === 'delete' && e.opId === freshOpId) {
+          freshCount++;
+        }
+      }
+      expect(freshCount).assertEqual(1);
+    });
+
+    it('conflictedTombstoneStillCountsAsQueuedDelete', 0, () => {
+      // 六轮审查场景 B：conflicted Project 墓碑 + completed 记录 + 源 Project 重现 →
+      // 冲突操作仍在等待用户裁决，仍被识别为在队墓碑：不重复生成第二个删除操作，
+      // 本地源正常收敛删除
+      resetMigrationState();
+      seedLegacy('p-rj2');
+      const copy: Schedule = migratedCopy('p-rj2');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      AppStorage.setOrCreate<string>('gnx_schedule_migrations', JSON.stringify([
+        new MigrationRecord('mig-p-rj2', 'p-rj2', 's-migrated-p-rj2', 'completed', 't0', 't1',
+          3, 'migup-s-migrated-p-rj2', 'migdel-p-rj2', true, true)]));
+      const conflictedOp: OutboxEntry = new OutboxEntry('migdel-p-rj2', 'p-rj2', 'delete', 3, 4, '',
+        'user', new Date().toISOString(), 'project');
+      conflictedOp.conflicted = true;
+      SyncStore.enqueue(conflictedOp);
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(countOps('p-rj2', 'delete', 'project')).assertEqual(1); // 不重复生成
+      let conflictedPreserved: boolean = false;
+      for (const e of SyncStore.outbox()) {
+        if (e.opId === 'migdel-p-rj2') {
+          conflictedPreserved = e.conflicted;
+        }
+      }
+      expect(conflictedPreserved).assertTrue(); // 仍是原冲突条目
+      expect(sourceExists('p-rj2')).assertFalse(); // 本地源正常收敛删除
+    });
+
+    it('pendingTombstoneKeepsIdempotentSkip', 0, () => {
+      // 六轮审查场景 C：普通 pending Project 墓碑（未冲突未拒绝）+ completed 记录 +
+      // 源 Project 重现 → 已有会投递的在队墓碑，不重复入队（现有幂等行为不变）
+      resetMigrationState();
+      seedLegacy('p-rj3');
+      const copy: Schedule = migratedCopy('p-rj3');
+      AppStorage.setOrCreate<string>('gnx_schedules', JSON.stringify([copy]));
+      AppStorage.setOrCreate<string>('gnx_schedule_migrations', JSON.stringify([
+        new MigrationRecord('mig-p-rj3', 'p-rj3', 's-migrated-p-rj3', 'completed', 't0', 't1',
+          3, 'migup-s-migrated-p-rj3', 'migdel-p-rj3', true, true)]));
+      SyncStore.enqueue(new OutboxEntry('migdel-p-rj3', 'p-rj3', 'delete', 3, 4, '',
+        'user', new Date().toISOString(), 'project'));
+      seedScheduleConflict(copy.id, JSON.stringify(copy), JSON.stringify(remoteTombstoneSchedule(copy.id, 4)));
+      resolveScheduleConflictTakeRemote(copy.id);
+      expect(countOps('p-rj3', 'delete', 'project')).assertEqual(1); // 不重复入队
+      expect(quarantinedOpCount('migdel-p-rj3')).assertEqual(1); // 仍是原 pending 条目
+      expect(sourceExists('p-rj3')).assertFalse(); // 本地源收敛删除
+      expect(migrateLegacySchedules('user')).assertEqual(0);
+      expect(countOps('p-rj3', 'delete', 'project')).assertEqual(1);
     });
   });
 }
