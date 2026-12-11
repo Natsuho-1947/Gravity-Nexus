@@ -11,6 +11,7 @@ export struct ActivityPage {
   @State actorFilter: string = 'all'; // all | user | agent | system
   @State actionFilter: string = 'all'; // all | create | update | delete | restore | sync
   @State timeFilter: string = 'all'; // all | today | week
+  @State entityTypeFilter: string = 'all'; // PR #14 P1-3：all | project | schedule
   @State query: string = '';
   @State expandedId: string = ''; // 展开详情的事件 ID
   // D-021⑤：JSONL 导出面板状态
@@ -25,6 +26,9 @@ export struct ActivityPage {
   private readonly actionValues: string[] = ['all', 'create', 'update', 'delete', 'overdue', 'sync'];
   private readonly timeLabels: string[] = ['全部', '今天', '近 7 天'];
   private readonly timeValues: string[] = ['all', 'today', 'week'];
+  // PR #14 P1-3：实体类型筛选（日程审计事件落地后区分展示/导出）
+  private readonly entityTypeLabels: string[] = ['全部', '项目', '日程'];
+  private readonly entityTypeValues: string[] = ['all', 'project', 'schedule'];
 
   // 读 this.activityJson 保证依赖追踪（drain/downSync 异步写入时列表自动刷新）
   private allEvents(): ActivityEvent[] {
@@ -98,6 +102,17 @@ export struct ActivityPage {
     return actor;
   }
 
+  // PR #14 P1-3：实体类型中文徽标（事件行/详情用；未知类型原样展示）
+  private entityTypeLabel(t: string): string {
+    if (t === 'project') {
+      return '项目';
+    }
+    if (t === 'schedule') {
+      return '日程';
+    }
+    return t;
+  }
+
   private fieldLabel(f: string): string {
     if (f === 'name') {
       return '名称';
@@ -128,6 +143,34 @@ export struct ActivityPage {
     }
     if (f === 'cc') {
       return '抄送';
+    }
+    // PR #14 P1-3：日程字段中文映射（ScheduleStore 审计 changedFields）
+    if (f === 'date') {
+      return '日期';
+    }
+    if (f === 'isAllDay') {
+      return '全天';
+    }
+    if (f === 'startTime') {
+      return '开始时间';
+    }
+    if (f === 'endTime') {
+      return '结束时间';
+    }
+    if (f === 'status') {
+      return '状态';
+    }
+    if (f === 'completedAt') {
+      return '完成时间';
+    }
+    if (f === 'projectId') {
+      return '关联项目';
+    }
+    if (f === 'attendees') {
+      return '参与者';
+    }
+    if (f === 'legacyCcSent') {
+      return '历史抄送';
     }
     return f;
   }
@@ -173,7 +216,8 @@ export struct ActivityPage {
       actorFilter: this.actorFilter,
       actionFilter: this.actionFilter,
       timeFilter: this.timeFilter,
-      query: this.query
+      query: this.query,
+      entityTypeFilter: this.entityTypeFilter
     };
   }
 
@@ -231,6 +275,9 @@ export struct ActivityPage {
     if (title === '操作') {
       return this.actionFilter === value;
     }
+    if (title === '类型') {
+      return this.entityTypeFilter === value;
+    }
     return this.timeFilter === value;
   }
 
@@ -254,6 +301,8 @@ export struct ActivityPage {
               this.actorFilter = values[idx];
             } else if (title === '操作') {
               this.actionFilter = values[idx];
+            } else if (title === '类型') {
+              this.entityTypeFilter = values[idx];
             } else {
               this.timeFilter = values[idx];
             }
@@ -318,6 +367,13 @@ export struct ActivityPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
+          // PR #14 P1-3：实体类型徽标（日程审计事件与项目事件视觉区分）
+          Text(this.entityTypeLabel(e.entityType))
+            .fontSize(9)
+            .fontColor(e.entityType === 'schedule' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .borderRadius(6)
+            .backgroundColor($r('app.color.gnx_glass_border'))
           Text('v' + e.revision)
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_secondary'))
@@ -554,12 +610,14 @@ export struct ActivityPage {
         this.exportPanel()
       }
 
-      // 筛选面板：搜索 + 操作者/操作/时间三组筛选（规格第 4 节）
+      // 筛选面板：搜索 + 操作者/操作/类型/时间四组筛选（规格第 4 节；
+      // PR #14 P1-3 新增"类型"= 实体类型 project/schedule）
       GlassCard() {
         Column({ space: 9 }) {
           this.searchBar()
           this.chipRow('操作者', this.actorLabels, this.actorValues)
           this.chipRow('操作', this.actionLabels, this.actionValues)
+          this.chipRow('类型', this.entityTypeLabels, this.entityTypeValues)
           this.chipRow('时间', this.timeLabels, this.timeValues)
         }
         .width('100%')

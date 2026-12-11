@@ -17,12 +17,16 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const NODE_BIN = process.execPath;
 const SERVER_JS = path.join(__dirname, '..', 'server.js');
 const TEST_PORT = Number(process.env.GNX_TEST_PORT) > 0 ? Number(process.env.GNX_TEST_PORT) : 18765;
-const TEST_DATA_DIR = path.join('/data/storage/el2/base/temp/deveco', 'gnx-backend-test-' + process.pid);
+// PR #14 P2-1：临时数据目录可移植化——环境变量显式指定优先，否则用系统临时目录
+// （os.tmpdir() 在 Fold S/OpenHarmony 与 macOS/CI 均可写，替代设备专属硬编码路径）。
+const TEST_DATA_DIR = process.env.GNX_TEST_DATA_DIR
+  || path.join(os.tmpdir(), 'gnx-backend-test-' + process.pid);
 const TOKEN = 'gnx-dev-token';
 
 let child = null;

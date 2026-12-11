@@ -1,6 +1,6 @@
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
+import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkDone, questDelete } from '../model/UnifiedTasks';
 
 class WeekRow {
   days: number[] = [];
@@ -175,6 +175,13 @@ export struct CalendarPage {
   }
 
   private readonly weekLabels: string[] = ['一', '二', '三', '四', '五', '六', '日'];
+  // PR #14 P2-2：数据变更 tick——下行同步/迁移/他页写操作落盘后广播；
+  // 日历页挂载期间重载合并读，任务栏/月视图条带随之刷新
+  @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+
+  private onDataTick(): void {
+    this.projects = loadProjectsAndSchedules();
+  }
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -627,9 +634,11 @@ export struct CalendarPage {
     .id('monthCell-' + idx)
   }
 
-  // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计）
+  // 修改单个项目（D-021：走 updateOne 统一写路径——版本自增、Outbox、审计；
+  // PR #14 P1-1：经 questUpdate 按真实存储归属分流——独立日程写 ScheduleStore，
+  // 单日/跨天 Project 写 ProjectStore，不以 isSchedule 派生分类猜测归属）
   private mutateProject(id: string, mutate: (p: Project) => void): void {
-    ProjectStore.updateOne(id, 'user', mutate);
+    questUpdate(id, 'user', mutate);
     this.projects = loadProjectsAndSchedules();
   }
 
@@ -680,7 +689,7 @@ export struct CalendarPage {
     if (this.questExpandedId === id) {
       this.questExpandedId = '';
     }
-    ProjectStore.deleteOne(id, 'user');
+    questDelete(id, 'user');
     this.projects = loadProjectsAndSchedules();
   }
 
@@ -769,13 +778,9 @@ export struct CalendarPage {
   }
 
   // 标记完成（单条详情内或批量）；已完成的跳过（updateOne 无 diff 即不写，天然幂等）
+  // PR #14 P1-1：经 questMarkDone 分流——独立日程写 status='done'+completedAt
   private markDone(id: string): void {
-    ProjectStore.updateOne(id, 'user', (p: Project) => {
-      if (!p.done) {
-        p.done = true;
-        p.doneAt = new Date().toISOString();
-      }
-    });
+    questMarkDone(id, 'user');
     if (this.questExpandedId === id) {
       this.questExpandedId = '';
     }
@@ -784,12 +789,7 @@ export struct CalendarPage {
   private batchComplete(): void {
     const ids: string[] = this.selectedIds.slice();
     for (const id of ids) {
-      ProjectStore.updateOne(id, 'user', (p: Project) => {
-        if (!p.done) {
-          p.done = true;
-          p.doneAt = new Date().toISOString();
-        }
-      });
+      questMarkDone(id, 'user');
     }
     this.deselectAll();
     this.questExpandedId = '';
@@ -802,7 +802,7 @@ export struct CalendarPage {
       if (this.questExpandedId === id) {
         this.questExpandedId = '';
       }
-      ProjectStore.deleteOne(id, 'user');
+      questDelete(id, 'user');
     }
     this.deselectAll();
     this.projects = loadProjectsAndSchedules();
@@ -856,6 +856,83 @@ export struct CalendarPage {
 
   private hiddenProjects(): Project[] {
     return this.projects.filter((p: Project) => p.hidden);
+  }
+
+  // 抄送行 + 联系人多选下拉（PR #14 P1-1 从 questItem 展开——独立日程隐藏该区块，
+  // 单日/跨天 Project 原样保留）
+  @Builder
+  ccPickerRows(p: Project) {
+    Row({ space: 8 }) {
+      Text('抄送')
+        .fontSize(10)
+        .fontColor($r('app.color.gnx_text_secondary'))
+      Row({ space: 4 }) {
+        Text(p.cc.length === 0
+          ? (p.ccSent.length > 0 ? '追加联系人' : '选择联系人（可多选）') : ccLabel(p))
+          .fontSize(10)
+          .fontColor(p.cc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph(this.ccPickerId === p.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+          .fontSize(9)
+          .fontColor([$r('app.color.gnx_text_tertiary')])
+      }
+      .padding({ left: 10, right: 10 })
+      .height(28)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(14)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(() => {
+        this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
+      })
+    }
+    .width('100%')
+
+    if (this.ccPickerId === p.id) {
+      Column({ space: 4 }) {
+        ForEach(this.contacts, (c: Contact) => {
+          Row({ space: 8 }) {
+            Circle({ width: 6, height: 6 })
+              .fill(p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0
+                ? p.color : $r('app.color.gnx_glass_border'))
+            Text(c.name)
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .layoutWeight(1)
+              .maxLines(1)
+            if (p.ccSent.indexOf(c.name) >= 0) {
+              Text('已发送')
+                .fontSize(8)
+                .fontColor($r('app.color.gnx_accent'))
+            } else {
+              Text(c.title)
+                .fontSize(9)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            if (p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0) {
+              SymbolGlyph($r('sys.symbol.checkmark'))
+                .fontSize(11)
+                .fontColor([$r('app.color.gnx_accent')])
+            }
+          }
+          .width('100%')
+          .height(28)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(8)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            if (p.ccSent.indexOf(c.name) < 0) {
+              this.toggleCc(p, c.name);
+            }
+          })
+        }, (c: Contact) => c.id + '-' + c.name + '-' + (p.cc.indexOf(c.name) >= 0) + '-' + (p.ccSent.indexOf(c.name) >= 0))
+        Text('收纳卡片后自动发送，已发送的联系人不可再选')
+          .fontSize(8)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+      }
+      .width('100%')
+    }
   }
 
   // 游戏风任务条目（右侧任务栏）：紧凑态，点开展开详情与设置
@@ -978,7 +1055,15 @@ export struct CalendarPage {
           }))
 
         // 抄送目标：可多选联系人；收纳卡片后自动发送给 TA 们的 GNX；已发送的不可再选
-        if (p.ccSent.length > 0) {
+        // PR #14 P1-1：独立日程（真实存储在 ScheduleStore）隐藏旧版 CC 编辑区块——
+        // 日程的参与者语义由 attendees（日程页编辑）承载，此处改写会破坏
+        // Schedule.cc 参与者数据；单日 Project（存储仍在 ProjectStore）保留原区块
+        if (isStandaloneSchedule(p.id)) {
+          Text('日程参与者请在日程页编辑')
+            .fontSize(9)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width('100%')
+        } else if (p.ccSent.length > 0) {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.paperplane'))
               .fontSize(10)
@@ -998,78 +1083,10 @@ export struct CalendarPage {
           .height(28)
           .borderRadius(8)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        }
 
-        Row({ space: 8 }) {
-          Text('抄送')
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_secondary'))
-          Row({ space: 4 }) {
-            Text(p.cc.length === 0
-              ? (p.ccSent.length > 0 ? '追加联系人' : '选择联系人（可多选）') : ccLabel(p))
-              .fontSize(10)
-              .fontColor(p.cc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            SymbolGlyph(this.ccPickerId === p.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-              .fontSize(9)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
-          }
-          .padding({ left: 10, right: 10 })
-          .height(28)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
-          })
-        }
-        .width('100%')
-
-        if (this.ccPickerId === p.id) {
-          Column({ space: 4 }) {
-            ForEach(this.contacts, (c: Contact) => {
-              Row({ space: 8 }) {
-                Circle({ width: 6, height: 6 })
-                  .fill(p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0
-                    ? p.color : $r('app.color.gnx_glass_border'))
-                Text(c.name)
-                  .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                  .layoutWeight(1)
-                  .maxLines(1)
-                if (p.ccSent.indexOf(c.name) >= 0) {
-                  Text('已发送')
-                    .fontSize(8)
-                    .fontColor($r('app.color.gnx_accent'))
-                } else {
-                  Text(c.title)
-                    .fontSize(9)
-                    .fontColor($r('app.color.gnx_text_tertiary'))
-                }
-                if (p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0) {
-                  SymbolGlyph($r('sys.symbol.checkmark'))
-                    .fontSize(11)
-                    .fontColor([$r('app.color.gnx_accent')])
-                }
-              }
-              .width('100%')
-              .height(28)
-              .padding({ left: 10, right: 10 })
-              .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
-              .onClick(() => {
-                if (p.ccSent.indexOf(c.name) < 0) {
-                  this.toggleCc(p, c.name);
-                }
-              })
-            }, (c: Contact) => c.id + '-' + c.name + '-' + (p.cc.indexOf(c.name) >= 0) + '-' + (p.ccSent.indexOf(c.name) >= 0))
-            Text('收纳卡片后自动发送，已发送的联系人不可再选')
-              .fontSize(8)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-              .width('100%')
-          }
-          .width('100%')
+          this.ccPickerRows(p)
+        } else {
+          this.ccPickerRows(p)
         }
 
         Row() {

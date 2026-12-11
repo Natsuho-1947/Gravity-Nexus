@@ -26,6 +26,9 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate<boolean>('gnx_sync_suspended', !syncAllowed);
     // Issue #4：启动即巡检超时——应用关闭期间跨过截止日的项目在此补记系统事件
     ProjectStore.checkOverdue();
+    // PR #14 P1-3：日程超时巡检同入口补齐——status='planned' 且 date 已过今天的
+    // 日程在此记一次系统 overdue 事件（去重标记持久化，跨重启不重复）
+    ScheduleStore.checkOverdue();
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
@@ -61,6 +64,8 @@ export default class EntryAbility extends UIAbility {
     // Issue #4：回前台重算超时（停留后台跨过截止日/跨午夜的补记入口），
     // 并广播 tick 让可见页面（HomePage @StorageLink @Watch）按新日期刷新列表。
     ProjectStore.checkOverdue();
+    // PR #14 P1-3：日程超时巡检同入口（回前台跨过 date 的 planned 日程补记）
+    ScheduleStore.checkOverdue();
     AppStorage.setOrCreate<number>('gnx_foreground_tick', Date.now());
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }

@@ -4,7 +4,9 @@
  * whose lifecycle is fully decoupled from any Project.
  * 数据存 AppStorage（key: gnx_schedules，JSON 字符串），写穿透 ReliableStore（fsync）落盘。
  * 全部变更走 createOne/updateOne/deleteOne 统一写路径——版本自增、Outbox 入队、
- * 审计事件追加；投递统一由 SyncCoordinator 负责（阶段二），本 Store 不自行投递。
+ * 审计事件追加。PR #14 P1-2：写操作落盘后触发统一投递管线（ProjectStore.drainOutbox
+ * ——投递实现实体无关，队列条目自带 entityType='schedule'，与项目操作同批组包提交，
+ * 非阻塞发起即可）并广播数据变更 tick；下行合并由 SyncCoordinator 统一分发。
  *
  * 时间规则（v8 §6）：浮动本地墙上时间。date 为 'YYYY-MM-DD' 单自然日；
  * startTime/endTime 为 'HH:mm' 且 startTime < endTime，第一阶段不支持跨午夜；
@@ -14,6 +16,7 @@
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { ReliableStore } from './ReliableStore';
+import { formatDate, bumpDataTick, ProjectStore } from './Project';
 
 // v8 §5：人员引用——attendees（实际参与者）与 cc（知晓人）共用的最小人员结构
 export class PersonRef {
@@ -184,7 +187,9 @@ export class ScheduleStore {
     return null;
   }
 
-  // 新建实体——版本 1、入 Outbox（entityType='schedule'）、记审计
+  // 新建实体——版本 1、入 Outbox（entityType='schedule'）、记审计；
+  // PR #14 P1-2：落盘后触发统一投递（非阻塞发起）；P1-3：补跑超时巡检；
+  // P2-2：广播数据变更 tick
   static createOne(s: Schedule, actor: string): void {
     const now: string = new Date().toISOString();
     s.revision = 1;
@@ -196,6 +201,9 @@ export class ScheduleStore {
     ReliableStore.setString(ScheduleStore.KEY, JSON.stringify(list));
     ScheduleStore.enqueueOp(s, 'upsert', 0, 1, actor);
     ScheduleStore.recordEvent(actor, 'create', s, []);
+    bumpDataTick();
+    ScheduleStore.drainOutbox();
+    ScheduleStore.checkOverdue();
   }
 
   // 修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写。
@@ -227,6 +235,10 @@ export class ScheduleStore {
         SyncStore.removeConflictedEntriesFor('schedule', id);
         SyncStore.removeConflict('schedule', id);
       }
+      bumpDataTick();
+      ScheduleStore.drainOutbox();
+      // 运行期改期/完成态 → 立即巡检：改到过去当场记 overdue 事件，不等下次启动
+      ScheduleStore.checkOverdue();
       return;
     }
   }
@@ -258,6 +270,39 @@ export class ScheduleStore {
       SyncStore.removeConflictedEntriesFor('schedule', id);
       SyncStore.removeConflict('schedule', id);
     }
+    bumpDataTick();
+    ScheduleStore.drainOutbox();
+  }
+
+  // PR #14 P1-3：日程超时巡检——对照 ProjectStore.checkOverdue（Issue #4）语义，
+  // status='planned' 且 date 已过今天 → 记一次系统事件（actor='system'，action='overdue'，
+  // changedFields=['date']）。去重键 'schedule|{id}|{date}' 存 gnx_overdue_marks
+  // （与项目标记 "id|endDate" 同一存储、格式互不冲突：项目键以 id 开头无 'schedule|' 前缀）；
+  // done/cancelled 跳过；改期 → 新键即新周期。超时事件不改变日程数据、不入 Outbox
+  // （客户端权威，超时是派生状态，非用户操作）。
+  // 接入点：EntryAbility 启动/回前台、ScheduleStore.createOne/updateOne、
+  // SyncCoordinator 下行导入/采纳、resolveScheduleConflictTakeRemote 采纳远端后。
+  static checkOverdue(): void {
+    const today: string = formatDate(new Date());
+    for (const s of ScheduleStore.load()) {
+      if (s.status !== 'planned' || s.date === '' || s.date >= today) {
+        continue;
+      }
+      const mark: string = 'schedule|' + s.id + '|' + s.date;
+      if (SyncStore.hasOverdueMark(mark)) {
+        continue;
+      }
+      SyncStore.addOverdueMark(mark);
+      const event: ActivityEvent = new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+        SyncStore.deviceId(), 'system', 'overdue', 'schedule', s.id, s.name, ['date'], s.revision);
+      SyncStore.record(event);
+    }
+  }
+
+  // PR #14 P1-2：日程侧统一投递——复用 ProjectStore 的投递管线（实现与实体类型无关：
+  // pendingOutbox 含全部 entityType，SyncOp 按条目 entityType 组包），非阻塞发起。
+  private static drainOutbox(): void {
+    ProjectStore.drainOutbox();
   }
 
   // 冲突记录里的远端 revision（快照缺失时返回 0，rebase 退化为普通新建路径）
