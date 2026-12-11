@@ -31,6 +31,7 @@ GNX 是工作空间数据的权威来源。Agent 通过明确授权、限定权�
 - [Design guidelines / 设计规范](docs/DESIGN_GUIDELINES.md)
 - [Roadmap / 路线图](docs/ROADMAP.md)
 - [Decision log / 决策记录](docs/DECISIONS.md)
+- [Review history / 审查历史记录](docs/REVIEW_HISTORY.md)
 - [Knowledge base guide / 知识库指南](knowledge/README.md)
 - [AI contributor instructions / AI 协作者规则](AGENTS.md)
 - [Multi-agent development workflow / 多智能体协同开发工作流](ai-collaboration/README.md)
