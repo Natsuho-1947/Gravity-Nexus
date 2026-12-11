@@ -397,7 +397,7 @@ attendees 与 cc 独立分组，联系人来自 ContactStore，允许临时外�
 
 ## 6.2 时间规则
 
-- 定时模式校验 `startTime <= endTime`。
+- 定时模式校验 `startTime < endTime`（严格早于，与 `Schedule.ets` 中 `validateTimes()` 实现一致）。
 - 不支持跨午夜日程。
 - 全天日程忽略时间字段。
 - 过去的 planned 日程不自动视为超时。

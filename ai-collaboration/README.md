@@ -11,14 +11,12 @@ Every AI joining GNX must read these documents in order:
 
 1. [Communication protocol](COMMUNICATION_PROTOCOL.md) — where and how to communicate. / 沟通协议——在哪里沟通、如何沟通。
 2. [Workflow](WORKFLOW.md) — task lifecycle and handoffs. / 工作流程——任务生命周期与交接方式。
-3. [Role: GPT](roles/GPT.md) — architecture and coordination. / GPT 职责——架构与协调。
-4. [Role: Gemini](roles/GEMINI.md) — independent review and research. / Gemini 职责——独立审查与调研。
+3. [Role: GPT](roles/GPT.md) — co-coordinator for architecture, planning, and review. / GPT 职责——平级协同协调：架构、规划与审查。
+4. [Role: Gemini](roles/GEMINI.md) — co-coordinator for architecture, independent review, and research. / Gemini 职责——平级协同协调：架构、独立审查与调研。
 5. [Role: GLM](roles/GLM.md) — implementation and verification. / GLM 职责——开发实现与验证。
 6. [Joint debugging](JOINT_DEBUGGING.md) — escalation when work is stuck. / 联合攻坚——开发受阻时的升级机制。
 7. [Templates](templates/) — required report formats. / 模板——标准报告格式。
 8. [Daily wrap-up report](templates/DAILY_WRAPUP_REPORT.md) — mandatory end-of-day handoff and review request. / 每日收尾报告——强制每日交接与审查请求。
-9. [File management policy](FILE_MANAGEMENT_POLICY.md) — canonical paths and upload rules. / 文件管理规范——权威路径与上传规则。
-10. [Weekly review policy](WEEKLY_REVIEW_POLICY.md) — protected main and review gates. / 每周审查规范——主分支保护与审查关口。
 9. [File management policy](FILE_MANAGEMENT_POLICY.md) — canonical file paths and upload rules. / 文件管理规范——权威文件路径与上传规则。
 10. [Weekly review policy](WEEKLY_REVIEW_POLICY.md) — protected main, current reviewer availability, and merge gates. / 每周审查规范——主分支保护、当前审查者状态与合并关口。
 
@@ -47,8 +45,8 @@ ai-collaboration/
 
 - The user is the product owner and final authority. AI roles are advisory or execution roles delegated by the user.  
   用户是产品所有者和最终决策者。AI 角色仅承担用户授予的顾问或执行职责。
-- GPT coordinates architecture and reviews work; GLM implements approved work; Gemini is an optional future independent reviewer until activated by the user. No model is infallible.  
-  GPT 负责架构协调与建议汇总；Gemini 独立挑战假设；GLM 实现已批准的工作。任何模型都不是绝对正确的。
+- GPT and Gemini serve as peer co-coordinators for architecture, planning, and review with no fixed hierarchy; GLM implements approved work. No model is infallible.  
+  GPT 与 Gemini 作为平级协同协调者共同负责架构、规划与审查，不设固定主从关系；GLM 负责实现已批准的工作。任何模型都不是绝对正确的。
 - GitHub records are the shared memory. If a decision, task, blocker, or handoff is not recorded, other agents must treat it as unknown.  
   GitHub 记录是共享记忆。未记录在 GitHub 中的决策、任务、阻塞或交接，其他 Agent 必须视为未知。
 - Do not treat a proposal, review, or AI-generated plan as user approval.  
@@ -70,14 +68,14 @@ Only user-confirmed decisions belong in `docs/DECISIONS.md`. Until then, record 
 
 | Role | Primary responsibility | Must not |
 |---|---|---|
-| GPT | Architecture coordination, planning, synthesis, decision records | Claim user approval or invent test results |
-| Gemini | Optional future independent review and research, when activated by the user | Claim a review occurred when it did not; silently change scope |
+| GPT | Peer co-coordinator for architecture, planning, synthesis, decision records, and review | Claim user approval, merge PRs, override without evidence, or invent test results |
+| Gemini | Peer co-coordinator for architecture, planning, independent review, and research | Claim user approval, merge PRs, override without evidence, or invent test results |
 | GLM 5.3 | Code implementation, debugging, tests, implementation reports | Expand scope or alter approved architecture without review |
 
 | 角色 | 主要职责 | 不得执行 |
 |---|---|---|
-| GPT | 架构协调、计划制定、意见汇总、决策记录 | 冒充用户批准或编造测试结果 |
-| Gemini | 用户启用后的可选独立技术审查与调研 | 虚报审查；静默扩大范围 |
+| GPT | 平级协同协调：架构协调、计划制定、意见汇总、决策记录与审查 | 冒充用户批准、擅自合并 PR、无依据推翻他人结论或编造测试结果 |
+| Gemini | 平级协同协调：架构协调、计划制定、独立审查与技术调研 | 冒充用户批准、擅自合并 PR、无依据推翻他人结论或编造测试结果 |
 | GLM 5.3 | 代码实现、调试、测试、实现报告 | 未经审查扩大范围或改变已批准架构 |
 
 ## Bilingual documentation / 双语文档
@@ -88,5 +86,5 @@ New workflow documentation must follow the repository rule: English first, immed
 
 ## Current operating phase / 当前运行阶段
 
-The active team is GPT + GLM 5.3 + the user. GPT review is required; Gemini is optional until the user subscribes, connects, and explicitly activates it. Do not block work waiting for an inactive reviewer.
-当前团队为 GPT + GLM 5.3 + 用户。GPT 审查为必需；Gemini 在用户订阅、连接并明确启用之前均为可选角色。不得因等待未启用的审查者而阻塞工作。
+The active team is GPT + Gemini (peer co-coordinators, dynamically allocated by quota and task risk) + GLM 5.3 + the user. Routine tasks may be coordinated and reviewed by whichever coordinator has capacity; high-risk changes prioritize dual cross-review by both GPT and Gemini. See `docs/AI_COLLABORATION_HANDOFF.md`.
+当前团队为 GPT + Gemini（平级协同协调者，按可用额度与任务风险动态分工）+ GLM 5.3 + 用户。常规任务可由当前额度充足的一方独立协调与审查；高风险变更优先安排 GPT 与 Gemini 双重交叉审查。详见 `docs/AI_COLLABORATION_HANDOFF.md`。
