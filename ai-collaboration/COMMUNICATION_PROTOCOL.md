@@ -3,8 +3,8 @@
 
 ## GitHub is the only shared channel / GitHub 是唯一共享沟通渠道
 
-All collaboration between GPT, GLM, and any activated optional reviewer (including Gemini) must be written to this repository. Do not assume another model can see your chat, tool history, hidden context, or local notes. If another role needs information, link or quote the relevant repository artifact.
-GPT、GLM 以及任何已启用的可选审查者（包括 Gemini）之间的所有协作都必须写入本仓库。不得假设其他模型能看到你的聊天记录、工具历史、隐藏上下文或本地笔记。若其他角色需要某项信息，应链接或引用对应的仓库记录。
+All collaboration between GPT, Gemini, and GLM must be written to this repository. Do not assume another model can see your chat, tool history, hidden context, or local notes. If another role needs information, link or quote the relevant repository artifact.
+GPT、Gemini 与 GLM 之间的所有协作都必须写入本仓库。不得假设其他模型能看到你的聊天记录、工具历史、隐藏上下文或本地笔记。若其他角色需要某项信息，应链接或引用对应的仓库记录。
 
 Use the following locations:
 使用以下位置：
@@ -42,16 +42,16 @@ Private model chats may be used to think, but they are not project records. Do n
 
 ## Conflict handling / 冲突处理
 
-When two roles disagree, neither should silently overwrite the other's position. Record both arguments, evidence, trade-offs, and the unresolved question in the same Issue or PR. GPT synthesizes a recommendation; the user decides material product or architecture questions.
-当两个角色意见不一致时，任何一方都不得静默覆盖另一方的观点。应在同一个 Issue 或 PR 中记录双方论据、证据、权衡和未解决问题。GPT 汇总并提出建议；涉及重要产品或架构的问题由用户决定。
+When two roles disagree, neither should silently overwrite the other's position. Record both arguments, evidence (code, data flow, architecture, or minimal reproduction), trade-offs, and the unresolved question in the same Issue or PR. GPT and Gemini work through technical disagreements on evidence; the user decides material product or architecture questions.
+当两个角色意见不一致时，任何一方都不得静默覆盖另一方的观点。应在同一个 Issue 或 PR 中记录双方论据、证据（代码、数据流、架构或最小复现）、权衡和未解决问题。GPT 与 Gemini 基于证据讨论技术分歧；涉及重要产品或架构的问题由用户决定。
 
 ## Daily checkpoint and review request / 每日检查点与审查请求
 
-The implementation role must publish a GitHub checkpoint at the end of every development day and explicitly request GPT review on the linked Issue or PR. Request Gemini review only after the user activates Gemini. A review request must identify the commit/PR, summarize the changes, disclose test status and known limitations, and ask concrete questions. GPT must leave findings in that same GitHub discussion. An activated Gemini reviewer may also leave findings there so the implementation role can pick them up next session.
-实现角色必须在每个开发日结束时发布 GitHub 检查点，并在关联 Issue 或 PR 中明确请求 GPT 审查。只有用户启用 Gemini 后，才请求 Gemini 审查。审查请求必须指出 commit/PR、总结修改、披露测试状态和已知限制，并提出具体问题。GPT 必须在同一 GitHub 讨论中留下审查意见；已启用的 Gemini 审查者也可以在此留下意见，供实现角色下一次工作时处理。
+The implementation role must publish a GitHub checkpoint at the end of every development day and explicitly request review from the assigned coordinator(s) (GPT and/or Gemini) on the linked Issue or PR. A review request must identify the commit/PR, summarize the changes, disclose test status and known limitations, and ask concrete questions. The assigned reviewer(s) must leave findings in that same GitHub discussion so the implementation role can pick them up next session.
+实现角色必须在每个开发日结束时发布 GitHub 检查点，并在关联 Issue 或 PR 中明确请求当轮负责的协调者（GPT 及/或 Gemini）审查。审查请求必须指出 commit/PR、总结修改、披露测试状态和已知限制，并提出具体问题。负责审查的协调者必须在同一 GitHub 讨论中留下审查意见，供实现角色下一次工作时处理。
 
-A request is not a completed review. Record GPT as Pending until GPT posts findings or explicitly states that the submitted scope was reviewed. If Gemini is inactive, record Gemini as Not active rather than Pending. Silence is never approval.
-发出请求不代表审查已经完成。在 GPT 发布审查发现或明确说明已审查所提交范围之前，审查状态必须保持 Pending。若 Gemini 未启用，应将其状态记为 Not active，而不是 Pending。沉默绝不代表批准。
+A request is not a completed review. Record a reviewer as Pending until that reviewer posts findings or explicitly states that the submitted scope was reviewed. If a task is handled by one coordinator due to quota allocation, mark the other as Delegated rather than Reviewed. Silence is never approval.
+发出请求不代表审查已经完成。在审查者发布审查发现或明确说明已审查所提交范围之前，其状态必须保持 Pending。若因额度分工仅由一方协调审查，另一方应标为 Delegated 而非 Reviewed。沉默绝不代表批准。
 
 ## Security / 安全
 
@@ -60,8 +60,8 @@ Never post secrets, access tokens, private keys, passwords, personal data, or un
 
 ## Current reviewer availability / 当前审查者可用状态
 
-GPT is the required reviewer in the current project phase. Gemini is optional until the user explicitly activates it; its absence must not block work. Never report a review as completed without an actual GitHub review/comment record.
-当前项目阶段 GPT 是必需审查者。Gemini 在用户明确启用前为可选角色；其缺席不得阻塞工作。没有实际 GitHub 审查/评论记录时，不得报告审查已完成。
+GPT and Gemini are peer co-coordinators and reviewers with dynamic task allocation based on quota and context capacity; high-risk changes prioritize cross-review by both. Never report a review as completed without an actual GitHub review/comment record.
+GPT 与 Gemini 为平级协同协调者与审查者，根据可用额度与上下文容量动态分配审查任务；高风险变更优先安排双方交叉审查。没有实际 GitHub 审查/评论记录时，不得报告审查已完成。
 
 Use `ai-collaboration/WEEKLY_REVIEW_POLICY.md` for the current review matrix and merge gate. Use `ai-collaboration/FILE_MANAGEMENT_POLICY.md` for repository paths and upload handling.
 当前审查矩阵和合并关口见 `ai-collaboration/WEEKLY_REVIEW_POLICY.md`。仓库路径和上传文件处理规则见 `ai-collaboration/FILE_MANAGEMENT_POLICY.md`。

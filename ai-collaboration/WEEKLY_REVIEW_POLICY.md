@@ -23,32 +23,27 @@ All changes enter main through a PR. The user is the final merge authority. AI r
 
 ## 3. Current review team / 当前审查团队
 
-Until the user explicitly activates Gemini, the active review team is GPT + GLM 5.3 + the user:
-在用户明确启用 Gemini 之前，当前有效协作团队为 GPT + GLM 5.3 + 用户：
+The active team consists of GPT + Gemini (peer co-coordinators and reviewers) + GLM 5.3 + the user:
+当前有效协作团队为 GPT + Gemini（平级协同协调者与审查者）+ GLM 5.3 + 用户：
 
-- GPT performs required review of scope, architecture, consistency, risks, documentation, and implementation evidence.
-  GPT 必须审查变更范围、架构、一致性、风险、文档和实现证据。
+- GPT and Gemini share architecture coordination, planning, and review duties dynamically based on available quota and task complexity, with no fixed master/subordinate hierarchy (see `docs/AI_COLLABORATION_HANDOFF.md`).
+  GPT 与 Gemini 根据双方可用额度与任务复杂度动态分担架构协调、规划与审查职责，不设固定主从关系（见 `docs/AI_COLLABORATION_HANDOFF.md`）。
 - GLM 5.3 implements approved tasks, reports exact verification results, and responds to findings. GLM must not approve its own work.
   GLM 5.3 实现已批准任务，报告准确验证结果并处理审查意见。GLM 不得批准自己的工作。
 - The user reviews the outcome and explicitly decides whether to merge.
   用户检查结果，并明确决定是否合并。
 
-Gemini is an optional future independent reviewer. Do not block ordinary work or weekly integration solely because Gemini is not subscribed, connected, or available. Never claim Gemini reviewed a change without a review record on GitHub.
-Gemini 是未来可启用的独立审查者。不得仅因 Gemini 尚未订阅、连接或可用而阻塞普通开发或每周集成。除非 GitHub 上存在实际审查记录，否则不得声称 Gemini 已审查某项变更。
-
-When Gemini becomes active, the user may require dual-AI review for high-risk changes. Until then, GPT review plus explicit user approval is the required path.
-Gemini 启用后，用户可以要求高风险变更必须经过双 AI 审查。在此之前，GPT 审查加用户明确批准是必需流程。
+Never claim either coordinator reviewed a change without an actual review record on GitHub. High-risk changes prioritize cross-review by both GPT and Gemini; routine low-risk changes may be reviewed by whichever coordinator has available quota so progress is not blocked unnecessarily.
+除非 GitHub 上存在实际审查记录，否则不得声称任一协调者已审查某项变更。高风险变更优先安排 GPT 与 Gemini 交叉审查；常规低风险变更可由当前额度充足的协调者独立完成审查，避免无谓阻塞。
 
 ## 4. Risk-based review / 按风险分级审查
 
-- Routine documentation, formatting, and isolated low-risk fixes: GPT review required; Gemini optional while inactive.
-  常规文档、格式整理和独立低风险修复：必须经过 GPT 审查；Gemini 未启用时为可选。
-- User-visible feature changes: GPT review and explicit user merge approval required.
-  影响用户可见行为的功能变更：必须经过 GPT 审查和用户明确合并批准。
-- Architecture, public interfaces, data models/contracts, permissions, security, synchronization, migrations, or cross-platform protocols: GPT review and explicit user approval are mandatory. Pause implementation for unresolved design questions.
-  涉及架构、公共接口、数据模型/契约、权限、安全、同步、迁移或跨平台协议：必须经过 GPT 审查和用户明确批准。设计问题未解决前暂停实现。
-- When Gemini is active, the user may designate high-risk PRs as requiring Gemini review before merge.
-  Gemini 启用后，用户可以指定高风险 PR 必须在合并前经过 Gemini 审查。
+- Routine documentation, formatting, UI tweaks, and isolated low-risk fixes: reviewed by either GPT or Gemini (depending on quota/context availability).
+  常规文档、格式整理、普通 UI 调整和独立低风险修复：由 GPT 或 Gemini 中额度充足的一方完成审查即可。
+- User-visible feature changes: GPT or Gemini review (cross-review when needed) and explicit user merge approval required.
+  影响用户可见行为的功能变更：需经 GPT 或 Gemini 审查（必要时交叉审查）及用户明确合并批准。
+- Core data models, migrations, deletion/recovery, synchronization protocols, conflict resolution, security/privacy, or cross-platform architecture: prioritize dual cross-review by GPT and Gemini, plus mandatory explicit user approval. Pause implementation for unresolved design questions.
+  涉及核心数据模型、迁移、删除与恢复机制、同步协议、冲突解决、安全与隐私或跨端架构：优先安排 GPT 与 Gemini 双重交叉审查，并必须取得用户明确批准。设计问题未解决前暂停实现。
 
 ## 5. Weekly review window / 每周审查窗口
 
@@ -71,18 +66,18 @@ Track each role separately:
 
 | Reviewer | State |
 |---|---|
-| GPT | Pending / Reviewed / Changes requested |
-| Gemini | Not active / Pending / Reviewed / Changes requested |
+| GPT | Pending / Reviewed / Changes requested / Delegated to Gemini |
+| Gemini | Pending / Reviewed / Changes requested / Delegated to GPT |
 | User | Pending / Approved to merge / Rejected |
 
 | 审查者 | 状态 |
 |---|---|
-| GPT | 待审查 / 已审查 / 要求修改 |
-| Gemini | 未启用 / 待审查 / 已审查 / 要求修改 |
+| GPT | 待审查 / 已审查 / 要求修改 / 已分工给 Gemini |
+| Gemini | 待审查 / 已审查 / 要求修改 / 已分工给 GPT |
 | 用户 | 待决定 / 批准合并 / 拒绝 |
 
-A PR is merge-ready only after required checks have run, GPT has reviewed it, blocking findings are resolved or explicitly accepted by the user, and the user has approved the merge. Silence is not approval.
-只有在必要检查已运行、GPT 已完成审查、阻塞性问题已解决或经用户明确接受，并且用户批准合并后，PR 才可合并。沉默不代表批准。
+A PR is merge-ready only after required checks have run, the required coordinator review (GPT, Gemini, or cross-review for high-risk PRs) is completed, blocking findings are resolved or explicitly accepted by the user, and the user has approved the merge. Silence is not approval.
+只有在必要检查已运行、所需协调者审查（GPT、Gemini，或高风险 PR 的双重交叉审查）已完成、阻塞性问题已解决或经用户明确接受，并且用户批准合并后，PR 才可合并。沉默不代表批准。
 
 Merge focused PRs individually. A PR that misses the weekly window remains open for the next window; do not force a weekly mega-merge.
 逐个合并聚焦 PR。错过本周窗口的 PR 保持打开并进入下一轮；不得强行进行每周大型批量合并。

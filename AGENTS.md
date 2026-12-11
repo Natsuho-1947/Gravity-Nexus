@@ -114,5 +114,5 @@ Every AI contributor must read `ai-collaboration/README.md` and the linked role-
 Never push directly to main or merge a Pull Request without explicit user approval. All non-trivial changes must use a named development branch and a focused PR. The PR is the pending-review area; do not create a separate pending/incoming folder or duplicate files for review.
 不得直接推送 main，也不得未经用户明确批准合并 Pull Request。所有非简单修改必须使用命名明确的开发分支和聚焦 PR。PR 就是待审查区；不得创建单独的 pending/incoming 文件夹，也不得为了审查复制文件。
 
-Before creating, moving, or uploading files, read ai-collaboration/FILE_MANAGEMENT_POLICY.md. Follow ai-collaboration/WEEKLY_REVIEW_POLICY.md for reviewer availability, weekly review, and merge approval. In the current phase GPT is the required AI reviewer; Gemini is optional until explicitly activated by the user.
-新增、移动或上传文件前，必须阅读 ai-collaboration/FILE_MANAGEMENT_POLICY.md。审查者可用状态、每周审查和合并批准遵循 ai-collaboration/WEEKLY_REVIEW_POLICY.md。当前阶段 GPT 是必需 AI 审查者；Gemini 在用户明确启用前为可选角色。
+Before creating, moving, or uploading files, read ai-collaboration/FILE_MANAGEMENT_POLICY.md. Follow ai-collaboration/WEEKLY_REVIEW_POLICY.md for reviewer availability, weekly review, and merge approval. GPT and Gemini are peer co-coordinators and reviewers with dynamic task allocation based on available quota and task risk; high-risk changes prioritize cross-review by both.
+新增、移动或上传文件前，必须阅读 ai-collaboration/FILE_MANAGEMENT_POLICY.md。审查者可用状态、每周审查和合并批准遵循 ai-collaboration/WEEKLY_REVIEW_POLICY.md。GPT 与 Gemini 为平级协同协调者与审查者，根据可用额度与任务风险动态分配工作；高风险变更优先安排双方交叉审查。
