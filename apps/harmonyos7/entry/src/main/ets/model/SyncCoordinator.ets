@@ -20,6 +20,7 @@
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload } from '../net/AgentClient';
 import { ActivityEvent, ConflictItem, SyncStore, entityResolved } from './Sync';
 import { ProjectStore, bumpDataTick } from './Project';
+import { CalendarSyncNotify } from './CalendarSyncNotify';
 import { Schedule, ScheduleStore, ScheduleProposalStore, ProposalDecision } from './Schedule';
 import { SyncSchema } from './SyncSchema';
 import { scheduleFromRemoteJson, applyRemoteSchedule } from './UnifiedTasks';
@@ -212,6 +213,9 @@ export class SyncCoordinator {
       // 导入/采纳远端后补跑超时巡检（P1-3）：服务器带来的 planned+已过日期
       // 当场记 overdue 事件，不等下次启动
       ScheduleStore.checkOverdue();
+      // PR #18 复审 P1：远端下发的新增/变更同样触发系统日历单向同步
+      // （迁移状态机的中间写入不走本函数，不会误触发）
+      CalendarSyncNotify.scheduleChanged();
     }
     return changed;
   }

@@ -2,6 +2,7 @@ import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
+import { CalendarSync, CalendarSyncReport } from '../model/CalendarSync';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../model/UnifiedTasks';
@@ -65,6 +66,8 @@ export struct SchedulePage {
   // （只重载数据，不触发 drainOutbox，避免 tick 与投递互相触发）
   @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
   @State proposalError: string = '';
+  // PR #18：系统日历单向同步的状态提示（权限结果/同步统计）
+  @State calendarMsg: string = '';
 
   aboutToAppear(): void {
     ContactStore.ensureSeeded();
@@ -2323,6 +2326,25 @@ export struct SchedulePage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // ---------- PR #18：系统日历单向同步 ----------
+
+  // 用户主动开启：请求日历权限 → 以 GNX 正式日程为权威同步到专属账户
+  private syncToSystemCalendar(): void {
+    this.calendarMsg = '正在同步…';
+    CalendarSync.requestThenSync(ScheduleStore.load()).then((r: CalendarSyncReport) => {
+      if (r.skippedReason === 'unauthorized') {
+        this.calendarMsg = '未授予日历权限，GNX 日程功能不受影响';
+      } else if (r.skippedReason === 'busy') {
+        this.calendarMsg = '同步进行中，完成后会自动补同步一轮';
+      } else if (r.skippedReason === 'unavailable') {
+        this.calendarMsg = '系统日历不可用，已跳过同步';
+      } else {
+        this.calendarMsg = '已同步：新增 ' + r.added + ' · 更新 ' + r.updated +
+          ' · 删除 ' + r.removed + ' · 重建 ' + r.recreated;
+      }
+    });
+  }
+
   // ---------- PR #16：Agent 日程提案审批 ----------
 
   private beginProposalEdit(p: Schedule): void {
@@ -2837,22 +2859,42 @@ export struct SchedulePage {
           }
         } else {
           Row({ space: 6 }) {
-            SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+            Row() {
+              SymbolGlyph($r('sys.symbol.clock'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width(30)
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.syncToSystemCalendar())
+            Row() {
+              SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width(30)
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.showForm = !this.showForm;
+            })
           }
-          .width(30)
-          .height(30)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.showForm = !this.showForm;
-          })
         }
       }
       .width('100%')
       .margin({ top: 28, bottom: 8 })
+
+      if (this.calendarMsg !== '') {
+        Text(this.calendarMsg)
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+      }
 
       if (this.showForm) {
         this.addForm()
