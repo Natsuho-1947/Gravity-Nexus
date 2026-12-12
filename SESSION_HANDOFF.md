@@ -1,5 +1,26 @@
 # GNX 会话交接 / Session Handoff
 
+## 0. 最新交接快照（2026-12-11，供 Gemini 接管 / Gemini Takeover Snapshot）
+
+> 本快照只记录已实测核实的状态；旧章节中的日期与 PR 编号仅作历史参考，**以本快照 + GitHub 实际状态为准**。
+> This snapshot records only verified state. Older sections are historical; trust this snapshot + live GitHub state.
+
+- **仓库 / Repo**: `Natsuho-1947/Gravity-Nexus`（monorepo，鸿蒙客户端在 `apps/harmonyos7/`，本地工程根即该目录内容）
+- **当前分支 / Branch**: `fix/schedule-sync-and-calendar`，HEAD **`cd01ed8`**（基于 `main` `7321b86` + docs `382b3c3`）
+- **PR**: [#14](https://github.com/Natsuho-1947/Gravity-Nexus/pull/14) — open，**已取消 Draft**，`mergeable_state: clean`，等待 GPT/Gemini 交叉审查（审查请求评论已发）。
+- **PR #14 范围内已完成**（P1-1 / P1-2 / P1-3 / P2-1 / P2-2 全部实现完毕）:
+  - P1-1 日历任务栏按真实存储归属分流（`isStandaloneSchedule`/`questUpdate`/`questMarkDone`/`questDelete`），独立 Schedule 不再套用 ccSent 字符串模型。
+  - P1-2 新增 `model/SyncCoordinator.ets`（`downSync`/`drainOutbox`/`mergeScheduleRecords`），`Project.mergeProjectRecords` 重构，Schedule 三写操作 drain+overdue+tick，`gnx_data_tick` 跨页刷新；**未变更 `SYNC_SCHEMA_VERSION`**。
+  - P1-3 `ScheduleStore.checkOverdue()` + 启动/回前台/写操作/导入/采纳接入；ActivityPage 实体类型徽标/筛选/字段映射/JSONL `entityTypeFilter`。
+  - P2-1 backend 测试改 `os.tmpdir()` + `GNX_TEST_DATA_DIR`/`GNX_TEST_PORT`。
+  - P2-2 Index/HomePage/CalendarPage 冷启动 `dataTick` 刷新。
+- **实测验证结果 / Verified results**: `check_ets_files` 0 诊断；`devecocli build`（entry default + entry@ohosTest）BUILD SUCCESSFUL；backend `node --test test/server.test.js` **12/12**；Fold S 真机 `aa test` ohosTest **78/78**（含新增 `ScheduleSync.test.ets` 17 条）。
+- **下一步 / Next steps**: ① GPT 与 Gemini 交叉审查 PR #14（同步协议/冲突解决/数据迁移，按 §3.2 高风险优先）；② 审查意见回传后由 DevEco Code 修复；③ 用户决定合并。**不要重复审查 PR #11/#12/#13 已验收范围**（见 `docs/REVIEW_HISTORY.md`）。
+- **接管须知 / Takeover notes**: 无阻塞项；若需继续开发，先 `GNX_BRANCH=fix/schedule-sync-and-calendar sh tools/sync_github.sh "<msg>"` 推回本分支；后端测试须在 `backend/` 目录下 `node --test test/server.test.js`（`node --test <目录>` 在 Node 24 会报 MODULE_NOT_FOUND）。
+- **模型切换注意 / Model note**: Gemini 思考模型要求历史 `functionCall` 携带 `thoughtSignature`，**跨模型续接同一会话必然 400 INVALID_ARGUMENT**；接手时必须新开会话并先选 Gemini 再发首条消息。
+
+---
+
 > 更新时间：2026-12-05 · **PR #3 已由用户合并进 main（merge commit 8fa7b58）**——D-021⑤ JSONL 导出、项目完成/超时（done/checkOverdue）全部进入主干。PR #6（日历月份标签，Issue #5）已整理为独立 PR：merge main 进分支（新 HEAD 见 PR）、剔除 build-profile 噪音，回归验证通过，待 GPT 复审与用户合并。
 > Last updated: 2026-12-05. **PR #3 merged into main by the user (merge commit 8fa7b58)** — D-021 step-5 JSONL export and project done/overdue states are all on mainline now. PR #6 (calendar month label, Issue #5) reworked into a standalone PR: main merged into the branch (new HEAD on the PR), build-profile noise excluded, regression verified, awaiting GPT review and user merge.
 
