@@ -277,6 +277,7 @@ export function scheduleAsProject(s: Schedule): Project {
   }
   const p: Project = new Project(s.id, s.name, s.desc, s.color, s.date, s.date,
     s.byAgent, ccNames, [], s.hidden);
+  p.location = s.location; // PR #19：地点透传到日历页/任务栏旧视图
   p.done = s.status === 'done';
   p.doneAt = s.completedAt;
   p.revision = s.revision;
@@ -797,6 +798,7 @@ export function scheduleFromRemoteJson(remoteJson: string): Schedule {
     typeof r.color === 'string' && r.color !== '' ? r.color : '#B8860B',
     typeof r.date === 'string' ? r.date : '',
     r.isAllDay !== false);
+  s.location = typeof r.location === 'string' ? r.location : '';
   s.startTime = typeof r.startTime === 'string' ? r.startTime : '';
   s.endTime = typeof r.endTime === 'string' ? r.endTime : '';
   if (r.status === 'done' || r.status === 'cancelled') {
@@ -835,6 +837,9 @@ export function applyRemoteSchedule(s: Schedule, r: Schedule): void {
   }
   if (typeof r.date === 'string') {
     s.date = r.date;
+  }
+  if (typeof r.location === 'string') {
+    s.location = r.location;
   }
   if (typeof r.isAllDay === 'boolean') {
     s.isAllDay = r.isAllDay;

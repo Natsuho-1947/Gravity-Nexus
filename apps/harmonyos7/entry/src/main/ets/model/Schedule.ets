@@ -52,6 +52,7 @@ export class Schedule {
   entityType: string = 'schedule'; // 显式实体类型，上行/下行分发依据
   name: string = '';
   desc: string = '';
+  location: string = ''; // PR #19：地点详情（空串=未设置；同步到系统日历/地图跳转）
   color: string = '#B8860B';
   date: string = ''; // 'YYYY-MM-DD'，第一阶段单个自然日
   isAllDay: boolean = true;
@@ -119,8 +120,8 @@ export function validateTimes(s: Schedule): string {
 export class ScheduleStore {
   private static readonly KEY = 'gnx_schedules';
   private static readonly FIELD_NAMES: string[] =
-    ['name', 'desc', 'color', 'date', 'isAllDay', 'startTime', 'endTime', 'status', 'completedAt',
-      'projectId', 'attendees', 'cc', 'legacyCcSent', 'byAgent', 'hidden'];
+    ['name', 'desc', 'location', 'color', 'date', 'isAllDay', 'startTime', 'endTime', 'status',
+      'completedAt', 'projectId', 'attendees', 'cc', 'legacyCcSent', 'byAgent', 'hidden'];
 
   static initPersistence(): void {
     // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
@@ -140,6 +141,9 @@ export class ScheduleStore {
       }
       if (!s.desc) {
         s.desc = '';
+      }
+      if (typeof s.location !== 'string') {
+        s.location = '';
       }
       if (!s.color) {
         s.color = '#B8860B';
@@ -405,7 +409,7 @@ export class ScheduleStore {
   }
 
   private static snapshotFields(s: Schedule): string[] {
-    return [s.name, s.desc, s.color, s.date, s.isAllDay ? '1' : '0', s.startTime, s.endTime,
+    return [s.name, s.desc, s.location, s.color, s.date, s.isAllDay ? '1' : '0', s.startTime, s.endTime,
       s.status, s.completedAt, s.projectId, ScheduleStore.personRefsKey(s.attendees),
       ScheduleStore.personRefsKey(s.cc), ScheduleStore.personRefsKey(s.legacyCcSent),
       s.byAgent ? '1' : '0', s.hidden ? '1' : '0'];
@@ -483,6 +487,9 @@ export class ScheduleProposalStore {
       }
       if (!s.desc) {
         s.desc = '';
+      }
+      if (typeof s.location !== 'string') {
+        s.location = '';
       }
       if (!s.color) {
         s.color = '#B8860B';

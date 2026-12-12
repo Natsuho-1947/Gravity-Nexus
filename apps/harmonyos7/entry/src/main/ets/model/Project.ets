@@ -90,6 +90,7 @@ export class Project {
   id: string = '';
   name: string = '';
   desc: string = ''; // 备注/任务内容
+  location: string = ''; // PR #19：地点（伪 Project 视图透传自 Schedule；项目自身可留空）
   color: string = '#B8860B';
   startDate: string = ''; // YYYY-MM-DD
   endDate: string = ''; // YYYY-MM-DD
@@ -175,7 +176,8 @@ export function bumpDataTick(): void {
 export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
-    ['name', 'desc', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden', 'done', 'doneAt'];
+    ['name', 'desc', 'location', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden',
+      'done', 'doneAt'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
   // 在途投递批次的 promise（DrainBatchResult：requestSucceeded=批次请求成功完成
   // 响应处理，false=网络/服务端请求失败，条目留队；invalidOpIds=服务端按协议
@@ -233,6 +235,9 @@ export class ProjectStore {
       }
       if (!p.desc) {
         p.desc = '';
+      }
+      if (typeof p.location !== 'string') {
+        p.location = '';
       }
       // 核心字段兜底：畸形/部分记录（如缺 startDate 的旧式载荷）不带 undefined 进 UI（formatShort 会 split）
       if (!p.name) {
@@ -780,7 +785,7 @@ export class ProjectStore {
   }
 
   private static snapshotFields(p: Project): string[] {
-    return [p.name, p.desc, p.color, p.startDate, p.endDate,
+    return [p.name, p.desc, p.location, p.color, p.startDate, p.endDate,
       p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0',
       p.done ? '1' : '0', p.doneAt];
   }
