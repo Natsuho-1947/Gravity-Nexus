@@ -1795,7 +1795,7 @@ export struct SchedulePage {
       if (this.proposalError !== '') {
         Text(this.proposalError)
           .fontSize(11)
-          .fontColor(('app.color.gnx_error'))
+          .fontColor($r('app.color.gnx_error'))
           .width('100%')
           .padding({ left: 4 })
       }
