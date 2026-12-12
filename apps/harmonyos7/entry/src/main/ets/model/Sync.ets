@@ -79,7 +79,7 @@ export class ActivityEvent {
 export interface ActivityExportOptions {
   redact: boolean; // 默认 true：默认脱敏策略（deviceId 截 8 位、entityName 与 meta.query 打码）
   actorFilter: string; // 'all' | 'user' | 'agent' | 'system'
-  actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'overdue' | 'sync'
+  actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'reject' | 'overdue' | 'sync'
   timeFilter: string; // 'all' | 'today' | 'week'
   query: string; // 名称/实体 ID 搜索
   entityTypeFilter: string; // PR #14 P1-3：'all' | 'project' | 'schedule'（旧调用方未传时按 'all' 全量）

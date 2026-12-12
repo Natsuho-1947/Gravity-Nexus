@@ -45,7 +45,7 @@ export class ReliableStore {
   // ContactStore.KEY / SyncSchema.SCHEMA_KEY / ScheduleMigration.KEY 一致）
   private static readonly STRING_KEYS: string[] = ['gnx_projects', 'gnx_schedules', 'gnx_outbox',
     'gnx_activity', 'gnx_device_id', 'gnx_conflicts', 'gnx_contacts', 'gnx_overdue_marks',
-    'gnx_schedule_migrations'];
+    'gnx_schedule_migrations', 'gnx_schedule_proposals', 'gnx_schedule_proposal_decisions'];
   private static readonly NUMBER_KEYS: string[] = ['gnx_last_registry_rev', 'gnx_sync_schema'];
   private static filePath: string = '';
   private static data: Record<string, string> = {};
@@ -55,6 +55,17 @@ export class ReliableStore {
   // 文件存在 → 以文件为权威覆盖 AppStorage；文件缺失/损坏 → 捕获 AppStorage 现值（迁移/降级）。
   static init(context: common.Context): void {
     ReliableStore.filePath = context.filesDir + '/' + ReliableStore.FILE_NAME;
+    ReliableStore.loadOrCapture();
+  }
+
+  // PR #16 审查 P1-1：测试专用——指向临时 store 文件后走与 init 完全相同的
+  // 加载/捕获逻辑，用于验证提案与决策的冷启动恢复（生产路径不调用）
+  static initForTest(filePath: string): void {
+    ReliableStore.filePath = filePath;
+    ReliableStore.loadOrCapture();
+  }
+
+  private static loadOrCapture(): void {
     let loaded: boolean = false;
     if (ReliableStore.fileExists(ReliableStore.filePath)) {
       try {

@@ -14,11 +14,12 @@
   - P2-1 backend 测试改 `os.tmpdir()` + `GNX_TEST_DATA_DIR`/`GNX_TEST_PORT`。
   - P2-2 Index/HomePage/CalendarPage 冷启动 `dataTick` 刷新。
 - **实测验证结果 / Verified results**: `check_ets_files` 0 诊断；`devecocli build`（entry default + entry@ohosTest）BUILD SUCCESSFUL；backend `node --test test/server.test.js` **12/12**（Fold S 与 Gemini macOS 双方实测）；Fold S 真机 `aa test` ohosTest **78/78**（含新增 `ScheduleSync.test.ets` 17 条）。
-- **后续待办（Gemini 审查非阻塞 P3，未经确认不改契约）**:
-  1. `bumpDataTick()` 改单调递增计数（防同毫秒连写不触发 `@Watch`）；`Index.ets` 迁移完成后顺带触发一次 `bumpDataTick()`。
-  2. `CalendarPage.collapseCard` 对独立日程跳过 `cc -> ccSent` 检查，避免空转 `mutateProject`。
-  3. `SyncCoordinator.mergeScheduleRecords` 采纳更新时补字段级 `diffFields` 与 `lastModifiedBy` 字符串类型防御。
-- **下一步 / Next steps**: ① 从 main 新建分支实现上述 P3 三项（小范围、可单 PR）；② 或按 Issue/路线图推进下一功能（开发前先与 GPT/Gemini 确认优先级，Issues 目前仅 #2 开启）。**不要重复审查 PR #11/#12/#13/#14 已验收范围**（见 `docs/REVIEW_HISTORY.md`）。
+- **Gemini 审查非阻塞 P3 三项 ✅ 已实现并实测（2026-12-12，本地工作区，尚未推送）**:
+  1. `bumpDataTick()` 已改单调递增计数（`dataTickSeq`，`Project.ets:168-173`）；`Index.ets` 迁移完成后触发 `bumpDataTick()` + 重载搜索结果。新增测试 `writeOpsBumpDataTick` / `bumpDataTickIsMonotonic`。
+  2. `CalendarPage.collapseCard` 已用 `isStandaloneSchedule(p.id)` 守卫，独立日程跳过 `cc -> ccSent` 空转写。
+  3. `SyncCoordinator.mergeScheduleRecords` 采纳远端时使用 `scheduleDiffFields(before, local)` 记录字段级变更，并对 `lastModifiedBy`/`origin` 做非空字符串类型防御后回落 `'agent'`。
+- **实测验证结果（P3 后 / after P3）**: `check_ets_files` 0 诊断；`devecocli build --modules entry entry@ohosTest` BUILD SUCCESSFUL；backend `node --test test/server.test.js` **12/12**；Fold S 真机 ohosTest **81/81**（新增 3 条 P3 测试）。
+- **下一步 / Next steps**: ① 将上述 P3 改动推送到新分支（当前环境无 `GNX_GITHUB_TOKEN`，需用户提供 PAT 后 `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"`，再开 PR）；② 或按 Issue/路线图推进下一功能（开发前先与 GPT/Gemini 确认优先级，Issues 目前仅 #2 开启）。**不要重复审查 PR #11/#12/#13/#14 已验收范围**（见 `docs/REVIEW_HISTORY.md`）。
 - **接管须知 / Takeover notes**: 无阻塞项；新工作请从 `main @ 853a86c` 开新分支，推送用 `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"`；后端测试须在 `backend/` 目录下 `node --test test/server.test.js`（`node --test <目录>` 在 Node 24 会报 MODULE_NOT_FOUND）；真机 `127.0.0.1:46149`，ohosTest 流程 = `devecocli build --modules entry@ohosTest` + 安装两个 HAP + `hdc shell "aa test -b com.gravity.nexus -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 15000"`。
 - **模型切换注意 / Model note**: Gemini 思考模型要求历史 `functionCall` 携带 `thoughtSignature`，**跨模型续接同一会话必然 400 INVALID_ARGUMENT**；接手时必须新开会话并先选 Gemini 再发首条消息。
 

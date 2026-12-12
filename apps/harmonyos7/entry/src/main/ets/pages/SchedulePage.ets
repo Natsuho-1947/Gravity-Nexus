@@ -1,7 +1,7 @@
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { Schedule, ScheduleStore, PersonRef, validateTimes } from '../model/Schedule';
+import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../model/UnifiedTasks';
@@ -25,6 +25,12 @@ export struct SchedulePage {
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   @State showForm: boolean = false;
+  // PR #16：Agent 日程提案区（待审批）
+  @State proposals: Schedule[] = [];
+  @State proposalEditId: string = '';
+  @State proposalDraftName: string = '';
+  @State proposalDraftDesc: string = '';
+  @State proposalDraftDate: string = '';
   // 新建表单（v8 §3 完整字段）
   @State newName: string = '';
   @State newDesc: string = '';
@@ -55,6 +61,10 @@ export struct SchedulePage {
   @State sectionDetailId: string = ''; // 分组条目（超时/已完成/已取消）点开的只读详情行
   @State conflictPanelOpen: boolean = false;
   @StorageLink('gnx_conflicts') conflictsJson: string = '';
+  // PR #16 审查 P2-3：数据变更 tick——下行导入/他页写入/提案变化后刷新三份列表
+  // （只重载数据，不触发 drainOutbox，避免 tick 与投递互相触发）
+  @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+  @State proposalError: string = '';
 
   aboutToAppear(): void {
     ContactStore.ensureSeeded();
@@ -63,8 +73,15 @@ export struct SchedulePage {
     this.refresh();
   }
 
+  private onDataTick(): void {
+    this.schedules = ScheduleStore.load();
+    this.proposals = ScheduleProposalStore.load();
+    this.projects = ProjectStore.load();
+  }
+
   private refresh(): void {
     this.schedules = ScheduleStore.load();
+    this.proposals = ScheduleProposalStore.load();
     this.projects = ProjectStore.load();
     // 日程 Outbox 补投递复用 Project 的统一投递管线（drainOutbox 对
     // project/schedule 两类条目一视同仁；完整 SyncCoordinator 归阶段二）
@@ -1755,6 +1772,189 @@ export struct SchedulePage {
   }
 
   // 超时分组——行可点开详情（日期时间/备注/参与者/抄送/关联项目）+ 完成或删除
+  // ---------- PR #16：Agent 提案区（待审批） ----------
+
+  @Builder
+  proposalSection() {
+    if (this.proposals.length > 0) {
+      Row({ space: 6 }) {
+        SymbolGlyph($r('sys.symbol.wand_and_stars'))
+          .fontSize(12)
+          .fontColor([$r('app.color.gnx_accent')])
+        Text('Agent 提案 ' + this.proposals.length + ' 项待审批')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_accent'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(30)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+
+      if (this.proposalError !== '') {
+        Text(this.proposalError)
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_error'))
+          .width('100%')
+          .padding({ left: 4 })
+      }
+
+      ForEach(this.proposals, (p: Schedule) => {
+        this.proposalCard(p)
+      }, (p: Schedule) => p.id + '-' + p.revision + '-' + p.name + '-' + p.desc + '-' + p.date + '-' +
+        (this.proposalEditId === p.id) + '-' + this.proposalDraftName + '-' + this.proposalDraftDate)
+    }
+  }
+
+  @Builder
+  proposalCard(prop: Schedule) {
+    GlassCard() {
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('Agent 提案')
+            .fontSize(9)
+            .fontColor($r('app.color.gnx_accent'))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(8)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          Text(prop.name === '' ? '（未命名日程）' : prop.name)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text('v' + prop.revision)
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .width('100%')
+
+        if (this.proposalEditId === prop.id) {
+          this.proposalEditForm(prop)
+        } else {
+          if (prop.desc !== '') {
+            Text(prop.desc)
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .maxLines(4)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          Text(this.dateLine(prop))
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width('100%')
+          Row({ space: 8 }) {
+            Row() {
+              Text('编辑')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.beginProposalEdit(prop))
+            Blank()
+            Row() {
+              Text('拒绝')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.rejectProposal(prop.id))
+            Row() {
+              Text('批准并加入日程')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.approveProposal(prop))
+          }
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
+  proposalEditForm(p: Schedule) {
+    Column({ space: 8 }) {
+      TextInput({ text: this.proposalDraftName, placeholder: '日程名称' })
+        .fontSize(13)
+        .height(34)
+        .onChange((v: string) => {
+          this.proposalDraftName = v;
+        })
+      TextInput({ text: this.proposalDraftDate, placeholder: '日期 YYYY-MM-DD（必填）' })
+        .fontSize(13)
+        .height(34)
+        .onChange((v: string) => {
+          this.proposalDraftDate = v;
+        })
+      TextInput({ text: this.proposalDraftDesc, placeholder: '备注' })
+        .fontSize(13)
+        .height(34)
+        .onChange((v: string) => {
+          this.proposalDraftDesc = v;
+        })
+      Row({ space: 8 }) {
+        Row() {
+          Text('取消')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .padding({ left: 12, right: 12 })
+        .height(28)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(14)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.cancelProposalEdit())
+        Blank()
+        Row() {
+          Text('保存修改')
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_primary'))
+        }
+        .padding({ left: 12, right: 12 })
+        .height(28)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(14)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.saveProposalEdit())
+        Row() {
+          Text('批准并加入日程')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_success'))
+        }
+        .padding({ left: 12, right: 12 })
+        .height(28)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(14)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.approveProposal(p))
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
   @Builder
   overdueSection() {
     if (this.overdueSchedules().length > 0) {
@@ -2121,6 +2321,75 @@ export struct SchedulePage {
     .borderRadius(10)
     .backgroundColor($r('app.color.gnx_glass_border'))
     .alignItems(HorizontalAlign.Start)
+  }
+
+  // ---------- PR #16：Agent 日程提案审批 ----------
+
+  private beginProposalEdit(p: Schedule): void {
+    this.proposalEditId = p.id;
+    this.proposalDraftName = p.name;
+    this.proposalDraftDesc = p.desc;
+    this.proposalDraftDate = p.date;
+    this.proposalError = '';
+  }
+
+  private cancelProposalEdit(): void {
+    this.proposalEditId = '';
+    this.proposalError = '';
+  }
+
+  // 保存草稿（仅本地提案区；批准时才按草稿内容提交上行）。
+  // PR #16 审查 P2-1：名称非空、日期为严格 YYYY-MM-DD 真实日历日，否则拒绝保存
+  private saveProposalEdit(): void {
+    const id: string = this.proposalEditId;
+    if (id === '') {
+      return;
+    }
+    const name: string = this.proposalDraftName.trim();
+    const desc: string = this.proposalDraftDesc;
+    const date: string = this.proposalDraftDate.trim();
+    if (name === '') {
+      this.proposalError = '日程名称不能为空';
+      return;
+    }
+    if (!isValidDateString(date)) {
+      this.proposalError = '日期格式须为 YYYY-MM-DD（真实日历日期）';
+      return;
+    }
+    ScheduleProposalStore.update(id, (p: Schedule) => {
+      p.name = name;
+      p.desc = desc;
+      p.date = date;
+    });
+    this.proposalError = '';
+    this.proposalEditId = '';
+    this.refresh();
+  }
+
+  // PR #16 审查 P2-1：批准前在副本上合并草稿并经模型层校验（名称/日期/时间），
+  // 校验失败仅提示、不写入正式日程，也不原地污染列表对象
+  private approveProposal(p: Schedule): void {
+    const target: Schedule = JSON.parse(JSON.stringify(p)) as Schedule;
+    if (this.proposalEditId === p.id) {
+      target.name = this.proposalDraftName.trim();
+      target.desc = this.proposalDraftDesc;
+      target.date = this.proposalDraftDate.trim();
+    }
+    const error: string = ScheduleStore.approveProposal(target, 'user');
+    if (error !== '') {
+      this.proposalError = error;
+      return;
+    }
+    this.proposalError = '';
+    this.proposalEditId = '';
+    this.refresh();
+  }
+
+  private rejectProposal(id: string): void {
+    ScheduleStore.rejectProposal(id, 'user');
+    this.proposalEditId = '';
+    this.proposalError = '';
+    this.refresh();
   }
 
   // ---------- 新建表单（完整字段） ----------
@@ -2618,6 +2887,8 @@ export struct SchedulePage {
         }, (c: ConflictItem) => c.entityId + '-' + c.kind)
       }
 
+      this.proposalSection()
+
       ForEach(this.activeSchedules(), (s: Schedule) => {
         this.scheduleCard(s)
       }, (s: Schedule) => s.id + '-' + s.color + '-' + s.date + '-' + s.isAllDay + '-' + s.startTime + '-' +
@@ -2631,7 +2902,8 @@ export struct SchedulePage {
       this.cancelledSection()
 
       if (this.activeSchedules().length === 0 && this.overdueSchedules().length === 0 &&
-        this.doneSchedules().length === 0 && this.cancelledSchedules().length === 0 && !this.showForm) {
+        this.doneSchedules().length === 0 && this.cancelledSchedules().length === 0 &&
+        this.proposals.length === 0 && !this.showForm) {
         Text('暂无日程，点右上角 + 新建')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))

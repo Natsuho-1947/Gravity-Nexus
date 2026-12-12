@@ -22,8 +22,8 @@ export struct ActivityPage {
 
   private readonly actorLabels: string[] = ['全部', '用户', 'Agent', '系统'];
   private readonly actorValues: string[] = ['all', 'user', 'agent', 'system'];
-  private readonly actionLabels: string[] = ['全部', '创建', '更新', '删除', '超时', '同步'];
-  private readonly actionValues: string[] = ['all', 'create', 'update', 'delete', 'overdue', 'sync'];
+  private readonly actionLabels: string[] = ['全部', '创建', '更新', '删除', '拒绝', '超时', '同步'];
+  private readonly actionValues: string[] = ['all', 'create', 'update', 'delete', 'reject', 'overdue', 'sync'];
   private readonly timeLabels: string[] = ['全部', '今天', '近 7 天'];
   private readonly timeValues: string[] = ['all', 'today', 'week'];
   // PR #14 P1-3：实体类型筛选（日程审计事件落地后区分展示/导出）
@@ -64,6 +64,9 @@ export struct ActivityPage {
     if (action === 'restore') {
       return '恢复';
     }
+    if (action === 'reject') {
+      return '拒绝';
+    }
     if (action === 'overdue') {
       return '超时';
     }
@@ -82,6 +85,9 @@ export struct ActivityPage {
     }
     if (action === 'sync') {
       return '#007AFF';
+    }
+    if (action === 'reject') {
+      return '#8E8E93'; // PR #16：拒绝走中性灰，区别于创建绿、删除红
     }
     if (action === 'overdue') {
       return '#FF9500'; // Issue #4：超时走警示橙，区别于删除红
