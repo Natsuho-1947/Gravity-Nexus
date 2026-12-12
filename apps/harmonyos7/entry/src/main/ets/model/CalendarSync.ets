@@ -15,7 +15,7 @@
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReliableStore } from './ReliableStore';
-import { Schedule } from './Schedule';
+import { Schedule, ScheduleStore } from './Schedule';
 import { activeCalendarBridge, CalendarBridge } from './SystemCalendar';
 
 const DOMAIN = 0x0000;
@@ -45,7 +45,14 @@ export class CalendarLinkStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: CalendarLink[] = JSON.parse(text);
+    let parsed: CalendarLink[] = [];
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      // PR #18 复审 P3：映射文件损坏不得阻塞同步（按空表处理，下一轮自然重建）
+      hilog.warn(DOMAIN, TAG, 'gnx_calendar_map unreadable, resetting');
+      return [];
+    }
     for (const l of parsed) {
       if (!l.scheduleId) {
         l.scheduleId = '';
@@ -89,21 +96,43 @@ export class CalendarSyncReport {
 
 export class CalendarSync {
   private static syncing: boolean = false;
+  // PR #18 复审 P2：执行中再次触发不丢弃，标记后在本轮结束用最新数据补跑一轮
+  private static pendingResync: boolean = false;
 
   // 该日程是否应下发系统日历（正式且未取消、有日期）
   static isSyncable(s: Schedule): boolean {
     return s.status !== 'cancelled' && s.status !== 'proposed' && s.date !== '';
   }
 
-  // 单向幂等同步：以 GNX 列表为权威，把差异写进系统日历
+  // 单向幂等同步（外层）：并发触发 → 标记待补跑；本轮结束后用最新 ScheduleStore 数据补跑
   static async syncAll(schedules: Schedule[], bridge: CalendarBridge | null = null): Promise<CalendarSyncReport> {
-    const report: CalendarSyncReport = new CalendarSyncReport();
     if (CalendarSync.syncing) {
-      report.skippedReason = 'busy';
-      return report;
+      CalendarSync.pendingResync = true;
+      const busy: CalendarSyncReport = new CalendarSyncReport();
+      busy.skippedReason = 'busy';
+      return busy;
     }
     CalendarSync.syncing = true;
+    let report: CalendarSyncReport = new CalendarSyncReport();
+    let source: Schedule[] = schedules;
     try {
+      report = await CalendarSync.syncOnce(source, bridge);
+      // 单轮补跑（pendingResync 在补跑开始时清空，死循环不可能发生）
+      if (CalendarSync.pendingResync) {
+        CalendarSync.pendingResync = false;
+        source = ScheduleStore.load();
+        report = await CalendarSync.syncOnce(source, bridge);
+      }
+    } finally {
+      CalendarSync.syncing = false;
+    }
+    return report;
+  }
+
+  // 单轮同步实现
+  private static async syncOnce(schedules: Schedule[], bridge: CalendarBridge | null = null): Promise<CalendarSyncReport> {
+    const report: CalendarSyncReport = new CalendarSyncReport();
+    {
       const b: CalendarBridge = bridge !== null ? bridge : activeCalendarBridge();
       let authorized: boolean = false;
       try {
@@ -131,6 +160,33 @@ export class CalendarSync {
         byId.set(l.scheduleId, l);
       }
       const liveIds: Set<string> = new Set<string>();
+
+      // PR #18 复审 P1：同 revision 也需确认系统事件仍存在（外部删除后可自动重建）。
+      // 批量校验仅限专属账户；null = 无法确认（临时异常）→ 本轮不重建，避免重复。
+      const checkIds: number[] = [];
+      for (const s of schedules) {
+        if (CalendarSync.isSyncable(s)) {
+          const l: CalendarLink | undefined = byId.get(s.id);
+          if (l !== undefined && l.eventId >= 0 && l.revision === s.revision) {
+            checkIds.push(l.eventId);
+          }
+        }
+      }
+      let missingEventIds: Set<number> = new Set<number>();
+      if (checkIds.length > 0) {
+        const existing: number[] | null = await b.existingEventIds(checkIds);
+        if (existing !== null) {
+          const alive: Set<number> = new Set<number>();
+          for (const id of existing) {
+            alive.add(id);
+          }
+          for (const id of checkIds) {
+            if (!alive.has(id)) {
+              missingEventIds.add(id);
+            }
+          }
+        }
+      }
 
       for (const s of schedules) {
         if (CalendarSync.isSyncable(s)) {
@@ -162,8 +218,18 @@ export class CalendarSync {
                 report.skipped++;
               }
             }
+          } else if (missingEventIds.has(link.eventId)) {
+            // 同版本但系统事件已被外部删除 → 重建并改绑（不依赖 GNX 改版）
+            const newId: number = await b.addEvent(s);
+            if (newId >= 0) {
+              link.eventId = newId;
+              link.updatedAt = new Date().toISOString();
+              report.recreated++;
+            } else {
+              report.skipped++;
+            }
           } else {
-            report.skipped++; // 版本未变：幂等跳过
+            report.skipped++; // 版本未变且事件仍在：幂等跳过
           }
         } else {
           // 已取消 / 提案 / 无日期：若曾同步则移除系统事件并解绑
@@ -198,8 +264,6 @@ export class CalendarSync {
       }
       CalendarLinkStore.save(keep);
       return report;
-    } finally {
-      CalendarSync.syncing = false;
     }
   }
 

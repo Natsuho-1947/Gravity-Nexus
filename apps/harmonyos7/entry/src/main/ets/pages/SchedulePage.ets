@@ -2334,6 +2334,8 @@ export struct SchedulePage {
     CalendarSync.requestThenSync(ScheduleStore.load()).then((r: CalendarSyncReport) => {
       if (r.skippedReason === 'unauthorized') {
         this.calendarMsg = '未授予日历权限，GNX 日程功能不受影响';
+      } else if (r.skippedReason === 'busy') {
+        this.calendarMsg = '同步进行中，完成后会自动补同步一轮';
       } else if (r.skippedReason === 'unavailable') {
         this.calendarMsg = '系统日历不可用，已跳过同步';
       } else {

@@ -62,6 +62,7 @@ import { Project, ProjectStore, isSchedule, ReconcileResult } from './Project';
 import { Schedule, ScheduleStore, PersonRef } from './Schedule';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
+import { CalendarSyncNotify } from './CalendarSyncNotify';
 
 const DOMAIN = 0x0000;
 const TAG = 'GNX';
@@ -1011,6 +1012,8 @@ export function resolveScheduleConflictKeepLocal(entityId: string): void {
   SyncStore.removeRejectedEntriesFor('schedule', entityId);
   SyncStore.removeConflict('schedule', entityId);
   ProjectStore.drainOutbox();
+  // PR #18 复审 P1：保留本地后版本抬升，同样刷新系统日历映射
+  CalendarSyncNotify.scheduleChanged();
 }
 
 // 四选一：采用远端。远端 schedule 记录在世（A）→ 采纳内容（副本在则覆盖字段、
@@ -1064,6 +1067,8 @@ export function resolveScheduleConflictTakeRemote(entityId: string): void {
   // PR #14 P1-3：采纳远端后补跑日程超时巡检——远端带来的 planned+已过日期
   // 组合当场记 overdue 事件，不等下次启动/回前台
   ScheduleStore.checkOverdue();
+  // PR #18 复审 P1：冲突裁决后的正式日程变化同步到系统日历（提案/墓碑不在此列）
+  CalendarSyncNotify.scheduleChanged();
 }
 
 // ============================================================================

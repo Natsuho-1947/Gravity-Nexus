@@ -8,7 +8,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { Schedule, ScheduleStore } from '../../../main/ets/model/Schedule';
 import { CalendarSync, CalendarLinkStore, CalendarLink, CalendarSyncReport, CALENDAR_MAP_KEY } from '../../../main/ets/model/CalendarSync';
-import { CalendarBridge } from '../../../main/ets/model/SystemCalendar';
+import { CalendarBridge, scheduleStartMillis, scheduleEndMillis } from '../../../main/ets/model/SystemCalendar';
 import { CalendarSyncNotify } from '../../../main/ets/model/CalendarSyncNotify';
 
 // 内存版系统日历：记录调用次数与事件内容，模拟外部删除
@@ -57,6 +57,22 @@ class MockCalendarBridge implements CalendarBridge {
     this.deleteCalls++;
     this.events.delete(eventId);
     return true;
+  }
+
+  // null 模拟"无法确认"（临时异常），调用方不得据此重建
+  failExistenceCheck: boolean = false;
+
+  async existingEventIds(ids: number[]): Promise<number[] | null> {
+    if (this.failExistenceCheck) {
+      return null;
+    }
+    const out: number[] = [];
+    for (const id of ids) {
+      if (this.events.has(id) && this.removedExternally.indexOf(id) < 0) {
+        out.push(id);
+      }
+    }
+    return out;
   }
 }
 
@@ -176,6 +192,70 @@ export default function calendarSyncTest() {
       expect(report.removed).assertEqual(1);
       expect(bridge.deleteCalls).assertEqual(1);
       expect(CalendarLinkStore.load().length).assertEqual(0);
+    });
+
+    it('recreatesExternallyDeletedEventWithoutRevisionChange', 0, async () => {
+      // PR #18 复审 P1：同 revision（GNX 未改）下外部删除系统事件 → 自动重建，不靠改版本
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-cal-10', '外部删除同版本');
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-cal-10');
+      expect(link !== null).assertTrue();
+      if (link !== null) {
+        bridge.events.delete(link.eventId); // 模拟用户在系统日历中删除（revision 不变）
+        const before: number = link.eventId;
+        const report: CalendarSyncReport = await CalendarSync.syncAll([s], bridge);
+        expect(report.recreated).assertEqual(1);
+        const after: CalendarLink | null = CalendarLinkStore.linkFor('s-cal-10');
+        expect(after !== null && after.eventId !== before).assertTrue();
+        expect(bridge.addCalls).assertEqual(2);
+      }
+      expect(s.revision).assertEqual(1); // GNX 版本未变
+    });
+
+    it('doesNotRecreateWhenExistenceCheckFails', 0, async () => {
+      // 存在性校验异常（无法确认）→ 本轮不重建，避免重复事件
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-cal-11', '校验失败');
+      await CalendarSync.syncAll([s], bridge);
+      bridge.failExistenceCheck = true;
+      bridge.events.clear(); // 系统里已无事件，但无法确认
+      const report: CalendarSyncReport = await CalendarSync.syncAll([s], bridge);
+      expect(report.recreated).assertEqual(0);
+      expect(bridge.addCalls).assertEqual(1);
+    });
+
+    it('fallsBackSafelyForInvalidTimes', 0, () => {
+      // PR #18 复审 P2：残缺时间串 / 非法日期不得产出 NaN
+      const bad: Schedule = new Schedule('s-cal-12', '残缺时间', '', '#007AFF', '2030-06-01', false);
+      bad.startTime = '';
+      bad.endTime = 'xx:yy';
+      const start: number = scheduleStartMillis(bad);
+      const end: number = scheduleEndMillis(bad);
+      expect(Number.isFinite(start)).assertTrue();
+      expect(Number.isFinite(end)).assertTrue();
+      expect(start > 0).assertTrue();
+      expect(end > start).assertTrue();
+      const badDate: Schedule = new Schedule('s-cal-13', '非法日期', '', '#007AFF', '2030-02-31', true);
+      expect(scheduleStartMillis(badDate)).assertEqual(-1);
+      expect(scheduleEndMillis(badDate)).assertEqual(-1);
+    });
+
+    it('marksPendingResyncWhenBusy', 0, async () => {
+      // 并发触发：进行中再次调用不阻塞、标记补跑（返回 busy）
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-cal-14', '并发');
+      // 补跑轮次会从 ScheduleStore 取最新数据，先落库保证测试语义与生产一致
+      ScheduleStore.save([s]);
+      const first: Promise<CalendarSyncReport> = CalendarSync.syncAll(ScheduleStore.load(), bridge);
+      const second: CalendarSyncReport = await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+      expect(second.skippedReason).assertEqual('busy');
+      await first;
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-cal-14');
+      expect(link !== null).assertTrue();
     });
 
     it('skipsAllWhenCalendarUnavailable', 0, async () => {

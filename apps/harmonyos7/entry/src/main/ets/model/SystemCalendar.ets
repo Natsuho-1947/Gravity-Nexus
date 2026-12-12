@@ -14,7 +14,7 @@ import { calendarManager } from '@kit.CalendarKit';
 import { abilityAccessCtrl, bundleManager, Context, PermissionRequestResult } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { Schedule } from './Schedule';
+import { Schedule, isValidDateString } from './Schedule';
 
 const DOMAIN = 0x0000;
 const TAG = 'GNX';
@@ -37,6 +37,9 @@ export interface CalendarBridge {
   updateEvent(eventId: number, s: Schedule): Promise<boolean>;
   // 删除事件（事件已不存在也视为成功）
   deleteEvent(eventId: number): Promise<boolean>;
+  // PR #18 复审 P1：批量校验事件是否仍存在（仅限专属账户）。
+  // 返回存在的 id 列表；null = 无法确认（临时异常，调用方不得据此重建以免重复）。
+  existingEventIds(ids: number[]): Promise<number[] | null>;
 }
 
 // ohosTest 注入钩子：非 null 时优先使用（生产恒 null，走真实系统日历）
@@ -51,29 +54,49 @@ export function activeCalendarBridge(): CalendarBridge {
   return RealCalendarBridge.getInstance();
 }
 
-// 'YYYY-MM-DD' + 'HH:mm' → 13 位时间戳（本地时区）
+// PR #18 复审 P2：日期/时间合法性判定——残缺远端记录不得产出 NaN 时间戳
+function isValidHHmm(v: string): boolean {
+  return /^\d{2}:\d{2}$/.test(v);
+}
+
+// 'YYYY-MM-DD' + 'HH:mm' → 13 位时间戳（本地时区）。
+// 日期非法返回 -1；定时日程时间缺失/非法时按当天全天兜底（00:00），保证不传 NaN。
 export function scheduleStartMillis(s: Schedule): number {
+  if (!isValidDateString(s.date)) {
+    return -1;
+  }
   const parts: string[] = s.date.split('-');
   const y: number = Number(parts[0]);
   const mo: number = Number(parts[1]) - 1;
   const d: number = Number(parts[2]);
+  let millis: number = -1;
   if (s.isAllDay) {
-    return new Date(y, mo, d, 0, 0, 0).getTime();
+    millis = new Date(y, mo, d, 0, 0, 0).getTime();
+  } else {
+    const valid: boolean = isValidHHmm(s.startTime);
+    const st: string[] = valid ? s.startTime.split(':') : ['0', '0'];
+    millis = new Date(y, mo, d, Number(st[0]), Number(st[1]), 0).getTime();
   }
-  const st: string[] = s.startTime.split(':');
-  return new Date(y, mo, d, Number(st[0]), Number(st[1]), 0).getTime();
+  return Number.isFinite(millis) ? millis : -1;
 }
 
 export function scheduleEndMillis(s: Schedule): number {
+  if (!isValidDateString(s.date)) {
+    return -1;
+  }
   const parts: string[] = s.date.split('-');
   const y: number = Number(parts[0]);
   const mo: number = Number(parts[1]) - 1;
   const d: number = Number(parts[2]);
+  let millis: number = -1;
   if (s.isAllDay) {
-    return new Date(y, mo, d, 23, 59, 59).getTime();
+    millis = new Date(y, mo, d, 23, 59, 59).getTime();
+  } else {
+    const valid: boolean = isValidHHmm(s.endTime);
+    const et: string[] = valid ? s.endTime.split(':') : ['23', '59'];
+    millis = new Date(y, mo, d, Number(et[0]), Number(et[1]), 0).getTime();
   }
-  const et: string[] = s.endTime.split(':');
-  return new Date(y, mo, d, Number(et[0]), Number(et[1]), 0).getTime();
+  return Number.isFinite(millis) ? millis : -1;
 }
 
 // 真实实现：@kit.CalendarKit（@ohos.calendarManager）封装。
@@ -181,13 +204,19 @@ export class RealCalendarBridge implements CalendarBridge {
     }
   }
 
-  private buildEvent(s: Schedule): calendarManager.Event {
+  private buildEvent(s: Schedule): calendarManager.Event | null {
+    const start: number = scheduleStartMillis(s);
+    const end: number = scheduleEndMillis(s);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < 0 || end < start) {
+      hilog.warn(DOMAIN, TAG, 'skip invalid schedule time: %{public}s (%{public}s)', s.id, s.date);
+      return null;
+    }
     const event: calendarManager.Event = {
       type: calendarManager.EventType.NORMAL,
       title: s.name,
       description: s.desc,
-      startTime: scheduleStartMillis(s),
-      endTime: scheduleEndMillis(s),
+      startTime: start,
+      endTime: end,
       isAllDay: s.isAllDay,
       // 专属标识：便于人工核对来源，不作为去重依据（去重靠映射表）
       identifier: 'gnx:' + s.id
@@ -199,8 +228,12 @@ export class RealCalendarBridge implements CalendarBridge {
     if (this.calendar === null && !(await this.ensureCalendar())) {
       return -1;
     }
+    const event: calendarManager.Event | null = this.buildEvent(s);
+    if (event === null) {
+      return -1;
+    }
     try {
-      const id: number = await this.calendar!.addEvent(this.buildEvent(s));
+      const id: number = await this.calendar!.addEvent(event);
       return id;
     } catch (err) {
       const e: BusinessError = err as BusinessError;
@@ -213,15 +246,44 @@ export class RealCalendarBridge implements CalendarBridge {
     if (this.calendar === null && !(await this.ensureCalendar())) {
       return false;
     }
+    const built: calendarManager.Event | null = this.buildEvent(s);
+    if (built === null) {
+      return true; // 时间非法：本次跳过更新，不是"事件缺失"，不触发重建
+    }
     try {
-      const event: calendarManager.Event = this.buildEvent(s);
-      event.id = eventId;
-      await this.calendar!.updateEvent(event);
+      built.id = eventId;
+      await this.calendar!.updateEvent(built);
       return true;
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'updateEvent failed (treat as externally deleted): %{public}s', e.message);
       return false;
+    }
+  }
+
+  // PR #18 复审 P1：批量存在性校验（限本账户实例）。
+  // null 表示无法确认（调用方不得据此重建，避免重复事件）。
+  async existingEventIds(ids: number[]): Promise<number[] | null> {
+    if (ids.length === 0) {
+      return [];
+    }
+    if (this.calendar === null && !(await this.ensureCalendar())) {
+      return null;
+    }
+    try {
+      const events: calendarManager.Event[] =
+        await this.calendar!.getEvents(calendarManager.EventFilter.filterById(ids), ['id']);
+      const out: number[] = [];
+      for (const e of events) {
+        if (typeof e.id === 'number') {
+          out.push(e.id);
+        }
+      }
+      return out;
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'existingEventIds failed (unknown state): %{public}s', e.message);
+      return null;
     }
   }
 
