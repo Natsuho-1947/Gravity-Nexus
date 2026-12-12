@@ -1,8 +1,10 @@
+import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
 import { CalendarSync, CalendarSyncReport } from '../model/CalendarSync';
+import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../model/UnifiedTasks';
@@ -32,9 +34,12 @@ export struct SchedulePage {
   @State proposalDraftName: string = '';
   @State proposalDraftDesc: string = '';
   @State proposalDraftDate: string = '';
+  @State proposalDraftLocation: string = ''; // PR #19：提案草稿地点
+  @State mapMsg: string = ''; // PR #19：地图跳转降级提示
   // 新建表单（v8 §3 完整字段）
   @State newName: string = '';
   @State newDesc: string = '';
+  @State newLocation: string = ''; // PR #19：新建表单地点
   @State newColor: string = '#B8860B';
   @State newDate: string = '';
   @State newIsAllDay: boolean = true;
@@ -864,6 +869,7 @@ export struct SchedulePage {
   private resetForm(): void {
     this.newName = '';
     this.newDesc = '';
+    this.newLocation = '';
     this.newColor = '#B8860B';
     this.newDate = '';
     this.newIsAllDay = true;
@@ -899,6 +905,7 @@ export struct SchedulePage {
       this.newColor, this.newDate, this.newIsAllDay);
     s.startTime = probe.startTime;
     s.endTime = probe.endTime;
+    s.location = this.newLocation.trim();
     s.projectId = this.newProjectId;
     s.attendees = this.newAttendees;
     s.cc = this.newCc;
@@ -1410,6 +1417,20 @@ export struct SchedulePage {
           Text(this.dateLine(s) + (this.personsSummary(s) !== '' ? ' · ' + this.personsSummary(s) : ''))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
+          if (s.location !== '') {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.map'))
+                .fontSize(10)
+                .fontColor([$r('app.color.gnx_accent')])
+              Text(s.location)
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_accent'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .onClick(() => this.openMap(s.location))
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -1530,6 +1551,35 @@ export struct SchedulePage {
         .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
           t.desc = v;
         }))
+
+      // PR #19：地点编辑 + 地图跳转（地点为空时仍可编辑，交通入口在地点非空时出现）
+      Row({ space: 8 }) {
+        TextInput({ text: s.location, placeholder: '地点（可选）' })
+          .fontSize(13)
+          .height(38)
+          .padding({ left: 12, right: 12 })
+          .fontColor($r('app.color.gnx_text_primary'))
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .borderRadius(10)
+          .layoutWeight(1)
+          .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
+            t.location = v;
+          }))
+        if (s.location !== '') {
+          Row() {
+            Text('地图查看')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.openMap(s.location))
+        }
+      }
+      .width('100%')
 
       // 日期：单自然日
       Row({ space: 10 }) {
@@ -1811,7 +1861,7 @@ export struct SchedulePage {
   }
 
   @Builder
-  proposalCard(prop: Schedule) {
+  proposalCard(item: Schedule) {
     GlassCard() {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
@@ -1821,34 +1871,48 @@ export struct SchedulePage {
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          Text(prop.name === '' ? '（未命名日程）' : prop.name)
+          Text(item.name === '' ? '（未命名日程）' : item.name)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.gnx_text_primary'))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text('v' + prop.revision)
+          Text('v' + item.revision)
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
         .width('100%')
 
-        if (this.proposalEditId === prop.id) {
-          this.proposalEditForm(prop)
+        if (this.proposalEditId === item.id) {
+          this.proposalEditForm(item)
         } else {
-          if (prop.desc !== '') {
-            Text(prop.desc)
+          if (item.desc !== '') {
+            Text(item.desc)
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
               .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(this.dateLine(prop))
+          Text(this.dateLine(item))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
             .width('100%')
+          if (item.location !== '') {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.map'))
+                .fontSize(10)
+                .fontColor([$r('app.color.gnx_accent')])
+              Text(item.location)
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_accent'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .onClick(() => this.openMap(item.location))
+          }
           Row({ space: 8 }) {
             Row() {
               Text('编辑')
@@ -1860,7 +1924,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.beginProposalEdit(prop))
+            .onClick(() => this.beginProposalEdit(item))
             Blank()
             Row() {
               Text('拒绝')
@@ -1872,7 +1936,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.rejectProposal(prop.id))
+            .onClick(() => this.rejectProposal(item.id))
             Row() {
               Text('批准并加入日程')
                 .fontSize(11)
@@ -1884,7 +1948,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.approveProposal(prop))
+            .onClick(() => this.approveProposal(item))
           }
           .width('100%')
         }
@@ -1914,6 +1978,12 @@ export struct SchedulePage {
         .height(34)
         .onChange((v: string) => {
           this.proposalDraftDesc = v;
+        })
+      TextInput({ text: this.proposalDraftLocation, placeholder: '地点（可选）' })
+        .fontSize(13)
+        .height(34)
+        .onChange((v: string) => {
+          this.proposalDraftLocation = v;
         })
       Row({ space: 8 }) {
         Row() {
@@ -2326,6 +2396,18 @@ export struct SchedulePage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // ---------- PR #19：地点地图跳转 ----------
+
+  private openMap(location: string): void {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    MapLauncher.open(location, ctx).then((r: MapLaunchResult) => {
+      this.mapMsg = MapLauncher.messageOf(r);
+      if (r.ok) {
+        this.mapMsg = '';
+      }
+    });
+  }
+
   // ---------- PR #18：系统日历单向同步 ----------
 
   // 用户主动开启：请求日历权限 → 以 GNX 正式日程为权威同步到专属账户
@@ -2352,6 +2434,7 @@ export struct SchedulePage {
     this.proposalDraftName = p.name;
     this.proposalDraftDesc = p.desc;
     this.proposalDraftDate = p.date;
+    this.proposalDraftLocation = p.location;
     this.proposalError = '';
   }
 
@@ -2382,6 +2465,7 @@ export struct SchedulePage {
       p.name = name;
       p.desc = desc;
       p.date = date;
+      p.location = this.proposalDraftLocation.trim();
     });
     this.proposalError = '';
     this.proposalEditId = '';
@@ -2396,6 +2480,7 @@ export struct SchedulePage {
       target.name = this.proposalDraftName.trim();
       target.desc = this.proposalDraftDesc;
       target.date = this.proposalDraftDate.trim();
+      target.location = this.proposalDraftLocation.trim();
     }
     const error: string = ScheduleStore.approveProposal(target, 'user');
     if (error !== '') {
@@ -2443,6 +2528,15 @@ export struct SchedulePage {
           .borderRadius(10)
           .onChange((v: string) => {
             this.newDesc = v;
+          })
+
+        TextInput({ placeholder: '地点（可选，支持一键打开地图）', text: this.newLocation })
+          .fontSize(13)
+          .height(38)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .borderRadius(10)
+          .onChange((v: string) => {
+            this.newLocation = v;
           })
 
         Text('颜色')
@@ -2888,6 +2982,13 @@ export struct SchedulePage {
       }
       .width('100%')
       .margin({ top: 28, bottom: 8 })
+
+      if (this.mapMsg !== '') {
+        Text(this.mapMsg)
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+      }
 
       if (this.calendarMsg !== '') {
         Text(this.calendarMsg)

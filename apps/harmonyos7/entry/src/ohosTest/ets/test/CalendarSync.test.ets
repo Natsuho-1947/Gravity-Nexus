@@ -258,6 +258,30 @@ export default function calendarSyncTest() {
       expect(link !== null).assertTrue();
     });
 
+    it('passesLocationToCalendarEventAndToleratesEmpty', 0, async () => {
+      // PR #19：地点随事件下发；空地点不报错
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const withLoc: Schedule = makeSchedule('s-loc-1', '带地点');
+      withLoc.location = '望京 SOHO';
+      const noLoc: Schedule = makeSchedule('s-loc-2', '无地点');
+      noLoc.location = '';
+      const report: CalendarSyncReport = await CalendarSync.syncAll([withLoc, noLoc], bridge);
+      expect(report.added).assertEqual(2);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-loc-1');
+      expect(link !== null).assertTrue();
+      if (link !== null) {
+        const stored: Schedule | undefined = bridge.events.get(link.eventId);
+        expect(stored !== undefined && stored.location === '望京 SOHO').assertTrue();
+      }
+      const link2: CalendarLink | null = CalendarLinkStore.linkFor('s-loc-2');
+      expect(link2 !== null).assertTrue();
+      if (link2 !== null) {
+        const stored2: Schedule | undefined = bridge.events.get(link2.eventId);
+        expect(stored2 !== undefined && stored2.location === '').assertTrue();
+      }
+    });
+
     it('skipsAllWhenCalendarUnavailable', 0, async () => {
       // 系统能力不可用（如设备不支持/账户创建失败）→ 跳过，不崩溃
       resetCalendarState();

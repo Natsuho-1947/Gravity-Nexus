@@ -42,6 +42,9 @@ function scheduleDiffFields(before: Schedule, after: Schedule): string[] {
   if (before.desc !== after.desc) {
     out.push('desc');
   }
+  if (before.location !== after.location) {
+    out.push('location');
+  }
   if (before.color !== after.color) {
     out.push('color');
   }

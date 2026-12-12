@@ -221,6 +221,10 @@ export class RealCalendarBridge implements CalendarBridge {
       // 专属标识：便于人工核对来源，不作为去重依据（去重靠映射表）
       identifier: 'gnx:' + s.id
     };
+    // PR #19：地点非空时写入系统事件地点（location.location）
+    if (s.location !== '') {
+      event.location = { location: s.location };
+    }
     return event;
   }
 
@@ -234,6 +238,7 @@ export class RealCalendarBridge implements CalendarBridge {
     }
     try {
       const id: number = await this.calendar!.addEvent(event);
+      hilog.info(DOMAIN, TAG, 'calendar addEvent id=%{public}d location=%{public}s', id, s.location);
       return id;
     } catch (err) {
       const e: BusinessError = err as BusinessError;
@@ -253,6 +258,7 @@ export class RealCalendarBridge implements CalendarBridge {
     try {
       built.id = eventId;
       await this.calendar!.updateEvent(built);
+      hilog.info(DOMAIN, TAG, 'calendar updateEvent id=%{public}d location=%{public}s', eventId, s.location);
       return true;
     } catch (err) {
       const e: BusinessError = err as BusinessError;

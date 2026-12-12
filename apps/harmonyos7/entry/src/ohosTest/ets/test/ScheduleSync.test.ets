@@ -782,6 +782,67 @@ export default function scheduleSyncTest() {
     });
   });
 
+  // ---- PR #19：地点字段 ----
+  describe('GnxScheduleLocationTest', () => {
+    it('locationMissingDefaultsToEmptyString', 0, () => {
+      // 旧记录无 location 字段 → load 兜底空串
+      resetScheduleSyncState();
+      AppStorage.setOrCreate<string>('gnx_schedules',
+        '[{"id":"s-loc-old","name":"旧日程","date":"2030-06-01","isAllDay":true,"status":"planned","revision":1}]');
+      const s: Schedule | null = ScheduleStore.scheduleById('s-loc-old');
+      expect(s !== null).assertTrue();
+      if (s !== null) {
+        expect(s.location).assertEqual('');
+      }
+    });
+
+    it('editingLocationBumpsRevisionAndAuditsField', 0, () => {
+      // 编辑地点 → revision+1、changedFields 含 'location'、Outbox 有新版本
+      resetScheduleSyncState();
+      const s: Schedule = new Schedule('s-loc-edit', '改地点', '', '#007AFF', futureDate(), true);
+      ScheduleStore.save([s]);
+      ScheduleStore.updateOne('s-loc-edit', 'user', (t: Schedule) => {
+        t.location = '外滩';
+      });
+      const after: Schedule | null = ScheduleStore.scheduleById('s-loc-edit');
+      expect(after !== null).assertTrue();
+      if (after !== null) {
+        expect(after.location).assertEqual('外滩');
+        expect(after.revision).assertEqual(2);
+      }
+      const ev: ActivityEvent | null = lastAct('update', 'schedule', 's-loc-edit');
+      expect(ev !== null).assertTrue();
+      if (ev !== null) {
+        expect(ev.changedFields.indexOf('location') >= 0).assertTrue();
+      }
+    });
+
+    it('proposalLocationSurvivesEditAndApproval', 0, () => {
+      // Agent 提案带地点 → 草稿改地点 → 批准后正式日程保留最新地点
+      resetScheduleSyncState();
+      const p: Schedule = new Schedule('s-loc-prop', '提案', '', '#007AFF', futureDate(), true);
+      p.status = 'proposed';
+      p.revision = 2;
+      p.location = '陆家嘴';
+      ScheduleProposalStore.upsert(p);
+      ScheduleProposalStore.update('s-loc-prop', (t: Schedule) => {
+        t.location = '静安寺';
+      });
+      const draft: Schedule | null = ScheduleProposalStore.proposalById('s-loc-prop');
+      expect(draft !== null).assertTrue();
+      if (draft !== null) {
+        const err: string = ScheduleStore.approveProposal(draft, 'user');
+        expect(err).assertEqual('');
+      }
+      const live: Schedule | null = ScheduleStore.scheduleById('s-loc-prop');
+      expect(live !== null).assertTrue();
+      if (live !== null) {
+        expect(live.location).assertEqual('静安寺');
+        expect(live.status).assertEqual('planned');
+      }
+    });
+  });
+
   // ---- P2-2：数据变更 tick ----
   describe('GnxDataTickTest', () => {
     it('writeOpsBumpDataTick', 0, () => {
