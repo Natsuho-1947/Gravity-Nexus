@@ -6,8 +6,6 @@ import { RemoteTaskRecord } from '../net/AgentClient';
 
 @Component
 export struct ProjectsPage {
-  // 页面形态：'project' = 项目页（跨天项目），'schedule' = 日程页（单日日程，起止同日）
-  @Prop mode: string = 'project';
   @State projects: Project[] = [];
   @State contacts: Contact[] = [];
   @State showForm: boolean = false;
@@ -37,13 +35,9 @@ export struct ProjectsPage {
     this.projects = ProjectStore.load();
   }
 
-  private isScheduleMode(): boolean {
-    return this.mode === 'schedule';
-  }
-
-  // 当前页形态下的条目归属：日程页收单日日程，项目页收其余（跨天/无日期）
+  // 条目归属：项目页收跨天/无日期项目（单日日程由日程页负责）
   private typeMatches(p: Project): boolean {
-    return this.isScheduleMode() ? isSchedule(p) : !isSchedule(p);
+    return !isSchedule(p);
   }
 
   // Issue #4：超时判断——与首页超时卡同口径（endDate 非空且早于今天，未完成才标记）
@@ -219,11 +213,7 @@ export struct ProjectsPage {
       onDateAccept: (value: Date) => {
         const s: string = formatDate(value);
         this.mutateProject(p.id, (t: Project) => {
-          if (this.isScheduleMode()) {
-            // 日程页改期：起止同日，保持单日属性
-            t.startDate = s;
-            t.endDate = s;
-          } else if (isStart) {
+          if (isStart) {
             t.startDate = s;
             if (t.endDate < s) {
               t.endDate = s;
@@ -357,7 +347,7 @@ export struct ProjectsPage {
   private confirmRestoreOverdue(p: Project): void {
     const today: string = formatDate(new Date());
     this.getUIContext().showAlertDialog({
-      title: '恢复' + (this.isScheduleMode() ? '日程' : '项目'),
+      title: '恢复项目',
       message: '将「' + p.name + '」的截止日期从 ' + p.endDate + ' 顺延至今天（' + today +
         '），恢复到主列表后即可编辑。是否继续？',
       autoCancel: true,
@@ -380,15 +370,9 @@ export struct ProjectsPage {
   private restoreOverdue(id: string): void {
     const today: string = formatDate(new Date());
     this.mutateProject(id, (t: Project) => {
-      if (this.isScheduleMode()) {
-        // 日程形态：起止同日，整体顺延
+      t.endDate = today;
+      if (t.startDate > today) {
         t.startDate = today;
-        t.endDate = today;
-      } else {
-        t.endDate = today;
-        if (t.startDate > today) {
-          t.startDate = today;
-        }
       }
     });
     this.sectionDetailId = '';
@@ -476,7 +460,7 @@ export struct ProjectsPage {
     this.getUIContext().showAlertDialog({
       title: '清除超时',
       message: '确定删除全部 ' + this.overdueProjects().length + ' 个' +
-        (this.isScheduleMode() ? '超时日程' : '超时项目') + '吗？删除后不可恢复。',
+        ('超时项目') + '吗？删除后不可恢复。',
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
@@ -511,7 +495,7 @@ export struct ProjectsPage {
       return;
     }
     // 日程 = 单日：起止同日；项目 = 跨天：需显式结束日
-    const end: string = this.isScheduleMode() ? this.newStart : this.newEnd;
+    const end: string = this.newEnd;
     if (end === '' || end < this.newStart) {
       return;
     }
@@ -615,7 +599,7 @@ export struct ProjectsPage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Text(this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
+              Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
                 .fontSize(10)
                 .fontColor($r('app.color.gnx_text_tertiary'))
               Text('超时 ' + this.overdueDays(p) + ' 天')
@@ -780,8 +764,8 @@ export struct ProjectsPage {
         .width('100%')
       this.detailField('状态', this.statusLabelOf(p) + (!p.done && this.isOverdue(p) ?
         '（超时 ' + this.overdueDays(p) + ' 天）' : ''))
-      this.detailField(this.isScheduleMode() ? '日期' : '起止日期',
-        this.isScheduleMode() ? p.startDate : p.startDate + ' 至 ' + p.endDate)
+      this.detailField('起止日期',
+        p.startDate + ' 至 ' + p.endDate)
       this.detailField('备注', p.desc)
       this.detailField('抄送', ccLabel(p))
       this.detailField('已发送', ccSentLabel(p))
@@ -946,7 +930,7 @@ export struct ProjectsPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text((this.isScheduleMode() ? formatShort(p.startDate) : formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
+          Text((formatShort(p.startDate) + ' – ' + formatShort(p.endDate))
             + (p.cc.length > 0 ? ' · 抄送：' + ccLabel(p)
               : (p.ccSent.length > 0 ? ' · 已抄送：' + ccSentLabel(p) : '')))
             .fontSize(11)
@@ -1085,22 +1069,20 @@ export struct ProjectsPage {
         .borderRadius(16)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
         .onClick(() => this.pickProjectDate(p, true))
-        if (!this.isScheduleMode()) {
-          Text('至')
+        Text('至')
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+        Row() {
+          Text(formatShort(p.endDate))
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-          Row() {
-            Text(formatShort(p.endDate))
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_primary'))
-          }
-          .padding({ left: 12, right: 12 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickProjectDate(p, false))
+            .fontColor($r('app.color.gnx_text_primary'))
         }
+        .padding({ left: 12, right: 12 })
+        .height(32)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(16)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.pickProjectDate(p, false))
       }
       .width('100%')
 
@@ -1239,7 +1221,7 @@ export struct ProjectsPage {
           SymbolGlyph($r('sys.symbol.trash'))
             .fontSize(13)
             .fontColor([$r('app.color.gnx_text_tertiary')])
-          Text(this.isScheduleMode() ? '删除日程' : '删除项目')
+          Text('删除项目')
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
@@ -1476,13 +1458,13 @@ export struct ProjectsPage {
   addForm() {
     GlassCard() {
       Column({ space: 12 }) {
-        Text(this.isScheduleMode() ? '新建日程' : '新建项目')
+        Text('新建项目')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.gnx_text_primary'))
           .width('100%')
 
-        TextInput({ placeholder: this.isScheduleMode() ? '日程名称' : '项目名称', text: this.newName })
+        TextInput({ placeholder: '项目名称', text: this.newName })
           .fontSize(13)
           .height(38)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1530,7 +1512,7 @@ export struct ProjectsPage {
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_secondary'))
           Row() {
-            Text(this.newStart === '' ? (this.isScheduleMode() ? '选择日期' : '开始日期') : formatShort(this.newStart))
+            Text(this.newStart === '' ? '开始日期' : formatShort(this.newStart))
               .fontSize(12)
               .fontColor(this.newStart === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
           }
@@ -1540,22 +1522,20 @@ export struct ProjectsPage {
           .borderRadius(16)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .onClick(() => this.pickDate(true))
-          if (!this.isScheduleMode()) {
-            Text('至')
+          Text('至')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+          Row() {
+            Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-            Row() {
-              Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
-                .fontSize(12)
-                .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
-            }
-            .padding({ left: 12, right: 12 })
-            .height(32)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.pickDate(false))
+              .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
           }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.pickDate(false))
         }
         .width('100%')
 
@@ -1596,7 +1576,7 @@ export struct ProjectsPage {
   build() {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
-        Text(this.isScheduleMode() ? '日程' : '项目')
+        Text('项目')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.gnx_text_primary'))
@@ -1718,7 +1698,7 @@ export struct ProjectsPage {
 
       if (this.activeProjects().length === 0 && this.overdueProjects().length === 0 &&
         this.doneProjects().length === 0 && !this.showForm) {
-        Text(this.isScheduleMode() ? '暂无日程，点右上角 + 新建' : '暂无项目，点右上角 + 新建')
+        Text('暂无项目，点右上角 + 新建')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
           .margin({ top: 32 })
