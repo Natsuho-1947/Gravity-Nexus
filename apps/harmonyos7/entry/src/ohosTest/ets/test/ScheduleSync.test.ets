@@ -27,11 +27,14 @@
  */
 
 import { describe, it, expect } from '@ohos/hypium';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { Project, ProjectStore, formatDate, DrainSubmitHook, bumpDataTick } from '../../../main/ets/model/Project';
 import { Schedule, ScheduleStore, ScheduleProposalStore, ProposalDecision, PersonRef } from '../../../main/ets/model/Schedule';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from '../../../main/ets/model/Sync';
 import { OpsResponse, RemoteTaskRecord, TaskRegistryPayload } from '../../../main/ets/net/AgentClient';
 import { SyncCoordinator, DownSyncRegistryHook } from '../../../main/ets/model/SyncCoordinator';
+import { ReliableStore } from '../../../main/ets/model/ReliableStore';
 import { questUpdate, questMarkDone, questDelete, isStandaloneSchedule,
   resolveScheduleConflictTakeRemote, RemoteRegistryHook } from '../../../main/ets/model/UnifiedTasks';
 
@@ -676,6 +679,106 @@ export default function scheduleSyncTest() {
       await SyncCoordinator.downSync();
       expect(ScheduleProposalStore.proposalById('s-prop-6') === null).assertTrue();
       expect(SyncStore.conflictFor('schedule', 's-prop-6') === null).assertTrue();
+    });
+  });
+
+  // ---- PR #16 复审：持久化 / 状态流转 / 校验 ----
+  describe('GnxProposalReviewTest', () => {
+    it('proposalDraftAndDecisionSurviveColdStart', 0, () => {
+      // P1-1：提案与拒绝决策写入 ReliableStore 后，清空 AppStorage 重新加载完整恢复
+      resetScheduleSyncState();
+      const ctx: Context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      const path: string = ctx.filesDir + '/gnx_store_proposal_test.json';
+      try {
+        fs.unlinkSync(path);
+      } catch (err) {
+        // 首次运行文件不存在
+      }
+      ReliableStore.initForTest(path);
+      const keep: Schedule = new Schedule('s-prop-persist', '持久化提案', '', '#007AFF', futureDate(), true);
+      keep.status = 'proposed';
+      keep.revision = 2;
+      ScheduleProposalStore.upsert(keep);
+      const dead: Schedule = new Schedule('s-prop-dead', '被拒提案', '', '#007AFF', futureDate(), true);
+      dead.status = 'proposed';
+      dead.revision = 1;
+      ScheduleProposalStore.upsert(dead);
+      ScheduleStore.rejectProposal('s-prop-dead', 'user');
+      // 冷启动：AppStorage 清空后重新从文件加载
+      AppStorage.setOrCreate<string>('gnx_schedule_proposals', '');
+      AppStorage.setOrCreate<string>('gnx_schedule_proposal_decisions', '[]');
+      ReliableStore.initForTest(path);
+      expect(ScheduleProposalStore.proposalById('s-prop-persist') !== null).assertTrue();
+      expect(ScheduleProposalStore.proposalById('s-prop-dead') === null).assertTrue();
+      expect(ScheduleProposalStore.decisionFor('s-prop-dead') !== null).assertTrue();
+      ReliableStore.initForTest('');
+      try {
+        fs.unlinkSync(path);
+      } catch (err) {
+        // 清理失败不影响断言
+      }
+    });
+
+    it('liveRecordClearsStaleProposalForSameId', 0, async () => {
+      // P1-2①：他端批准/服务端非 proposed 状态下行 → 正式入库且清理同 ID 旧提案
+      resetScheduleSyncState();
+      resumeSync();
+      const stale: Schedule = new Schedule('s-prop-live', '旧提案', '', '#007AFF', futureDate(), true);
+      stale.status = 'proposed';
+      stale.revision = 2;
+      ScheduleProposalStore.upsert(stale);
+      DownSyncRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleFull('s-prop-live', '已批准日程', futureDate(), 'planned', 3, false)], 98));
+      };
+      await SyncCoordinator.downSync();
+      expect(ScheduleProposalStore.proposalById('s-prop-live') === null).assertTrue();
+      const live: Schedule | null = ScheduleStore.scheduleById('s-prop-live');
+      expect(live !== null).assertTrue();
+      if (live !== null) {
+        expect(live.name).assertEqual('已批准日程');
+      }
+    });
+
+    it('pendingDeleteOpPreventsProposalResurrection', 0, async () => {
+      // P1-2②：本机有待投递 delete op（批准后离线删除）→ 高版本 proposed 不复活
+      resetScheduleSyncState();
+      const live: Schedule = new Schedule('s-prop-del', '已删日程', '', '#007AFF', futureDate(), true);
+      live.revision = 2;
+      ScheduleStore.save([live]);
+      ScheduleStore.deleteOne('s-prop-del', 'user'); // suspended 状态：落 Outbox 但不投递
+      expect(SyncStore.hasOutboxFor('schedule', 's-prop-del')).assertTrue();
+      resumeSync();
+      DownSyncRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleFull('s-prop-del', '提案复活', futureDate(), 'proposed', 5, false)], 99));
+      };
+      await SyncCoordinator.downSync();
+      expect(ScheduleProposalStore.proposalById('s-prop-del') === null).assertTrue();
+      expect(ScheduleStore.scheduleById('s-prop-del') === null).assertTrue();
+    });
+
+    it('approveRejectsInvalidProposal', 0, () => {
+      // P2-1：非法时间 / 空名称 / 非法日期一律拒绝入库，且不污染入参对象
+      resetScheduleSyncState();
+      const badTime: Schedule = new Schedule('s-prop-bad-time', '非法时间', '', '#007AFF', futureDate(), false);
+      badTime.status = 'proposed';
+      badTime.revision = 1;
+      badTime.startTime = '10:00';
+      badTime.endTime = '09:00';
+      expect(ScheduleStore.approveProposal(badTime, 'user') !== '').assertTrue();
+      expect(ScheduleStore.scheduleById('s-prop-bad-time') === null).assertTrue();
+      expect(badTime.status).assertEqual('proposed');
+
+      const noName: Schedule = new Schedule('s-prop-no-name', '   ', '', '#007AFF', futureDate(), true);
+      noName.status = 'proposed';
+      noName.revision = 1;
+      expect(ScheduleStore.approveProposal(noName, 'user') !== '').assertTrue();
+      expect(ScheduleStore.scheduleById('s-prop-no-name') === null).assertTrue();
+
+      const badDate: Schedule = new Schedule('s-prop-bad-date', '非法日期', '', '#007AFF', '2030-02-31', true);
+      badDate.status = 'proposed';
+      badDate.revision = 1;
+      expect(ScheduleStore.approveProposal(badDate, 'user') !== '').assertTrue();
+      expect(ScheduleStore.scheduleById('s-prop-bad-date') === null).assertTrue();
     });
   });
 

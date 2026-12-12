@@ -82,6 +82,23 @@ export class Schedule {
 
 // Issue #7 v8 §6：时间合法性校验。返回 '' 表示合法；否则返回错误说明（保存前拒绝）。
 // 定时日程必须 startTime < endTime（'HH:mm' 零填充字符串的词典序即时间序），不支持跨午夜
+// PR #16 审查 P2-1：严格日期校验（YYYY-MM-DD 且为真实日历日），防非法串流入
+// parseDate 产生 Invalid Date / NaN
+export function isValidDateString(d: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    return false;
+  }
+  const parts: string[] = d.split('-');
+  const y: number = Number(parts[0]);
+  const m: number = Number(parts[1]);
+  const day: number = Number(parts[2]);
+  if (m < 1 || m > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const probe: Date = new Date(y, m - 1, day);
+  return probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === day;
+}
+
 export function validateTimes(s: Schedule): string {
   if (s.isAllDay) {
     if (s.startTime !== '' || s.endTime !== '') {
@@ -279,29 +296,46 @@ export class ScheduleStore {
   // /agent/tasks/ops 版本校验），newRev=baseRev+1；审计记 create；决策记录写入
   // 提案存储（approved），随后移除提案。已存在同 id 正式日程时跳过（幂等）。
   // 编辑过的提案草稿（名称/日期/时间等）随对象一并提交。
-  static approveProposal(p: Schedule, actor: string): void {
+  static approveProposal(p: Schedule, actor: string): string {
+    // PR #16 审查 P2-1：校验后再入库——名称非空、日期为真实 YYYY-MM-DD、
+    // 时间合法（validateTimes）。失败返回错误文案，调用方展示并放弃写入。
+    const name: string = p.name.trim();
+    if (name === '') {
+      return '提案名称为空，无法批准';
+    }
+    if (!isValidDateString(p.date)) {
+      return '日期格式须为 YYYY-MM-DD（真实日历日期）';
+    }
+    const timeError: string = validateTimes(p);
+    if (timeError !== '') {
+      return timeError;
+    }
     for (const s of ScheduleStore.load()) {
       if (s.id === p.id) {
         ScheduleProposalStore.remove(p.id);
-        return;
+        return '';
       }
     }
-    const baseRev: number = p.revision > 0 ? p.revision : 0;
-    p.status = 'planned';
-    p.revision = baseRev + 1;
-    p.origin = p.origin !== '' ? p.origin : 'agent';
-    p.lastModifiedBy = actor;
-    p.updatedAt = new Date().toISOString();
+    // 不原地改写传入对象（调用方可能持有列表元素/草稿引用）
+    const approved: Schedule = JSON.parse(JSON.stringify(p)) as Schedule;
+    const baseRev: number = approved.revision > 0 ? approved.revision : 0;
+    approved.name = name;
+    approved.status = 'planned';
+    approved.revision = baseRev + 1;
+    approved.origin = approved.origin !== '' ? approved.origin : 'agent';
+    approved.lastModifiedBy = actor;
+    approved.updatedAt = new Date().toISOString();
     const list: Schedule[] = ScheduleStore.load();
-    list.push(p);
+    list.push(approved);
     ReliableStore.setString(ScheduleStore.KEY, JSON.stringify(list));
-    ScheduleStore.enqueueOp(p, 'upsert', baseRev, p.revision, actor);
-    ScheduleStore.recordEvent(actor, 'create', p, []);
-    ScheduleProposalStore.recordDecision(p.id, 'approved', baseRev);
-    ScheduleProposalStore.remove(p.id);
+    ScheduleStore.enqueueOp(approved, 'upsert', baseRev, approved.revision, actor);
+    ScheduleStore.recordEvent(actor, 'create', approved, []);
+    ScheduleProposalStore.recordDecision(approved.id, 'approved', baseRev);
+    ScheduleProposalStore.remove(approved.id);
     bumpDataTick();
     ScheduleStore.drainOutbox();
     ScheduleStore.checkOverdue();
+    return '';
   }
 
   // PR #16：拒绝 Agent 提案——不落正式日程、不上行；记决策（rejected @ 当前提案

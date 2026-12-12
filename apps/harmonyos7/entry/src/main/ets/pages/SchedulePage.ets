@@ -1,7 +1,7 @@
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes } from '../model/Schedule';
+import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../model/UnifiedTasks';
@@ -61,12 +61,22 @@ export struct SchedulePage {
   @State sectionDetailId: string = ''; // 分组条目（超时/已完成/已取消）点开的只读详情行
   @State conflictPanelOpen: boolean = false;
   @StorageLink('gnx_conflicts') conflictsJson: string = '';
+  // PR #16 审查 P2-3：数据变更 tick——下行导入/他页写入/提案变化后刷新三份列表
+  // （只重载数据，不触发 drainOutbox，避免 tick 与投递互相触发）
+  @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+  @State proposalError: string = '';
 
   aboutToAppear(): void {
     ContactStore.ensureSeeded();
     ProjectStore.ensureSeeded();
     this.contacts = ContactStore.load();
     this.refresh();
+  }
+
+  private onDataTick(): void {
+    this.schedules = ScheduleStore.load();
+    this.proposals = ScheduleProposalStore.load();
+    this.projects = ProjectStore.load();
   }
 
   private refresh(): void {
@@ -1782,6 +1792,14 @@ export struct SchedulePage {
       .borderRadius(10)
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
 
+      if (this.proposalError !== '') {
+        Text(this.proposalError)
+          .fontSize(11)
+          .fontColor(('app.color.gnx_error'))
+          .width('100%')
+          .padding({ left: 4 })
+      }
+
       ForEach(this.proposals, (p: Schedule) => {
         this.proposalCard(p)
       }, (p: Schedule) => p.id + '-' + p.revision + '-' + p.name + '-' + p.desc + '-' + p.date + '-' +
@@ -1882,7 +1900,7 @@ export struct SchedulePage {
         .onChange((v: string) => {
           this.proposalDraftName = v;
         })
-      TextInput({ text: this.proposalDraftDate, placeholder: '日期 YYYY-MM-DD（可留空）' })
+      TextInput({ text: this.proposalDraftDate, placeholder: '日期 YYYY-MM-DD（必填）' })
         .fontSize(13)
         .height(34)
         .onChange((v: string) => {
@@ -2312,13 +2330,16 @@ export struct SchedulePage {
     this.proposalDraftName = p.name;
     this.proposalDraftDesc = p.desc;
     this.proposalDraftDate = p.date;
+    this.proposalError = '';
   }
 
   private cancelProposalEdit(): void {
     this.proposalEditId = '';
+    this.proposalError = '';
   }
 
-  // 保存草稿（仅本地提案区；批准时才按草稿内容提交上行）
+  // 保存草稿（仅本地提案区；批准时才按草稿内容提交上行）。
+  // PR #16 审查 P2-1：名称非空、日期为严格 YYYY-MM-DD 真实日历日，否则拒绝保存
   private saveProposalEdit(): void {
     const id: string = this.proposalEditId;
     if (id === '') {
@@ -2327,24 +2348,39 @@ export struct SchedulePage {
     const name: string = this.proposalDraftName.trim();
     const desc: string = this.proposalDraftDesc;
     const date: string = this.proposalDraftDate.trim();
+    if (name === '') {
+      this.proposalError = '日程名称不能为空';
+      return;
+    }
+    if (!isValidDateString(date)) {
+      this.proposalError = '日期格式须为 YYYY-MM-DD（真实日历日期）';
+      return;
+    }
     ScheduleProposalStore.update(id, (p: Schedule) => {
       p.name = name;
       p.desc = desc;
       p.date = date;
     });
+    this.proposalError = '';
     this.proposalEditId = '';
     this.refresh();
   }
 
+  // PR #16 审查 P2-1：批准前在副本上合并草稿并经模型层校验（名称/日期/时间），
+  // 校验失败仅提示、不写入正式日程，也不原地污染列表对象
   private approveProposal(p: Schedule): void {
-    // 若有未保存草稿，以草稿内容为准
-    let target: Schedule = p;
+    const target: Schedule = JSON.parse(JSON.stringify(p)) as Schedule;
     if (this.proposalEditId === p.id) {
       target.name = this.proposalDraftName.trim();
       target.desc = this.proposalDraftDesc;
       target.date = this.proposalDraftDate.trim();
     }
-    ScheduleStore.approveProposal(target, 'user');
+    const error: string = ScheduleStore.approveProposal(target, 'user');
+    if (error !== '') {
+      this.proposalError = error;
+      return;
+    }
+    this.proposalError = '';
     this.proposalEditId = '';
     this.refresh();
   }
@@ -2352,6 +2388,7 @@ export struct SchedulePage {
   private rejectProposal(id: string): void {
     ScheduleStore.rejectProposal(id, 'user');
     this.proposalEditId = '';
+    this.proposalError = '';
     this.refresh();
   }
 
@@ -2865,7 +2902,8 @@ export struct SchedulePage {
       this.cancelledSection()
 
       if (this.activeSchedules().length === 0 && this.overdueSchedules().length === 0 &&
-        this.doneSchedules().length === 0 && this.cancelledSchedules().length === 0 && !this.showForm) {
+        this.doneSchedules().length === 0 && this.cancelledSchedules().length === 0 &&
+        this.proposals.length === 0 && !this.showForm) {
         Text('暂无日程，点右上角 + 新建')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))

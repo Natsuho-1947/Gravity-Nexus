@@ -160,6 +160,11 @@ export class SyncCoordinator {
       }
     }
     for (const r of liveRemotes) {
+      // PR #16 审查 P1-2：正式日程已存在（他端批准/服务端直接写非 proposed）或
+      // 远端墓碑时，清理同 ID 残留提案，避免提案区与正式列表双份并存
+      if (ScheduleProposalStore.remove(r.id)) {
+        changed = true;
+      }
       let local: Schedule | undefined = undefined;
       for (const s of list) {
         if (s.id === r.id) {
@@ -224,6 +229,11 @@ export class SyncCoordinator {
       if (s.id === r.id) {
         return false;
       }
+    }
+    // PR #16 审查 P1-2：本机存在该 ID 的待投递操作（如批准后离线删除）时不得
+    // 重新提案复活；墓碑分支在此之前已处理
+    if (SyncStore.hasOutboxFor('schedule', r.id)) {
+      return false;
     }
     const decision: ProposalDecision | null = ScheduleProposalStore.decisionFor(r.id);
     if (decision !== null && r.revision <= decision.revision) {
