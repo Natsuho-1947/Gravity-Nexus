@@ -21,6 +21,13 @@ export struct HomePage {
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
+  // PR #14 P2-2：数据变更 tick——任意写路径（增删改、下行合并、迁移完成）落盘后
+  // 广播；首页挂载期间其他页面/后台同步改了数据，切回首页前列表已是最新
+  @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+
+  private onDataTick(): void {
+    this.loadProjects();
+  }
 
   private onForegroundTick(): void {
     this.loadProjects();

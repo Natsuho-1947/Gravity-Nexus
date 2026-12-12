@@ -82,6 +82,7 @@ export interface ActivityExportOptions {
   actionFilter: string; // 'all' | 'create' | 'update' | 'delete' | 'overdue' | 'sync'
   timeFilter: string; // 'all' | 'today' | 'week'
   query: string; // 名称/实体 ID 搜索
+  entityTypeFilter: string; // PR #14 P1-3：'all' | 'project' | 'schedule'（旧调用方未传时按 'all' 全量）
 }
 
 // JSONL 首行元信息：格式版本、导出时间、条数、脱敏标记、生效筛选。
@@ -99,6 +100,7 @@ export class ExportMetaLine {
   actionFilter: string = 'all';
   timeFilter: string = 'all';
   query: string = '';
+  entityTypeFilter: string = 'all'; // PR #14 P1-3：实体类型筛选（'all' | 'project' | 'schedule'）
 }
 
 // D-021③：冲突记录——服务端判冲突（edit）或远端墓碑到达（delete）时生成，
@@ -356,12 +358,18 @@ export class SyncStore {
 
   // 筛选谓词——ActivityPage 列表渲染与 exportJsonl 导出/预览共用的唯一筛选实现，
   // 消除"页面筛一套、导出筛另一套"的重复逻辑漂移风险（GPT 复审问题 3）。
+  // PR #14 P1-3：新增实体类型筛选——entityTypeFilter 非 'all' 时只留该类型事件
+  //（事件侧 entityType 与登记表同经 entityResolved 归一，旧事件缺失按 'project'）。
   static matchActivityFilter(e: ActivityEvent, opts: ActivityExportOptions, now: Date): boolean {
     const q: string = opts.query.trim().toLowerCase();
     if (opts.actorFilter !== 'all' && e.actor !== opts.actorFilter) {
       return false;
     }
     if (opts.actionFilter !== 'all' && e.action !== opts.actionFilter) {
+      return false;
+    }
+    const typeFilter: string = opts.entityTypeFilter !== '' ? opts.entityTypeFilter : 'all';
+    if (typeFilter !== 'all' && entityResolved(e.entityType) !== typeFilter) {
       return false;
     }
     if (opts.timeFilter === 'today' && !SyncStore.sameDay(e.ts, now)) {
@@ -411,6 +419,7 @@ export class SyncStore {
     meta.actorFilter = opts.actorFilter;
     meta.actionFilter = opts.actionFilter;
     meta.timeFilter = opts.timeFilter;
+    meta.entityTypeFilter = opts.entityTypeFilter !== '' ? opts.entityTypeFilter : 'all';
     const trimmedQuery: string = opts.query.trim();
     meta.query = opts.redact && trimmedQuery !== '' ? '[redacted]' : trimmedQuery;
     const lines: string[] = [JSON.stringify(meta)];

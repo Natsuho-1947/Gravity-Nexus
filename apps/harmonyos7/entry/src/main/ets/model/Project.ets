@@ -7,7 +7,7 @@
  */
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { AgentClient, RemoteTaskRecord, TaskRegistryPayload, OpsResponse } from '../net/AgentClient';
+import { AgentClient, RemoteTaskRecord, OpsResponse } from '../net/AgentClient';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
 import { SyncSchema } from './SyncSchema';
@@ -156,6 +156,16 @@ export function isSchedule(p: Project): boolean {
   return p.startDate !== '' && p.startDate === p.endDate;
 }
 
+// PR #14 P2-2：数据变更 tick——写路径（createOne/updateOne/deleteOne、下行合并、
+// 迁移完成）落盘后写入 AppStorage 时间戳；已挂载页面（首页/日历/侧边栏搜索）经
+// @StorageLink('gnx_data_tick') @Watch 监听并按最新数据刷新，解决冷启动异步同步
+// 完成后页面仍显示旧数据、应用内增删改后侧边栏搜索不更新两个问题。
+export const DATA_TICK_KEY: string = 'gnx_data_tick';
+
+export function bumpDataTick(): void {
+  AppStorage.setOrCreate<number>(DATA_TICK_KEY, Date.now());
+}
+
 export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
@@ -268,6 +278,7 @@ export class ProjectStore {
     ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
     ProjectStore.enqueueOp(p, 'upsert', 0, 1, actor);
     ProjectStore.recordEvent(actor, 'create', p, []);
+    bumpDataTick(); // PR #14 P2-2：数据变更落盘 → 通知已挂载页面（首页/日历/侧边栏搜索）刷新
     ProjectStore.drainOutbox();
     // 新建即已超期（截止日为过去）→ 立即巡检记事件，不等下次启动
     ProjectStore.checkOverdue();
@@ -303,6 +314,7 @@ export class ProjectStore {
         SyncStore.removeConflictedEntriesFor('project', id);
         SyncStore.removeConflict('project', id);
       }
+      bumpDataTick(); // PR #14 P2-2：数据变更落盘 → 通知已挂载页面刷新
       ProjectStore.drainOutbox();
       // 运行期改截止日期/完成态 → 立即巡检：改到过去当场记 overdue 事件，
       // 不依赖下次启动；恢复已完成项目若仍在超期周期内由 mark 去重
@@ -338,6 +350,7 @@ export class ProjectStore {
       SyncStore.removeConflictedEntriesFor('project', id);
       SyncStore.removeConflict('project', id);
     }
+    bumpDataTick(); // PR #14 P2-2：数据变更落盘 → 通知已挂载页面刷新
     ProjectStore.drainOutbox();
   }
 
@@ -538,82 +551,73 @@ export class ProjectStore {
     return ReconcileResult.RECONCILED;
   }
 
-  // D-021②：下行同步——拉取远端登记表，按契约第 7 节合并：
-  // 未知且非墓碑 → 导入；远端 revision 更高且本地无待投递操作 → 采纳远端；
-  // 墓碑与有 pending 操作的实体跳过（墓碑留待第③步冲突 UI 呈现）。registryRev 未变则跳过。
-  // PR #11 审查修复①：同步暂停（Schema 高于客户端）时统一在此入口拦截——不拉取、
-  // 不导入、不推进 registryRev。修复④：只处理 entityResolved 解析为 'project' 的记录，
+  // D-021②：下行同步——项目侧记录合并（PR #14 P1-2 由 ProjectStore.downSync 重构而来：
+  // 拉取/rev 判重/lastSeenRegistryRev 推进上收到 SyncCoordinator.downSync 统一编排，
+  // 本方法只负责 entityType='project' 的记录合并，供协调器单次遍历登记表时分发）。
+  // 按契约第 7 节合并：未知且非墓碑 → 导入；远端 revision 更高且本地无待投递操作 → 采纳远端；
+  // 墓碑与有 pending 操作的实体跳过（墓碑留待第③步冲突 UI 呈现）。
+  // PR #11 修复④：只处理 entityResolved 解析为 'project' 的记录，
   // schedule 与未知类型（未来实体）一律跳过隔离——当前客户端不认识的数据不得被
   // fromRemote 误导入为无日期 Project，留在登记表等支持它的客户端版本处理。
-  // 返回 Promise：网络/服务端失败时 reject（与 drainOutbox 的尽力而为不同）——
-  // Index 迁移链依赖该信号：下行失败 = 远端状态未知 = 本轮不迁移（推迟到下次联网启动）。
-  static downSync(): Promise<void> {
-    if (SyncSchema.syncSuspended()) {
-      return Promise.resolve();
+  // 返回本次是否有数据变更（协调器据此推进 gnx_data_tick）。
+  static mergeProjectRecords(remotes: RemoteTaskRecord[]): boolean {
+    const list: Project[] = ProjectStore.load();
+    const pendingEntities: string[] = [];
+    for (const e of SyncStore.pendingOutbox()) {
+      if (entityResolved(e.entityType) === 'project' && pendingEntities.indexOf(e.entityId) < 0) {
+        pendingEntities.push(e.entityId);
+      }
     }
-    return AgentClient.fetchRegistry().then((reg: TaskRegistryPayload) => {
-      if (reg.registryRev === SyncStore.lastSeenRegistryRev()) {
-        return;
+    let changed: boolean = false;
+    for (const r of remotes) {
+      // Issue #7 v8：schedule 记录由 SyncCoordinator 分发至日程侧合并；
+      // PR #11 修复④：未知非空类型同样隔离，只有解析为 'project' 的记录走
+      // 导入/采纳/删除冲突路径
+      if (entityResolved(r.entityType) !== 'project') {
+        continue;
       }
-      const list: Project[] = ProjectStore.load();
-      const pendingEntities: string[] = [];
-      for (const e of SyncStore.pendingOutbox()) {
-        if (entityResolved(e.entityType) === 'project' && pendingEntities.indexOf(e.entityId) < 0) {
-          pendingEntities.push(e.entityId);
+      let local: Project | undefined = undefined;
+      for (const p of list) {
+        if (p.id === r.id) {
+          local = p;
+          break;
         }
       }
-      let changed: boolean = false;
-      const remotes = reg.tasks instanceof Array ? reg.tasks : [];
-      for (const r of remotes) {
-        // Issue #7 v8：schedule 记录不归 ProjectStore 处理（阶段二 ScheduleStore 自有
-        // downSync 前，项目侧忽略之）；PR #11 修复④：未知非空类型同样隔离，
-        // 只有解析为 'project' 的记录走导入/采纳/删除冲突路径
-        if (entityResolved(r.entityType) !== 'project') {
+      if (r.deleted) {
+        // D-021③：远端墓碑 + 本地记录仍在 + 无在途操作 → 删除冲突，交冲突 UI 裁决
+        // （有自己的删除在途时不算冲突，投递路径会正常处理）
+        if (local !== undefined && !SyncStore.hasOutboxFor('project', r.id)) {
+          SyncStore.addOrReplaceConflict(new ConflictItem(r.id, 'delete', JSON.stringify(local),
+            JSON.stringify(r), new Date().toISOString()));
+        }
+        continue;
+      }
+      if (local === undefined) {
+        // 本地无记录但该实体存在待投递操作（典型：离线删除尚未送达）→ 跳过导入，
+        // 等投递对账后自然收敛。否则会把刚删的实体"复活"（先导入、后墓碑的时序问题，
+        // 2026-12-02 真机测试暴露：离线删除的两条种子项目在联网启动时被重新导入）。
+        if (pendingEntities.indexOf(r.id) >= 0) {
           continue;
         }
-        let local: Project | undefined = undefined;
-        for (const p of list) {
-          if (p.id === r.id) {
-            local = p;
-            break;
-          }
-        }
-        if (r.deleted) {
-          // D-021③：远端墓碑 + 本地记录仍在 + 无在途操作 → 删除冲突，交冲突 UI 裁决
-          // （有自己的删除在途时不算冲突，投递路径会正常处理）
-          if (local !== undefined && !SyncStore.hasOutboxFor('project', r.id)) {
-            SyncStore.addOrReplaceConflict(new ConflictItem(r.id, 'delete', JSON.stringify(local),
-              JSON.stringify(r), new Date().toISOString()));
-          }
-          continue;
-        }
-        if (local === undefined) {
-          // 本地无记录但该实体存在待投递操作（典型：离线删除尚未送达）→ 跳过导入，
-          // 等投递对账后自然收敛。否则会把刚删的实体"复活"（先导入、后墓碑的时序问题，
-          // 2026-12-02 真机测试暴露：离线删除的两条种子项目在联网启动时被重新导入）。
-          if (pendingEntities.indexOf(r.id) >= 0) {
-            continue;
-          }
-          const imported: Project = ProjectStore.fromRemote(r);
-          list.push(imported);
-          changed = true;
-          ProjectStore.recordEvent(r.origin !== '' ? r.origin : 'agent', 'create', imported, []);
-        } else if (pendingEntities.indexOf(r.id) < 0 && r.revision > local.revision) {
-          const before: string[] = ProjectStore.snapshotFields(local);
-          ProjectStore.applyRemote(local, r);
-          const diff: string[] = ProjectStore.diffFields(before, local);
-          changed = true;
-          ProjectStore.recordEvent(r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin, 'update', local, diff);
-        }
+        const imported: Project = ProjectStore.fromRemote(r);
+        list.push(imported);
+        changed = true;
+        ProjectStore.recordEvent(r.origin !== '' ? r.origin : 'agent', 'create', imported, []);
+      } else if (pendingEntities.indexOf(r.id) < 0 && r.revision > local.revision) {
+        const before: string[] = ProjectStore.snapshotFields(local);
+        ProjectStore.applyRemote(local, r);
+        const diff: string[] = ProjectStore.diffFields(before, local);
+        changed = true;
+        ProjectStore.recordEvent(r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin, 'update', local, diff);
       }
-      if (changed) {
-        ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
-        // 导入/采纳远端后补跑超时巡检：服务器新导入的已超期项目无需二次重启，
-        // 启动时的 checkOverdue 跑在 downSync 之前看不到它们；已完成项目照常跳过
-        ProjectStore.checkOverdue();
-      }
-      SyncStore.setLastSeenRegistryRev(reg.registryRev);
-    });
+    }
+    if (changed) {
+      ReliableStore.setString(ProjectStore.KEY, JSON.stringify(list));
+      // 导入/采纳远端后补跑超时巡检：服务器新导入的已超期项目无需二次重启，
+      // 启动时的 checkOverdue 跑在 downSync 之前看不到它们；已完成项目照常跳过
+      ProjectStore.checkOverdue();
+    }
+    return changed;
   }
 
   // D-021③：解决冲突——保留本地。本地版本基于远端 revision rebase 后重放：

@@ -16,6 +16,7 @@ import { ActivityPage } from './ActivityPage';
 import { Project, ProjectStore, isSchedule } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
+import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
 
 class SearchResult {
@@ -40,6 +41,14 @@ struct Index {
   @State searchQuery: string = '';
   @State searchProjects: Project[] = [];
   @State searchContacts: Contact[] = [];
+  // PR #14 P2-2：数据变更 tick——任意写路径（页面增删改、下行合并、迁移完成）
+  // 落盘后广播；侧边栏搜索源（searchProjects）按最新数据重载，解决冷启动异步
+  // 同步/迁移完成后搜索仍显示旧数据的问题
+  @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+
+  private onDataTick(): void {
+    this.searchProjects = loadProjectsAndSchedules();
+  }
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -63,11 +72,11 @@ struct Index {
     if (SyncSchema.syncSuspended()) {
       return;
     }
-    ProjectStore.downSync() // D-021②：启动时下行同步（registryRev 变化才合并；失败 reject → 迁移推迟）
+    SyncCoordinator.downSync() // PR #14 P1-2：启动时下行同步（协调器统一分发 project/schedule；失败 reject → 迁移推迟）
       .then(() => runMigrationIfReconciled('user')) // 三轮 P1-1 迁移门：有效对账通过才执行迁移
       .then((migrated: boolean) => {
         if (migrated) {
-          ProjectStore.drainOutbox(); // 迁移产生的 upsert/delete op 补投递（发起即可）
+          SyncCoordinator.drainOutbox(); // 迁移产生的 upsert/delete op 补投递（发起即可）
           this.searchProjects = loadProjectsAndSchedules();
         }
       })

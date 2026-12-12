@@ -783,10 +783,11 @@ export function migrateLegacySchedules(actor: string, confirmedRemote: string[] 
 // 确定性副本 ID 被用户裁决后推进迁移记录到 completed 并收敛源 Project 删除——
 // 否则下次启动迁移门/主循环重查同一远端记录会重新登记同一冲突（无限回环）。
 
-// 远端 schedule 记录 → 本地 Schedule（take remote 的导入分支）。服务端为登记表：
-// payload 原样落盘（attendees/cc 保持 PersonRef 结构，无字段映射）；畸形/部分
-// 记录按 ScheduleStore.load() 同一套默认值兜底，不得把 undefined 带进本地状态。
-function scheduleFromRemoteJson(remoteJson: string): Schedule {
+// 远端 schedule 记录 → 本地 Schedule（take remote 的导入分支；PR #14 P1-2 起导出，
+// SyncCoordinator 下行分发复用）。服务端为登记表：payload 原样落盘（attendees/cc
+// 保持 PersonRef 结构，无字段映射）；畸形/部分记录按 ScheduleStore.load() 同一套
+// 默认值兜底，不得把 undefined 带进本地状态。
+export function scheduleFromRemoteJson(remoteJson: string): Schedule {
   const r: Schedule = JSON.parse(remoteJson) as Schedule;
   const s: Schedule = new Schedule(
     typeof r.id === 'string' && r.id !== '' ? r.id : SyncStore.newId(),
@@ -817,10 +818,11 @@ function scheduleFromRemoteJson(remoteJson: string): Schedule {
   return s;
 }
 
-// 采纳远端记录到既有本地副本（take remote，副本仍在）：与 ProjectStore.applyRemote
-// 同一"缺失=无表态"语义——远端缺失/类型不符的字段保留本地值，不得清空本地内容；
+// 采纳远端记录到既有本地副本（take remote，副本仍在；PR #14 P1-2 起导出，
+// SyncCoordinator 下行分发复用）：与 ProjectStore.applyRemote 同一"缺失=无表态"
+// 语义——远端缺失/类型不符的字段保留本地值，不得清空本地内容；
 // revision 以远端为准（采纳即对齐权威版本）。
-function applyRemoteSchedule(s: Schedule, r: Schedule): void {
+export function applyRemoteSchedule(s: Schedule, r: Schedule): void {
   if (typeof r.name === 'string') {
     s.name = r.name;
   }
@@ -1059,4 +1061,73 @@ export function resolveScheduleConflictTakeRemote(entityId: string): void {
   SyncStore.removeConflictedEntriesFor('schedule', entityId);
   SyncStore.removeRejectedEntriesFor('schedule', entityId);
   SyncStore.removeConflict('schedule', entityId);
+  // PR #14 P1-3：采纳远端后补跑日程超时巡检——远端带来的 planned+已过日期
+  // 组合当场记 overdue 事件，不等下次启动/回前台
+  ScheduleStore.checkOverdue();
+}
+
+// ============================================================================
+// PR #14 P1-1：日历页（旧视图）写分流。合并读把 Schedule 映射为"伪 Project"后，
+// CalendarPage 的编辑/完成/删除不能直接调 ProjectStore——独立日程在
+// ProjectStore 中并无记录，写进去是无害空转但界面不更新、审计缺日程事件；
+// 反之单日 Project（isSchedule 派生为 true）必须仍走 ProjectStore。存储归属以
+// scheduleById(id) 真实查询为准，不用 isSchedule(p) 派生分类或 ID 前缀猜测
+//（'s-migrated-' 与 's-' 前缀只是惯例，不是归属判据）。
+// ============================================================================
+
+// 该 id 是否独立日程（真实存储归属 ScheduleStore）
+export function isStandaloneSchedule(id: string): boolean {
+  return ScheduleStore.scheduleById(id) !== null;
+}
+
+// 通用修改分流：独立日程 → scheduleAsProject 视图上 mutate 后按白名单回写
+// ScheduleStore.updateOne（name/desc/color/date/hidden——date 取视图 startDate，
+// 单日语义起止同源；不回写 cc/ccSent/done：日程的参与者与完成态走日程页
+//（attendees/status），旧视图 CC 编辑入口对独立日程隐藏，勿在日历页改写
+// Schedule.cc）；单日/跨天 Project → ProjectStore.updateOne 原路径。
+export function questUpdate(id: string, actor: string, mutate: (p: Project) => void): void {
+  const s: Schedule | null = ScheduleStore.scheduleById(id);
+  if (s !== null) {
+    const view: Project = scheduleAsProject(s);
+    mutate(view);
+    ScheduleStore.updateOne(id, actor, (t: Schedule) => {
+      t.name = view.name;
+      t.desc = view.desc;
+      t.color = view.color;
+      t.date = view.startDate;
+      t.hidden = view.hidden;
+    });
+    return;
+  }
+  ProjectStore.updateOne(id, actor, mutate);
+}
+
+// 完成分流：独立日程 → status='done'+completedAt（已完成跳过，幂等）；
+// Project → done/doneAt 原路径
+export function questMarkDone(id: string, actor: string): void {
+  const s: Schedule | null = ScheduleStore.scheduleById(id);
+  if (s !== null) {
+    if (s.status !== 'done') {
+      ScheduleStore.updateOne(id, actor, (t: Schedule) => {
+        t.status = 'done';
+        t.completedAt = new Date().toISOString();
+      });
+    }
+    return;
+  }
+  ProjectStore.updateOne(id, actor, (p: Project) => {
+    if (!p.done) {
+      p.done = true;
+      p.doneAt = new Date().toISOString();
+    }
+  });
+}
+
+// 删除分流：独立日程 → ScheduleStore.deleteOne；Project → ProjectStore.deleteOne
+export function questDelete(id: string, actor: string): void {
+  if (ScheduleStore.scheduleById(id) !== null) {
+    ScheduleStore.deleteOne(id, actor);
+    return;
+  }
+  ProjectStore.deleteOne(id, actor);
 }
