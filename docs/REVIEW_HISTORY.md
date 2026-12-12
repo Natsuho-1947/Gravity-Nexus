@@ -46,3 +46,36 @@ This document records verified pull request reviews, post-merge findings, accept
 - `node --test backend/test/server.test.js`（macOS 环境）：**0/12 通过，12 失败**（`before()` 创建硬编码目录报 `ENOENT`）。
 - ArkTS compilation / `ohosTest` / Fold S device tests: **Not run** on macOS (awaiting DevEco Code / GLM execution on Fold S).
 - ArkTS 编译 / `ohosTest` / Fold S 真机测试：macOS 环境**未运行**（待 DevEco Code / GLM 在 Fold S 上执行）。
+
+---
+
+## PR #14 Review & Merge: `main` @ `853a86c` (2026-12-12, Gemini)
+## PR #14 审查与合并：`main` @ `853a86c`（2026-12-12，Gemini）
+
+- **Reviewer / 审查者:** Gemini（复核确认合入）  
+- **PR / 分支**: [#14](https://github.com/Natsuho-1947/Gravity-Nexus/pull/14) `fix/schedule-sync-and-calendar` @ `cd01ed8` → merged `853a86c`  
+- **Status / 状态:** **Approved & Merged by user** / **已通过并经用户合并**
+
+### Verified Scope (Do Not Re-Review Without Regression Evidence)
+### 已核实通过范围（无回归证据时不重复审查）
+
+- **P1-1**（`CalendarPage.ets` / `UnifiedTasks.ets`）：`isStandaloneSchedule` / `questUpdate` / `questMarkDone` / `questDelete` 按 `ScheduleStore.scheduleById(id)` 真实存储归属分流，白名单回写不破坏 `Schedule.cc`；旧版 CC 选择器对独立日程隐藏并引导至日程页。
+- **P1-2**（`SyncCoordinator.ets` / `Project.ets` / `Schedule.ets`）：`downSync()` 单次遍历按 `entityResolved` 分发 project/schedule；未知类型隔离；`syncSuspended()` 门控完整；`ScheduleStore` 写操作统一触发非阻塞 `drainOutbox()`；`SYNC_SCHEMA_VERSION` 未变。
+- **P1-3**（`Schedule.ets` / `EntryAbility.ets` / `ActivityPage.ets` / `Sync.ets`）：`ScheduleStore.checkOverdue()` 全入口接线并以 `'schedule|id|date'` 持久化去重；实体类型徽标/筛选/JSONL `entityTypeFilter`/日程字段中文映射补全。
+- **P2-1**（`backend/test/server.test.js`）：`os.tmpdir()` + `GNX_TEST_DATA_DIR`/`GNX_TEST_PORT`；Gemini macOS 实测 `node --test backend/test/server.test.js` 12/12 通过。
+- **P2-2**（`gnx_data_tick`）：`Index` / `HomePage` / `CalendarPage` 联动刷新。
+
+### Verification Executed
+### 已执行验证
+
+- DevEco / GLM on Fold S: `check_ets_files` 0 diagnostics, `devecocli build` (entry default + entry@ohosTest) BUILD SUCCESSFUL, `aa test` ohosTest **78/78 pass** (incl. new `ScheduleSync.test.ets` × 17), backend `node --test test/server.test.js` **12/12 pass**.
+- Gemini on macOS: backend `node --test backend/test/server.test.js` **12/12 pass**.
+- DevEco / GLM（Fold S）：`check_ets_files` 0 诊断、`devecocli build`（entry default + entry@ohosTest）成功、`aa test` ohosTest **78/78**（含新增 `ScheduleSync.test.ets` 17 条）、backend `node --test test/server.test.js` **12/12**。
+- Gemini（macOS）：backend `node --test backend/test/server.test.js` **12/12 通过**。
+
+### Non-Blocking Follow-ups (P3, no contract change)
+### 非阻塞后续项（P3，不改契约）
+
+1. `bumpDataTick()` 改单调递增计数，避免同毫秒连写不触发 `@Watch`；`Index.ets` 迁移完成后可顺带 `bumpDataTick()`。
+2. `CalendarPage.collapseCard` 对独立日程跳过 `cc -> ccSent` 检查，避免空转 `mutateProject`。
+3. `SyncCoordinator.mergeScheduleRecords` 采纳更新时补字段级 `diffFields` 与 `lastModifiedBy` 字符串类型防御。

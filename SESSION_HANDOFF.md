@@ -1,5 +1,29 @@
 # GNX 会话交接 / Session Handoff
 
+## 0. 最新交接快照（2026-12-12，PR #14 已合并 / PR #14 Merged）
+
+> 本快照只记录已实测核实的状态；旧章节中的日期与 PR 编号仅作历史参考，**以本快照 + GitHub 实际状态为准**。
+> This snapshot records only verified state. Older sections are historical; trust this snapshot + live GitHub state.
+
+- **仓库 / Repo**: `Natsuho-1947/Gravity-Nexus`（monorepo，鸿蒙客户端在 `apps/harmonyos7/`，本地工程根即该目录内容）
+- **main HEAD**: **`853a86c`**（PR #14 merge commit）；**PR #14 已由用户合并并关闭**（branch `fix/schedule-sync-and-calendar` @ `cd01ed8`，含 docs `382b3c3`），Gemini 审查通过（结论见 PR #14 评论，记录见 `docs/REVIEW_HISTORY.md`）。
+- **已进入 main 的修复范围**（P1-1 / P1-2 / P1-3 / P2-1 / P2-2 全部完成并合并）:
+  - P1-1 日历任务栏按真实存储归属分流（`isStandaloneSchedule`/`questUpdate`/`questMarkDone`/`questDelete`），独立 Schedule 不再套用 ccSent 字符串模型。
+  - P1-2 新增 `model/SyncCoordinator.ets`（`downSync`/`drainOutbox`/`mergeScheduleRecords`），`Project.mergeProjectRecords` 重构，Schedule 三写操作 drain+overdue+tick，`gnx_data_tick` 跨页刷新；**未变更 `SYNC_SCHEMA_VERSION`**。
+  - P1-3 `ScheduleStore.checkOverdue()` + 启动/回前台/写操作/导入/采纳接入；ActivityPage 实体类型徽标/筛选/字段映射/JSONL `entityTypeFilter`。
+  - P2-1 backend 测试改 `os.tmpdir()` + `GNX_TEST_DATA_DIR`/`GNX_TEST_PORT`。
+  - P2-2 Index/HomePage/CalendarPage 冷启动 `dataTick` 刷新。
+- **实测验证结果 / Verified results**: `check_ets_files` 0 诊断；`devecocli build`（entry default + entry@ohosTest）BUILD SUCCESSFUL；backend `node --test test/server.test.js` **12/12**（Fold S 与 Gemini macOS 双方实测）；Fold S 真机 `aa test` ohosTest **78/78**（含新增 `ScheduleSync.test.ets` 17 条）。
+- **后续待办（Gemini 审查非阻塞 P3，未经确认不改契约）**:
+  1. `bumpDataTick()` 改单调递增计数（防同毫秒连写不触发 `@Watch`）；`Index.ets` 迁移完成后顺带触发一次 `bumpDataTick()`。
+  2. `CalendarPage.collapseCard` 对独立日程跳过 `cc -> ccSent` 检查，避免空转 `mutateProject`。
+  3. `SyncCoordinator.mergeScheduleRecords` 采纳更新时补字段级 `diffFields` 与 `lastModifiedBy` 字符串类型防御。
+- **下一步 / Next steps**: ① 从 main 新建分支实现上述 P3 三项（小范围、可单 PR）；② 或按 Issue/路线图推进下一功能（开发前先与 GPT/Gemini 确认优先级，Issues 目前仅 #2 开启）。**不要重复审查 PR #11/#12/#13/#14 已验收范围**（见 `docs/REVIEW_HISTORY.md`）。
+- **接管须知 / Takeover notes**: 无阻塞项；新工作请从 `main @ 853a86c` 开新分支，推送用 `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"`；后端测试须在 `backend/` 目录下 `node --test test/server.test.js`（`node --test <目录>` 在 Node 24 会报 MODULE_NOT_FOUND）；真机 `127.0.0.1:46149`，ohosTest 流程 = `devecocli build --modules entry@ohosTest` + 安装两个 HAP + `hdc shell "aa test -b com.gravity.nexus -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 15000"`。
+- **模型切换注意 / Model note**: Gemini 思考模型要求历史 `functionCall` 携带 `thoughtSignature`，**跨模型续接同一会话必然 400 INVALID_ARGUMENT**；接手时必须新开会话并先选 Gemini 再发首条消息。
+
+---
+
 > 更新时间：2026-12-05 · **PR #3 已由用户合并进 main（merge commit 8fa7b58）**——D-021⑤ JSONL 导出、项目完成/超时（done/checkOverdue）全部进入主干。PR #6（日历月份标签，Issue #5）已整理为独立 PR：merge main 进分支（新 HEAD 见 PR）、剔除 build-profile 噪音，回归验证通过，待 GPT 复审与用户合并。
 > Last updated: 2026-12-05. **PR #3 merged into main by the user (merge commit 8fa7b58)** — D-021 step-5 JSONL export and project done/overdue states are all on mainline now. PR #6 (calendar month label, Issue #5) reworked into a standalone PR: main merged into the branch (new HEAD on the PR), build-profile noise excluded, regression verified, awaiting GPT review and user merge.
 
