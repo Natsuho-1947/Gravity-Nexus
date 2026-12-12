@@ -30,6 +30,56 @@ export class DownSyncRegistryHook {
   static impl: (() => Promise<TaskRegistryPayload>) | null = null;
 }
 
+// PR #14 审查 P3：采纳远端更新时生成字段级 changedFields（审计可读性与 Project
+// 侧一致）。ArkTS 禁止动态属性访问，逐字段显式比较；数组字段以 JSON 序列化比较
+//（元素为 PersonRef 纯数据，顺序即语义）。
+function scheduleDiffFields(before: Schedule, after: Schedule): string[] {
+  const out: string[] = [];
+  if (before.name !== after.name) {
+    out.push('name');
+  }
+  if (before.desc !== after.desc) {
+    out.push('desc');
+  }
+  if (before.color !== after.color) {
+    out.push('color');
+  }
+  if (before.date !== after.date) {
+    out.push('date');
+  }
+  if (before.isAllDay !== after.isAllDay) {
+    out.push('isAllDay');
+  }
+  if (before.startTime !== after.startTime) {
+    out.push('startTime');
+  }
+  if (before.endTime !== after.endTime) {
+    out.push('endTime');
+  }
+  if (before.status !== after.status) {
+    out.push('status');
+  }
+  if (before.completedAt !== after.completedAt) {
+    out.push('completedAt');
+  }
+  if (before.projectId !== after.projectId) {
+    out.push('projectId');
+  }
+  if (JSON.stringify(before.attendees) !== JSON.stringify(after.attendees)) {
+    out.push('attendees');
+  }
+  if (JSON.stringify(before.cc) !== JSON.stringify(after.cc)) {
+    out.push('cc');
+  }
+  if (before.byAgent !== after.byAgent) {
+    out.push('byAgent');
+  }
+  if (before.hidden !== after.hidden) {
+    out.push('hidden');
+  }
+  return out;
+}
+
 export class SyncCoordinator {
   // 下行同步：暂停（Schema 高于客户端）时统一在此入口拦截——不拉取、不导入、
   // 不推进 registryRev（PR #11 审查修复①语义原样保留）。
@@ -126,11 +176,17 @@ export class SyncCoordinator {
       } else if (pendingEntities.indexOf(r.id) < 0 && r.revision > local.revision) {
         // 采纳远端：深拷贝防共享引用（applyRemoteSchedule 的数组字段 slice 依赖
         // 远端对象独立于登记表解析结果）
+        const before: Schedule = JSON.parse(JSON.stringify(local)) as Schedule;
         applyRemoteSchedule(local, JSON.parse(JSON.stringify(r)) as Schedule);
         changed = true;
+        // PR #14 审查 P3：actor 防御——服务端字段可能为非字符串（旧版/异构写入），
+        // 非空字符串才采信，否则回落 origin，再回落 'agent'
+        const actor: string = (typeof r.lastModifiedBy === 'string' && r.lastModifiedBy !== '')
+          ? r.lastModifiedBy
+          : ((typeof r.origin === 'string' && r.origin !== '') ? r.origin : 'agent');
         SyncStore.record(new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
-          SyncStore.deviceId(), r.lastModifiedBy !== '' ? r.lastModifiedBy : r.origin,
-          'update', 'schedule', local.id, local.name, [], local.revision));
+          SyncStore.deviceId(), actor, 'update', 'schedule', local.id, local.name,
+          scheduleDiffFields(before, local), local.revision));
       }
     }
     if (changed) {

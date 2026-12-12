@@ -13,7 +13,7 @@ import { SkillsPage } from './SkillsPage';
 import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
-import { Project, ProjectStore, isSchedule } from '../model/Project';
+import { Project, ProjectStore, isSchedule, bumpDataTick } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
@@ -77,6 +77,8 @@ struct Index {
       .then((migrated: boolean) => {
         if (migrated) {
           SyncCoordinator.drainOutbox(); // 迁移产生的 upsert/delete op 补投递（发起即可）
+          // PR #14 审查 P3：迁移落盘同样广播 tick，首页/日历等已挂载页面同步刷新
+          bumpDataTick();
           this.searchProjects = loadProjectsAndSchedules();
         }
       })

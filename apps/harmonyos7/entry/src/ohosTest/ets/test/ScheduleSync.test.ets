@@ -27,9 +27,9 @@
  */
 
 import { describe, it, expect } from '@ohos/hypium';
-import { Project, ProjectStore, formatDate, DrainSubmitHook } from '../../../main/ets/model/Project';
+import { Project, ProjectStore, formatDate, DrainSubmitHook, bumpDataTick } from '../../../main/ets/model/Project';
 import { Schedule, ScheduleStore, PersonRef } from '../../../main/ets/model/Schedule';
-import { OutboxEntry, SyncStore, ConflictItem } from '../../../main/ets/model/Sync';
+import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from '../../../main/ets/model/Sync';
 import { OpsResponse, RemoteTaskRecord, TaskRegistryPayload } from '../../../main/ets/net/AgentClient';
 import { SyncCoordinator, DownSyncRegistryHook } from '../../../main/ets/model/SyncCoordinator';
 import { questUpdate, questMarkDone, questDelete, isStandaloneSchedule,
@@ -64,6 +64,18 @@ function countActs(action: string, entityType: string, entityId: string): number
   return n;
 }
 
+// 最近一条匹配的审计事件（字段级 diff / actor 断言用）
+function lastAct(action: string, entityType: string, entityId: string): ActivityEvent | null {
+  const acts: ActivityEvent[] = SyncStore.activity();
+  for (let i = acts.length - 1; i >= 0; i--) {
+    const ev: ActivityEvent = acts[i];
+    if (ev.action === action && ev.entityType === entityType && ev.entityId === entityId) {
+      return ev;
+    }
+  }
+  return null;
+}
+
 function registryOf(tasks: RemoteTaskRecord[], registryRev: number): TaskRegistryPayload {
   return { tasks: tasks, registryRev: registryRev, syncedAt: '2026-12-10T00:00:00.000Z' };
 }
@@ -85,6 +97,21 @@ function remoteScheduleFull(id: string, name: string, date: string, status: stri
     + '"updatedAt":"2026-12-10T00:00:00.000Z","deleted":' + (deleted ? 'true' : 'false') + ','
     + '"date":"' + date + '","isAllDay":true,"startTime":"","endTime":"",'
     + '"status":"' + status + '","completedAt":"","projectId":"","attendees":[],'
+    + '"legacyCcSent":[],"sourceProjectId":""}';
+  return JSON.parse(json) as RemoteTaskRecord;
+}
+
+// 远端 schedule 记录（lastModifiedBy 以 JSON 原文注入——异构/旧版服务端可能给出
+// 非字符串值，验证采纳路径的 actor 类型防御）
+function remoteScheduleWithActor(id: string, name: string, date: string, revision: number,
+  lastModifiedByJson: string): RemoteTaskRecord {
+  const json: string = '{"id":"' + id + '","entityType":"schedule","name":"' + name + '","desc":"远端备注",'
+    + '"color":"#007AFF","startDate":"' + date + '","endDate":"' + date + '","byAgent":false,'
+    + '"cc":[],"ccSent":[],"hidden":false,"done":false,"doneAt":"",'
+    + '"revision":' + revision + ',"origin":"agent","lastModifiedBy":' + lastModifiedByJson + ','
+    + '"updatedAt":"2026-12-10T00:00:00.000Z","deleted":false,'
+    + '"date":"' + date + '","isAllDay":true,"startTime":"","endTime":"",'
+    + '"status":"planned","completedAt":"","projectId":"","attendees":[],'
     + '"legacyCcSent":[],"sourceProjectId":""}';
   return JSON.parse(json) as RemoteTaskRecord;
 }
@@ -157,6 +184,44 @@ export default function scheduleSyncTest() {
         expect(after.revision).assertEqual(5);
       }
       expect(countActs('update', 'schedule', 's-ds-adopt')).assertEqual(1);
+    });
+
+    it('downSyncAdoptRecordsFieldLevelDiff', 0, async () => {
+      // PR #14 审查 P3：采纳远端更新时审计记字段级 changedFields（name 变化被识别）
+      resetScheduleSyncState();
+      resumeSync();
+      const local: Schedule = new Schedule('s-ds-diff', '本地日程', '', '#007AFF', futureDate(), true);
+      local.revision = 2;
+      ScheduleStore.save([local]);
+      DownSyncRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleFull('s-ds-diff', '远端新名', futureDate(), 'planned', 5, false)], 91));
+      };
+      await SyncCoordinator.downSync();
+      const ev: ActivityEvent | null = lastAct('update', 'schedule', 's-ds-diff');
+      expect(ev !== null).assertTrue();
+      if (ev !== null) {
+        expect(ev.changedFields.indexOf('name') >= 0).assertTrue();
+        expect(ev.changedFields.indexOf('status') >= 0).assertFalse(); // 未变化字段不入 diff
+        expect(ev.actor).assertEqual('agent');
+      }
+    });
+
+    it('downSyncAdoptNonStringLastModifiedByFallsBackToOrigin', 0, async () => {
+      // PR #14 审查 P3：lastModifiedBy 非字符串（异构服务端）→ 回落 origin
+      resetScheduleSyncState();
+      resumeSync();
+      const local: Schedule = new Schedule('s-ds-actor', '本地日程', '', '#007AFF', futureDate(), true);
+      local.revision = 2;
+      ScheduleStore.save([local]);
+      DownSyncRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteScheduleWithActor('s-ds-actor', '远端日程', futureDate(), 5, '5')], 92));
+      };
+      await SyncCoordinator.downSync();
+      const ev: ActivityEvent | null = lastAct('update', 'schedule', 's-ds-actor');
+      expect(ev !== null).assertTrue();
+      if (ev !== null) {
+        expect(ev.actor).assertEqual('agent'); // origin 回落
+      }
     });
 
     it('downSyncTombstoneRegistersScheduleDeleteConflict', 0, async () => {
@@ -489,6 +554,19 @@ export default function scheduleSyncTest() {
       ScheduleStore.createOne(s, 'user');
       const tick: number | undefined = AppStorage.get<number>('gnx_data_tick');
       expect(tick !== undefined && tick > 0).assertTrue();
+    });
+
+    it('bumpDataTickIsMonotonic', 0, () => {
+      // PR #14 审查 P3：同毫秒连续 bump 也必产生新值（防 @Watch 漏触发）
+      resetScheduleSyncState();
+      bumpDataTick();
+      const first: number | undefined = AppStorage.get<number>('gnx_data_tick');
+      bumpDataTick();
+      const second: number | undefined = AppStorage.get<number>('gnx_data_tick');
+      expect(first !== undefined && second !== undefined).assertTrue();
+      if (first !== undefined && second !== undefined) {
+        expect(second > first).assertTrue();
+      }
     });
   });
 }

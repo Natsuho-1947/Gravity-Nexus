@@ -162,8 +162,14 @@ export function isSchedule(p: Project): boolean {
 // 完成后页面仍显示旧数据、应用内增删改后侧边栏搜索不更新两个问题。
 export const DATA_TICK_KEY: string = 'gnx_data_tick';
 
+// PR #14 审查 P3：改为单调递增计数而非 Date.now()——同一毫秒内连续两次写操作
+// 时间戳相同会导致 @Watch 不触发（页面漏刷新）；计数器只在内存（AppStorage 不
+// 持久化），重启后重新挂载页面不依赖历史值。
+let dataTickSeq: number = 0;
+
 export function bumpDataTick(): void {
-  AppStorage.setOrCreate<number>(DATA_TICK_KEY, Date.now());
+  dataTickSeq += 1;
+  AppStorage.setOrCreate<number>(DATA_TICK_KEY, dataTickSeq);
 }
 
 export class ProjectStore {

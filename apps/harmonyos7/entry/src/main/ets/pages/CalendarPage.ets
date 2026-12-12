@@ -728,18 +728,22 @@ export struct CalendarPage {
   }
 
   // 收纳卡片：新勾选的抄送目标自动发送（并入 ccSent 锁定，不可撤回；可再追加新人）
+  // PR #14 审查 P3：独立日程无 cc→ccSent 语义（任务栏 CC 区块对日程已隐藏，参与者
+  // 走日程页 attendees），跳过检查避免空转 mutateProject 写入
   private collapseCard(p: Project): void {
-    const fresh: string[] = [];
-    for (const name of p.cc) {
-      if (p.ccSent.indexOf(name) < 0) {
-        fresh.push(name);
+    if (!isStandaloneSchedule(p.id)) {
+      const fresh: string[] = [];
+      for (const name of p.cc) {
+        if (p.ccSent.indexOf(name) < 0) {
+          fresh.push(name);
+        }
       }
-    }
-    if (fresh.length > 0) {
-      this.mutateProject(p.id, (t: Project) => {
-        t.ccSent = t.ccSent.concat(fresh);
-        t.cc = [];
-      });
+      if (fresh.length > 0) {
+        this.mutateProject(p.id, (t: Project) => {
+          t.ccSent = t.ccSent.concat(fresh);
+          t.cc = [];
+        });
+      }
     }
     this.ccPickerId = '';
     this.questExpandedId = '';
