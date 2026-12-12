@@ -45,7 +45,7 @@ export function buildMapUri(location: string): string {
 
 export class MapLauncher {
   // 打开地图：先构造 URI，再经启动器拉起；任何失败都返回降级结果
-  static async open(location: string, context: common.UIAbilityContext | null): Promise<MapLaunchResult> {
+  static async open(location: string, context: common.UIAbilityContext | null | undefined): Promise<MapLaunchResult> {
     const uri: string = buildMapUri(location);
     if (uri === '') {
       return new MapLaunchResult(false, 'empty', '');
@@ -55,7 +55,7 @@ export class MapLauncher {
       if (MapLauncherHook.impl !== null) {
         launched = await MapLauncherHook.impl(uri);
       } else {
-        if (context === null) {
+        if (context === null || context === undefined) {
           return new MapLaunchResult(false, 'invalid', uri);
         }
         const want: Want = {

@@ -54,20 +54,20 @@ This roadmap is staged by risk reduction. Dates are intentionally omitted until 
 
 ## Phase 3 — Calendar end-to-end / 阶段 3 — 日历端到端流程
 
-- [x] Implement GNX Calendar as canonical data. (2026-12-12, PR #14–#15: `ScheduleStore` + `ReliableStore` persistence + `SyncCoordinator` conflict handling.)  
-  将 GNX Calendar 实现为日历权威数据源。（2026-12-12，PR #14–#15：`ScheduleStore` + `ReliableStore` 持久化与 `SyncCoordinator` 冲突处理。）
-- [x] Agent can propose a structured event, not directly commit it. (2026-12-12, PR #16: `status='proposed'` routed to `ScheduleProposalStore`.)  
-  Agent 可以提出结构化事件提案，但不能直接提交。（2026-12-12，PR #16：`status='proposed'` 分流至 `ScheduleProposalStore`。）
-- [x] User can inspect and edit the proposal. (2026-12-12, PR #16–#17, PR #19: proposal card + draft editing including location, HomePage tile.)  
-  用户可以查看并修改提案。（2026-12-12，PR #16–#17、PR #19：提案卡与草稿编辑含地点，首页待审批入口。）
-- [x] User approval commits the event to GNX. (2026-12-12, PR #16: `approveProposal` commits to `ScheduleStore` and enqueues sync ops.)  
-  用户批准后，事件才写入 GNX。（2026-12-12，PR #16：`approveProposal` 落库正式日程并入队同步。）
-- [x] Verify HarmonyOS Calendar Kit permissions and synchronization behavior. (2026-12-12, PR #18: O-003 verified on Fold S API 26; dedicated `gravity-nexus` local calendar one-way sync.)  
-  验证 HarmonyOS Calendar Kit 的权限和同步行为。（2026-12-12，PR #18：Fold S API 26 实测 O-003，`gravity-nexus` 专属本地账户单向同步。）
-- [ ] Implement event mapping and conflict handling. (`gnx_calendar_map` one-way link mapping done in PR #18; Slice 2 two-way calendar sync & calendar-level conflict handling pending.)  
-  实现事件映射和冲突处理。（PR #18 已完成单向映射 `gnx_calendar_map`；Slice 2 系统日历双向回写与日历级冲突处理待完成。）
-- [x] Add location details and map-app handoff. (2026-12-12, PR #19: `Schedule.location`, CalendarKit `Event.location`, and `MapLauncher` `geo:` Want with non-blocking fallback.)  
-  增加地点详情和地图应用跳转能力。（2026-12-12，PR #19：`Schedule.location`、CalendarKit 地点透传与 `MapLauncher` 跳转及安全降级。）
+- [ ] Implement GNX Calendar as canonical data.  
+  将 GNX Calendar 实现为日历权威数据源。
+- [ ] Agent can propose a structured event, not directly commit it.  
+  Agent 可以提出结构化事件提案，但不能直接提交。
+- [ ] User can inspect and edit the proposal.  
+  用户可以查看并修改提案。
+- [ ] User approval commits the event to GNX.  
+  用户批准后，事件才写入 GNX。
+- [ ] Verify HarmonyOS Calendar Kit permissions and synchronization behavior.  
+  验证 HarmonyOS Calendar Kit 的权限和同步行为。
+- [ ] Implement event mapping and conflict handling.  
+  实现事件映射和冲突处理。
+- [ ] Add location details and map-app handoff.  
+  增加地点详情和地图应用跳转能力。
 - [x] Work projects (「项目」 page, 2026-11-28 demo slice): custom name/content/color/date range, stored client-side (AppStorage), rendered as calendar roadmap bars plus a collapsible game-style quest panel on the calendar's right side; shared data model across ProjectsPage, roadmap bars, and quest panel.  
   工作项目（「项目」页，2026-11-28 演示切片）：自定义名称/内容/颜色/日期，客户端存储（AppStorage），渲染为日历路线图条 + 日历右侧可收纳的游戏风任务栏；项目页、路线图、任务栏共用同一数据模型。
 - [x] Persist the task/project registry on the backend (2026-11-29, v0.2.2): file-persisted mirror at `backend/data/tasks.json`, restored on restart. The GNX client stays the canonical owner (DECISIONS D-019); the backend is a satellite (agent host, pluggable storage node).  

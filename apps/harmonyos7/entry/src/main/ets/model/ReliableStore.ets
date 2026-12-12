@@ -46,7 +46,7 @@ export class ReliableStore {
   private static readonly STRING_KEYS: string[] = ['gnx_projects', 'gnx_schedules', 'gnx_outbox',
     'gnx_activity', 'gnx_device_id', 'gnx_conflicts', 'gnx_contacts', 'gnx_overdue_marks',
     'gnx_schedule_migrations', 'gnx_schedule_proposals', 'gnx_schedule_proposal_decisions',
-    'gnx_calendar_map'];
+    'gnx_calendar_map', 'gnx_calendar_conflicts'];
   private static readonly NUMBER_KEYS: string[] = ['gnx_last_registry_rev', 'gnx_sync_schema'];
   private static filePath: string = '';
   private static data: Record<string, string> = {};

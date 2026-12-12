@@ -7,8 +7,10 @@
 
 import { describe, it, expect } from '@ohos/hypium';
 import { Schedule, ScheduleStore } from '../../../main/ets/model/Schedule';
-import { CalendarSync, CalendarLinkStore, CalendarLink, CalendarSyncReport, CALENDAR_MAP_KEY } from '../../../main/ets/model/CalendarSync';
-import { CalendarBridge, scheduleStartMillis, scheduleEndMillis } from '../../../main/ets/model/SystemCalendar';
+import { ActivityEvent, SyncStore } from '../../../main/ets/model/Sync';
+import { CalendarSync, CalendarLinkStore, CalendarLink, CalendarSyncReport, CalendarConflictStore,
+  CalendarConflict, CALENDAR_MAP_KEY, CALENDAR_CONFLICT_KEY } from '../../../main/ets/model/CalendarSync';
+import { CalendarBridge, CalendarBridgeHook, SystemEventSnapshot, scheduleStartMillis, scheduleEndMillis } from '../../../main/ets/model/SystemCalendar';
 import { CalendarSyncNotify } from '../../../main/ets/model/CalendarSyncNotify';
 
 // 内存版系统日历：记录调用次数与事件内容，模拟外部删除
@@ -37,7 +39,8 @@ class MockCalendarBridge implements CalendarBridge {
   async addEvent(s: Schedule): Promise<number> {
     this.addCalls++;
     const id: number = this.nextId++;
-    this.events.set(id, s);
+    // 深拷贝：模拟真实系统日历的事件副本（避免测试对象引用导致快照“自动变化”）
+    this.events.set(id, JSON.parse(JSON.stringify(s)) as Schedule);
     return id;
   }
 
@@ -49,7 +52,7 @@ class MockCalendarBridge implements CalendarBridge {
     if (!this.events.has(eventId)) {
       return false;
     }
-    this.events.set(eventId, s);
+    this.events.set(eventId, JSON.parse(JSON.stringify(s)) as Schedule);
     return true;
   }
 
@@ -74,6 +77,49 @@ class MockCalendarBridge implements CalendarBridge {
     }
     return out;
   }
+
+  // 直接覆写为任意系统快照（覆盖跨天/非法时间等 Schedule 表达不了的形态）
+  overrides: Map<number, SystemEventSnapshot> = new Map<number, SystemEventSnapshot>();
+
+  async readEvents(ids: number[]): Promise<SystemEventSnapshot[] | null> {
+    if (this.failExistenceCheck) {
+      return null;
+    }
+    const out: SystemEventSnapshot[] = [];
+    for (const id of ids) {
+      const ov: SystemEventSnapshot | undefined = this.overrides.get(id);
+      if (ov !== undefined) {
+        out.push(ov);
+        continue;
+      }
+      const s: Schedule | undefined = this.events.get(id);
+      if (s === undefined || this.removedExternally.indexOf(id) >= 0) {
+        continue;
+      }
+      out.push(new SystemEventSnapshot(id, s.name, s.desc, s.location,
+        scheduleStartMillis(s), scheduleEndMillis(s), s.isAllDay));
+    }
+    return out;
+  }
+
+  // 模拟用户在系统日历里直接编辑事件
+  editEvent(id: number, name: string, desc: string, location: string, isAllDay: boolean,
+    startMillis: number, endMillis: number): void {
+    const existing: Schedule | undefined = this.events.get(id);
+    if (existing === undefined) {
+      return;
+    }
+    const edited: Schedule = new Schedule(existing.id, name, desc, existing.color, existing.date, isAllDay);
+    edited.location = location;
+    if (!isAllDay) {
+      const d: Date = new Date(startMillis);
+      const e: Date = new Date(endMillis);
+      const pad = (n: number): string => (n < 10 ? '0' : '') + n;
+      edited.startTime = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      edited.endTime = pad(e.getHours()) + ':' + pad(e.getMinutes());
+    }
+    this.events.set(id, edited);
+  }
 }
 
 function futureDate(): string {
@@ -83,7 +129,19 @@ function futureDate(): string {
 function resetCalendarState(): void {
   AppStorage.setOrCreate<string>('gnx_schedules', '[]');
   AppStorage.setOrCreate<string>(CALENDAR_MAP_KEY, '[]');
+  AppStorage.setOrCreate<string>(CALENDAR_CONFLICT_KEY, '[]');
   CalendarSyncNotify.impl = null;
+}
+
+function lastAct(action: string, entityType: string, entityId: string): ActivityEvent | null {
+  const acts: ActivityEvent[] = SyncStore.activity();
+  for (let i = acts.length - 1; i >= 0; i--) {
+    const ev: ActivityEvent = acts[i];
+    if (ev.action === action && ev.entityType === entityType && ev.entityId === entityId) {
+      return ev;
+    }
+  }
+  return null;
 }
 
 function makeSchedule(id: string, name: string): Schedule {
@@ -279,6 +337,164 @@ export default function calendarSyncTest() {
       if (link2 !== null) {
         const stored2: Schedule | undefined = bridge.events.get(link2.eventId);
         expect(stored2 !== undefined && stored2.location === '').assertTrue();
+      }
+    });
+
+    it('systemOnlyEditFlowsBackToGnxWithoutEcho', 0, async () => {
+      // PR #20：仅系统日历改（改标题/地点）→ 回流 GNX，且不向系统写、不回声明项
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-bi-1', '原名');
+      ScheduleStore.save([s]);
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-1');
+      expect(link !== null).assertTrue();
+      if (link !== null) {
+        bridge.editEvent(link.eventId, '系统改名', '系统备注', '系统地点', true,
+          scheduleStartMillis(s), scheduleEndMillis(s));
+        const r: CalendarSyncReport = await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+        expect(r.pulled).assertEqual(1);
+        const after: Schedule | null = ScheduleStore.scheduleById('s-bi-1');
+        expect(after !== null).assertTrue();
+        if (after !== null) {
+          expect(after.name).assertEqual('系统改名');
+          expect(after.location).assertEqual('系统地点');
+          expect(after.revision).assertEqual(2);
+          expect(after.lastModifiedBy).assertEqual('system-calendar');
+        }
+        const ev: ActivityEvent | null = lastAct('update', 'schedule', 's-bi-1');
+        expect(ev !== null && ev.changedFields.indexOf('name') >= 0).assertTrue();
+        // 回声检查：立即再同步不应重复回写
+        const beforeWrites: number = bridge.updateCalls;
+        const r2: CalendarSyncReport = await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+        expect(r2.pulled).assertEqual(0);
+        expect(bridge.updateCalls).assertEqual(beforeWrites);
+      }
+    });
+
+    it('bothSidesChangedCreatesConflictWithoutOverwrite', 0, async () => {
+      // PR #20：双方同时改 → 冲突登记，双方都不被静默覆盖
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-bi-2', 'GNX名');
+      ScheduleStore.save([s]);
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-2');
+      expect(link !== null).assertTrue();
+      if (link !== null) {
+        bridge.editEvent(link.eventId, '系统名', '', '', true,
+          scheduleStartMillis(s), scheduleEndMillis(s));
+        ScheduleStore.updateOne('s-bi-2', 'user', (t: Schedule) => {
+          t.name = 'GNX改名';
+        });
+        const writesBefore: number = bridge.updateCalls;
+        const r: CalendarSyncReport = await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+        expect(r.conflicts).assertEqual(1);
+        expect(bridge.updateCalls).assertEqual(writesBefore);
+        const c: CalendarConflict | null = CalendarConflictStore.forId('s-bi-2');
+        expect(c !== null).assertTrue();
+        if (c !== null) {
+          expect(c.kind).assertEqual('bothChanged');
+          expect(c.gnxName).assertEqual('GNX改名');
+          expect(c.sysName).assertEqual('系统名');
+        }
+        const gnx: Schedule | null = ScheduleStore.scheduleById('s-bi-2');
+        expect(gnx !== null && gnx.name === 'GNX改名').assertTrue();
+      }
+    });
+
+    it('resolveKeepGnxOverwritesSystemAndClearsConflict', 0, async () => {
+      // 裁决 A：保留 GNX → 系统日历覆盖为 GNX 版本
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-bi-3', 'GNX名');
+      ScheduleStore.save([s]);
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-3');
+      if (link !== null) {
+        bridge.editEvent(link.eventId, '系统名', '', '', true,
+          scheduleStartMillis(s), scheduleEndMillis(s));
+      }
+      ScheduleStore.updateOne('s-bi-3', 'user', (t: Schedule) => {
+        t.name = 'GNX改名';
+      });
+      await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+      expect(CalendarConflictStore.forId('s-bi-3') !== null).assertTrue();
+      // 通过 hook 让 resolveKeepGnx 走 mock 账户
+      CalendarBridgeHook.impl = bridge;
+      const ok: boolean = await CalendarSync.resolveKeepGnx('s-bi-3');
+      expect(ok).assertTrue();
+      expect(CalendarConflictStore.forId('s-bi-3') === null).assertTrue();
+      const l2: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-3');
+      if (l2 !== null) {
+        const ev: Schedule | undefined = bridge.events.get(l2.eventId);
+        expect(ev !== undefined && ev.name === 'GNX改名').assertTrue();
+      }
+      CalendarBridgeHook.impl = null;
+    });
+
+    it('resolveTakeSystemAppliesToGnxAndClearsConflict', 0, async () => {
+      // 裁决 B：采用系统日历修改 → GNX 更新，冲突清除
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-bi-4', 'GNX名');
+      ScheduleStore.save([s]);
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-4');
+      if (link !== null) {
+        bridge.editEvent(link.eventId, '系统名', '系统备注', '系统地点', true,
+          scheduleStartMillis(s), scheduleEndMillis(s));
+      }
+      ScheduleStore.updateOne('s-bi-4', 'user', (t: Schedule) => {
+        t.name = 'GNX改名';
+      });
+      await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+      const ok: boolean = await CalendarSync.resolveTakeSystem('s-bi-4');
+      expect(ok).assertTrue();
+      const after: Schedule | null = ScheduleStore.scheduleById('s-bi-4');
+      expect(after !== null).assertTrue();
+      if (after !== null) {
+        expect(after.name).assertEqual('系统名');
+        expect(after.location).assertEqual('系统地点');
+      }
+      expect(CalendarConflictStore.forId('s-bi-4') === null).assertTrue();
+    });
+
+    it('unsupportedSystemShapeBecomesConflictAndCannotBeAdopted', 0, async () => {
+      // 系统改成跨午夜 → 冲突（unsupported），GNX 数据不变，且不允许“采用系统”
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-bi-5', 'GNX名');
+      ScheduleStore.save([s]);
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-5');
+      if (link !== null) {
+        const start: number = scheduleStartMillis(s);
+        const crossMidnight: number = start + 26 * 3600 * 1000; // 次日 02:00（跨天）
+        bridge.overrides.set(link.eventId,
+          new SystemEventSnapshot(link.eventId, '跨越午夜', '', '', start, crossMidnight, false));
+        const r: CalendarSyncReport = await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+        expect(r.conflicts).assertEqual(1);
+        const c: CalendarConflict | null = CalendarConflictStore.forId('s-bi-5');
+        expect(c !== null && c.kind === 'unsupported').assertTrue();
+        const gnx: Schedule | null = ScheduleStore.scheduleById('s-bi-5');
+        expect(gnx !== null && gnx.name === 'GNX名').assertTrue();
+        const ok: boolean = await CalendarSync.resolveTakeSystem('s-bi-5');
+        expect(ok).assertFalse();
+        expect(CalendarConflictStore.forId('s-bi-5') !== null).assertTrue();
+      }
+    });
+
+    it('legacyMapWithoutSnapshotIsBackwardCompatible', 0, () => {
+      // 旧版 map JSON（无快照字段）→ 加载不崩溃，首次同步以当前 GNX 对齐基线
+      resetCalendarState();
+      AppStorage.setOrCreate<string>(CALENDAR_MAP_KEY,
+        '[{"scheduleId":"s-old","eventId":101,"revision":1,"updatedAt":""}]');
+      const links: CalendarLink[] = CalendarLinkStore.load();
+      expect(links.length).assertEqual(1);
+      if (links.length === 1) {
+        expect(links[0].synced).assertFalse();
+        expect(links[0].syncedTitle).assertEqual('');
       }
     });
 

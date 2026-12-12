@@ -1,34 +1,47 @@
 /**
- * PR #18（Phase 3 · O-003 Slice 1）：GNX 正式日程 → 系统日历（GNX 专属账户）
- * 的单向幂等同步状态机。
+ * PR #18（Phase 3 · O-003 Slice 1）+ PR #20（Slice 2）：
+ * GNX 正式日程 ↔ 系统日历（GNX 专属账户）同步。
  *
- * 规则（DECISIONS D-005 / D-019 / O-003）：
- * 1. 只同步"已生效且未取消"的正式日程：status !== 'cancelled' 且 date 非空；
- *    Agent 提案（status='proposed'）绝不下发系统日历。
- * 2. scheduleId ↔ systemEventId 映射持久化在 ReliableStore（'gnx_calendar_map'，
- *    已注册 STRING_KEYS），重启后不重复建事件。
- * 3. 幂等：重复触发只按映射做 update/无变化跳过；revision 未变不写系统。
- * 4. 容错：系统事件被外部删除（update 失败）→ 重建事件并改绑映射；
- *    GNX 侧数据永不因系统日历异常被删除或修改。
- * 5. 权限未授予 / 系统能力不可用 → 整轮静默跳过，GNX 内部功能完全不受影响。
+ * Slice 1：GNX → 系统日历单向幂等同步（新增/更新/取消删除/外部删除重建）。
+ * Slice 2：双向同步与冲突处理——
+ * - CalendarLink 记录上次同步基线快照（syncedTitle/Desc/Location/Date/IsAllDay/
+ *   StartTime/EndTime），精确区分“仅 GNX 改 / 仅系统改 / 双方改”；
+ * - 仅系统改且通过 GNX 规则校验（单日、时间合法、不跨午夜）→ 回写 GNX
+ *   （updateOne(actor='system-calendar')，自增 revision + Outbox + 审计），
+ *   并立即把 link.revision/快照对齐 → 绝不回声写回系统日历；
+ * - 双方改或系统改为 GNX 不支持形态 → 结构化冲突落盘（gnx_calendar_conflicts），
+ *   UI 二选一裁决，禁止静默覆盖；
+ * - 读取失败（权限/异常 → null）整轮跳过，不误判冲突、不误回写；
+ * - 仍仅操作 gravity-nexus 专属账户，其他账户绝不读取/修改/删除。
  */
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReliableStore } from './ReliableStore';
-import { Schedule, ScheduleStore } from './Schedule';
-import { activeCalendarBridge, CalendarBridge } from './SystemCalendar';
+import { Schedule, ScheduleStore, validateTimes, isValidDateString } from './Schedule';
+import { activeCalendarBridge, CalendarBridge, SystemEventSnapshot, millisToDateStr,
+  millisToTimeStr } from './SystemCalendar';
 
 const DOMAIN = 0x0000;
 const TAG = 'GNX';
 
 export const CALENDAR_MAP_KEY: string = 'gnx_calendar_map';
+export const CALENDAR_CONFLICT_KEY: string = 'gnx_calendar_conflicts';
 
-// 单条映射：GNX 日程 id ↔ 系统事件 id（revision 用于幂等跳过）
+// 单条映射：GNX 日程 id ↔ 系统事件 id + 上次同步基线快照
 export class CalendarLink {
   scheduleId: string = '';
   eventId: number = -1;
-  revision: number = 0;
+  revision: number = 0; // 上次对齐时的 GNX revision
   updatedAt: string = '';
+  // 基线快照（PR #20；旧版 map JSON 缺这些字段时 synced=false 表示尚未建立基线）
+  synced: boolean = false;
+  syncedTitle: string = '';
+  syncedDesc: string = '';
+  syncedLocation: string = '';
+  syncedDate: string = '';
+  syncedIsAllDay: boolean = false;
+  syncedStartTime: string = '';
+  syncedEndTime: string = '';
 
   constructor(scheduleId: string, eventId: number, revision: number, updatedAt: string) {
     this.scheduleId = scheduleId;
@@ -49,7 +62,6 @@ export class CalendarLinkStore {
     try {
       parsed = JSON.parse(text);
     } catch (err) {
-      // PR #18 复审 P3：映射文件损坏不得阻塞同步（按空表处理，下一轮自然重建）
       hilog.warn(DOMAIN, TAG, 'gnx_calendar_map unreadable, resetting');
       return [];
     }
@@ -65,6 +77,27 @@ export class CalendarLinkStore {
       }
       if (!l.updatedAt) {
         l.updatedAt = '';
+      }
+      // 旧版映射无快照字段：synced=false，首次同步按“当前 GNX = 基线”对齐
+      l.synced = l.synced === true;
+      if (typeof l.syncedTitle !== 'string') {
+        l.syncedTitle = '';
+      }
+      if (typeof l.syncedDesc !== 'string') {
+        l.syncedDesc = '';
+      }
+      if (typeof l.syncedLocation !== 'string') {
+        l.syncedLocation = '';
+      }
+      if (typeof l.syncedDate !== 'string') {
+        l.syncedDate = '';
+      }
+      l.syncedIsAllDay = l.syncedIsAllDay === true;
+      if (typeof l.syncedStartTime !== 'string') {
+        l.syncedStartTime = '';
+      }
+      if (typeof l.syncedEndTime !== 'string') {
+        l.syncedEndTime = '';
       }
     }
     return parsed;
@@ -84,27 +117,198 @@ export class CalendarLinkStore {
   }
 }
 
+// 联合类型冲突记录（PR #20）：双方同时变更 / 系统改为 GNX 不支持形态
+export class CalendarConflict {
+  scheduleId: string = '';
+  kind: string = ''; // 'bothChanged' | 'unsupported'
+  reason: string = '';
+  gnxName: string = '';
+  gnxDate: string = '';
+  gnxLocation: string = '';
+  sysName: string = '';
+  sysDate: string = '';
+  sysLocation: string = '';
+  sysJson: string = ''; // SystemEventSnapshot JSON（裁决“采用系统”时使用）
+  createdAt: string = '';
+
+  constructor(scheduleId: string, kind: string, reason: string) {
+    this.scheduleId = scheduleId;
+    this.kind = kind;
+    this.reason = reason;
+    this.createdAt = new Date().toISOString();
+  }
+}
+
+export class CalendarConflictStore {
+  static load(): CalendarConflict[] {
+    const text: string | undefined = AppStorage.get<string>(CALENDAR_CONFLICT_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    let parsed: CalendarConflict[] = [];
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'gnx_calendar_conflicts unreadable, resetting');
+      return [];
+    }
+    for (const c of parsed) {
+      if (!c.scheduleId) {
+        c.scheduleId = '';
+      }
+      if (!c.kind) {
+        c.kind = 'bothChanged';
+      }
+      if (!c.reason) {
+        c.reason = '';
+      }
+      if (!c.gnxName) {
+        c.gnxName = '';
+      }
+      if (!c.gnxDate) {
+        c.gnxDate = '';
+      }
+      if (!c.gnxLocation) {
+        c.gnxLocation = '';
+      }
+      if (!c.sysName) {
+        c.sysName = '';
+      }
+      if (!c.sysDate) {
+        c.sysDate = '';
+      }
+      if (!c.sysLocation) {
+        c.sysLocation = '';
+      }
+      if (!c.sysJson) {
+        c.sysJson = '';
+      }
+      if (!c.createdAt) {
+        c.createdAt = '';
+      }
+    }
+    return parsed;
+  }
+
+  static save(list: CalendarConflict[]): void {
+    ReliableStore.setString(CALENDAR_CONFLICT_KEY, JSON.stringify(list));
+  }
+
+  static forId(id: string): CalendarConflict | null {
+    for (const c of CalendarConflictStore.load()) {
+      if (c.scheduleId === id) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  static upsert(c: CalendarConflict): void {
+    const list: CalendarConflict[] = CalendarConflictStore.load();
+    let found: boolean = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].scheduleId === c.scheduleId) {
+        list[i] = c;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      list.push(c);
+    }
+    CalendarConflictStore.save(list);
+  }
+
+  static remove(id: string): void {
+    const list: CalendarConflict[] = CalendarConflictStore.load();
+    const rest: CalendarConflict[] = [];
+    for (const c of list) {
+      if (c.scheduleId !== id) {
+        rest.push(c);
+      }
+    }
+    CalendarConflictStore.save(rest);
+  }
+}
+
 // 同步统计（测试与日志用，不落盘）
 export class CalendarSyncReport {
   added: number = 0;
   updated: number = 0;
   removed: number = 0;
   recreated: number = 0; // 系统事件被外部删除后重建
+  pulled: number = 0; // 系统 → GNX 回流
+  conflicts: number = 0; // 新登记冲突
   skipped: number = 0;
-  skippedReason: string = ''; // '' | 'unauthorized' | 'unavailable' | 'busy'
+  skippedReason: string = ''; // ''|'unauthorized'|'unavailable'|'busy'|'readFailed'
+}
+
+function snapshotOfSchedule(s: Schedule): CalendarLink {
+  const l: CalendarLink = new CalendarLink(s.id, -1, s.revision, new Date().toISOString());
+  l.synced = true;
+  l.syncedTitle = s.name;
+  l.syncedDesc = s.desc;
+  l.syncedLocation = s.location;
+  l.syncedDate = s.date;
+  l.syncedIsAllDay = s.isAllDay;
+  l.syncedStartTime = s.isAllDay ? '' : s.startTime;
+  l.syncedEndTime = s.isAllDay ? '' : s.endTime;
+  return l;
+}
+
+function applyScheduleSnapshot(link: CalendarLink, s: Schedule): void {
+  link.synced = true;
+  link.syncedTitle = s.name;
+  link.syncedDesc = s.desc;
+  link.syncedLocation = s.location;
+  link.syncedDate = s.date;
+  link.syncedIsAllDay = s.isAllDay;
+  link.syncedStartTime = s.isAllDay ? '' : s.startTime;
+  link.syncedEndTime = s.isAllDay ? '' : s.endTime;
+  link.updatedAt = new Date().toISOString();
+}
+
+// 系统快照与基线是否一致（仅这些字段参与双向判定）
+function snapshotMatches(link: CalendarLink, ev: SystemEventSnapshot): boolean {
+  const date: string = millisToDateStr(ev.startMillis);
+  const allDay: boolean = ev.isAllDay;
+  const start: string = allDay ? '' : millisToTimeStr(ev.startMillis);
+  const end: string = allDay ? '' : millisToTimeStr(ev.endMillis);
+  return link.syncedTitle === ev.title && link.syncedDesc === ev.description &&
+    link.syncedLocation === ev.location && link.syncedDate === date &&
+    link.syncedIsAllDay === allDay && link.syncedStartTime === start && link.syncedEndTime === end;
+}
+
+// 系统事件 → GNX 的可落库形态校验（当前 GNX 仅支持单日、不跨午夜）
+function validateSystemSnapshot(ev: SystemEventSnapshot): string {
+  const date: string = millisToDateStr(ev.startMillis);
+  const endDate: string = millisToDateStr(ev.endMillis);
+  if (!isValidDateString(date) || !isValidDateString(endDate)) {
+    return '系统事件的日期无效';
+  }
+  if (date !== endDate) {
+    return '系统事件跨多天，GNX 当前仅支持单日日程';
+  }
+  if (!ev.isAllDay) {
+    const probe: Schedule = new Schedule('probe', '', '', '#B8860B', date, false);
+    probe.startTime = millisToTimeStr(ev.startMillis);
+    probe.endTime = millisToTimeStr(ev.endMillis);
+    const err: string = validateTimes(probe);
+    if (err !== '') {
+      return err + '（系统事件时间不受支持）';
+    }
+  }
+  return '';
 }
 
 export class CalendarSync {
   private static syncing: boolean = false;
-  // PR #18 复审 P2：执行中再次触发不丢弃，标记后在本轮结束用最新数据补跑一轮
   private static pendingResync: boolean = false;
 
-  // 该日程是否应下发系统日历（正式且未取消、有日期）
   static isSyncable(s: Schedule): boolean {
     return s.status !== 'cancelled' && s.status !== 'proposed' && s.date !== '';
   }
 
-  // 单向幂等同步（外层）：并发触发 → 标记待补跑；本轮结束后用最新 ScheduleStore 数据补跑
   static async syncAll(schedules: Schedule[], bridge: CalendarBridge | null = null): Promise<CalendarSyncReport> {
     if (CalendarSync.syncing) {
       CalendarSync.pendingResync = true;
@@ -114,14 +318,11 @@ export class CalendarSync {
     }
     CalendarSync.syncing = true;
     let report: CalendarSyncReport = new CalendarSyncReport();
-    let source: Schedule[] = schedules;
     try {
-      report = await CalendarSync.syncOnce(source, bridge);
-      // 单轮补跑（pendingResync 在补跑开始时清空，死循环不可能发生）
+      report = await CalendarSync.syncOnce(schedules, bridge);
       if (CalendarSync.pendingResync) {
         CalendarSync.pendingResync = false;
-        source = ScheduleStore.load();
-        report = await CalendarSync.syncOnce(source, bridge);
+        report = await CalendarSync.syncOnce(ScheduleStore.load(), bridge);
       }
     } finally {
       CalendarSync.syncing = false;
@@ -129,145 +330,290 @@ export class CalendarSync {
     return report;
   }
 
-  // 单轮同步实现
   private static async syncOnce(schedules: Schedule[], bridge: CalendarBridge | null = null): Promise<CalendarSyncReport> {
     const report: CalendarSyncReport = new CalendarSyncReport();
-    {
-      const b: CalendarBridge = bridge !== null ? bridge : activeCalendarBridge();
-      let authorized: boolean = false;
-      try {
-        authorized = await b.isAuthorized();
-      } catch (err) {
-        authorized = false;
+    const b: CalendarBridge = bridge !== null ? bridge : activeCalendarBridge();
+    let authorized: boolean = false;
+    try {
+      authorized = await b.isAuthorized();
+    } catch (err) {
+      authorized = false;
+    }
+    if (!authorized) {
+      report.skippedReason = 'unauthorized';
+      return report;
+    }
+    let ready: boolean = false;
+    try {
+      ready = await b.ensureCalendar();
+    } catch (err) {
+      ready = false;
+    }
+    if (!ready) {
+      report.skippedReason = 'unavailable';
+      return report;
+    }
+
+    const links: CalendarLink[] = CalendarLinkStore.load();
+    const byId: Map<string, CalendarLink> = new Map<string, CalendarLink>();
+    for (const l of links) {
+      byId.set(l.scheduleId, l);
+    }
+    const liveIds: Set<string> = new Set<string>();
+
+    // 批量读取映射内系统事件快照（仅专属账户）；失败 → 整轮安全跳过
+    const readIds: number[] = [];
+    for (const s of schedules) {
+      if (!CalendarSync.isSyncable(s)) {
+        continue;
       }
-      if (!authorized) {
-        report.skippedReason = 'unauthorized';
+      const l: CalendarLink | undefined = byId.get(s.id);
+      if (l !== undefined && l.eventId >= 0) {
+        readIds.push(l.eventId);
+      }
+    }
+    let snapshots: Map<number, SystemEventSnapshot> = new Map<number, SystemEventSnapshot>();
+    if (readIds.length > 0) {
+      const events: SystemEventSnapshot[] | null = await b.readEvents(readIds);
+      if (events === null) {
+        report.skippedReason = 'readFailed';
         return report;
       }
-      let ready: boolean = false;
-      try {
-        ready = await b.ensureCalendar();
-      } catch (err) {
-        ready = false;
+      for (const e of events) {
+        snapshots.set(e.id, e);
       }
-      if (!ready) {
-        report.skippedReason = 'unavailable';
-        return report;
-      }
-      const links: CalendarLink[] = CalendarLinkStore.load();
-      const byId: Map<string, CalendarLink> = new Map<string, CalendarLink>();
-      for (const l of links) {
-        byId.set(l.scheduleId, l);
-      }
-      const liveIds: Set<string> = new Set<string>();
+    }
 
-      // PR #18 复审 P1：同 revision 也需确认系统事件仍存在（外部删除后可自动重建）。
-      // 批量校验仅限专属账户；null = 无法确认（临时异常）→ 本轮不重建，避免重复。
-      const checkIds: number[] = [];
-      for (const s of schedules) {
-        if (CalendarSync.isSyncable(s)) {
-          const l: CalendarLink | undefined = byId.get(s.id);
-          if (l !== undefined && l.eventId >= 0 && l.revision === s.revision) {
-            checkIds.push(l.eventId);
+    for (const s of schedules) {
+      if (CalendarSync.isSyncable(s)) {
+        liveIds.add(s.id);
+        const link: CalendarLink | undefined = byId.get(s.id);
+        if (link === undefined || link.eventId < 0) {
+          const newId: number = await b.addEvent(s);
+          if (newId >= 0) {
+            const fresh: CalendarLink = snapshotOfSchedule(s);
+            fresh.eventId = newId;
+            byId.set(s.id, fresh);
+            report.added++;
+          } else {
+            report.skipped++;
           }
+          continue;
         }
-      }
-      let missingEventIds: Set<number> = new Set<number>();
-      if (checkIds.length > 0) {
-        const existing: number[] | null = await b.existingEventIds(checkIds);
-        if (existing !== null) {
-          const alive: Set<number> = new Set<number>();
-          for (const id of existing) {
-            alive.add(id);
+        const snap: SystemEventSnapshot | undefined = snapshots.get(link.eventId);
+        if (snap === undefined) {
+          // 系统事件被外部删除 → 以 GNX 为准重建（GNX 权威，不丢数据）
+          const newId: number = await b.addEvent(s);
+          if (newId >= 0) {
+            link.eventId = newId;
+            link.revision = s.revision;
+            applyScheduleSnapshot(link, s);
+            report.recreated++;
+          } else {
+            report.skipped++;
           }
-          for (const id of checkIds) {
-            if (!alive.has(id)) {
-              missingEventIds.add(id);
-            }
-          }
+          continue;
         }
-      }
-
-      for (const s of schedules) {
-        if (CalendarSync.isSyncable(s)) {
-          liveIds.add(s.id);
-          const link: CalendarLink | undefined = byId.get(s.id);
-          if (link === undefined || link.eventId < 0) {
-            const newId: number = await b.addEvent(s);
-            if (newId >= 0) {
-              byId.set(s.id, new CalendarLink(s.id, newId, s.revision, new Date().toISOString()));
-              report.added++;
-            } else {
-              report.skipped++;
-            }
-          } else if (link.revision !== s.revision) {
-            const ok: boolean = await b.updateEvent(link.eventId, s);
-            if (ok) {
-              link.revision = s.revision;
-              link.updatedAt = new Date().toISOString();
-              report.updated++;
-            } else {
-              // 系统事件被外部删除：重建（GNX 数据不受影响）
-              const newId: number = await b.addEvent(s);
-              if (newId >= 0) {
-                link.eventId = newId;
-                link.revision = s.revision;
-                link.updatedAt = new Date().toISOString();
-                report.recreated++;
-              } else {
-                report.skipped++;
-              }
-            }
-          } else if (missingEventIds.has(link.eventId)) {
-            // 同版本但系统事件已被外部删除 → 重建并改绑（不依赖 GNX 改版）
+        const gnxChanged: boolean = link.revision !== s.revision;
+        const sysChanged: boolean = link.synced && !snapshotMatches(link, snap);
+        if (gnxChanged && sysChanged) {
+          // 双方同时变更：禁止静默覆盖，登记冲突等待用户裁决
+          if (CalendarConflictStore.forId(s.id) === null) {
+            CalendarConflictStore.upsert(CalendarSync.buildConflict(s, snap, 'bothChanged', ''));
+            report.conflicts++;
+          } else {
+            report.skipped++;
+          }
+          continue;
+        }
+        if (gnxChanged) {
+          const ok: boolean = await b.updateEvent(link.eventId, s);
+          if (ok) {
+            link.revision = s.revision;
+            applyScheduleSnapshot(link, s);
+            report.updated++;
+          } else {
             const newId: number = await b.addEvent(s);
             if (newId >= 0) {
               link.eventId = newId;
-              link.updatedAt = new Date().toISOString();
+              link.revision = s.revision;
+              applyScheduleSnapshot(link, s);
               report.recreated++;
             } else {
               report.skipped++;
             }
-          } else {
-            report.skipped++; // 版本未变且事件仍在：幂等跳过
           }
-        } else {
-          // 已取消 / 提案 / 无日期：若曾同步则移除系统事件并解绑
-          const stale: CalendarLink | undefined = byId.get(s.id);
-          if (stale !== undefined && stale.eventId >= 0) {
-            await b.deleteEvent(stale.eventId);
-            byId.delete(s.id);
-            report.removed++;
+          continue;
+        }
+        if (sysChanged) {
+          // 仅系统日历变更：先按 GNX 规则校验，再回流（不向系统日历写，避免回声）
+          const invalid: string = validateSystemSnapshot(snap);
+          if (invalid !== '') {
+            if (CalendarConflictStore.forId(s.id) === null) {
+              CalendarConflictStore.upsert(CalendarSync.buildConflict(s, snap, 'unsupported', invalid));
+              report.conflicts++;
+            } else {
+              report.skipped++;
+            }
+            continue;
           }
+          CalendarSync.applySystemToGnx(s.id, snap);
+          const updated: Schedule | null = ScheduleStore.scheduleById(s.id);
+          if (updated !== null) {
+            link.revision = updated.revision;
+            applyScheduleSnapshot(link, updated);
+          }
+          report.pulled++;
+          continue;
+        }
+        if (!link.synced) {
+          // 旧版映射（无基线）：以当前 GNX 为基线对齐，不产生任何写入
+          applyScheduleSnapshot(link, s);
+        }
+        report.skipped++;
+      } else {
+        // 已取消 / 提案 / 无日期：若曾同步则移除系统事件并解绑
+        const stale: CalendarLink | undefined = byId.get(s.id);
+        if (stale !== undefined && stale.eventId >= 0) {
+          await b.deleteEvent(stale.eventId);
+          byId.delete(s.id);
+          report.removed++;
         }
       }
-
-      // GNX 中已彻底删除的日程（deleteOne）→ 移除系统事件并解绑
-      const keep: CalendarLink[] = [];
-      for (const l of byId.values()) {
-        if (!liveIds.has(l.scheduleId)) {
-          let stillExists: boolean = false;
-          for (const s of schedules) {
-            if (s.id === l.scheduleId && !CalendarSync.isSyncable(s)) {
-              stillExists = true; // 已在上面的 stale 分支处理
-            }
-          }
-          if (!stillExists) {
-            if (l.eventId >= 0) {
-              await b.deleteEvent(l.eventId);
-            }
-            report.removed++;
-          }
-        } else {
-          keep.push(l);
-        }
-      }
-      CalendarLinkStore.save(keep);
-      return report;
     }
+
+    // GNX 中已彻底删除的日程（deleteOne）→ 移除系统事件并解绑
+    const keep: CalendarLink[] = [];
+    for (const l of byId.values()) {
+      if (!liveIds.has(l.scheduleId)) {
+        let stillExists: boolean = false;
+        for (const s of schedules) {
+          if (s.id === l.scheduleId && !CalendarSync.isSyncable(s)) {
+            stillExists = true;
+          }
+        }
+        if (!stillExists) {
+          if (l.eventId >= 0) {
+            await b.deleteEvent(l.eventId);
+          }
+          report.removed++;
+        }
+      } else {
+        keep.push(l);
+      }
+    }
+    CalendarLinkStore.save(keep);
+    return report;
   }
 
-  // 用户主动开启同步：先请求权限，再执行一轮
+  // 构造冲突记录（双方同时变更 / 系统形态不受支持）
+  private static buildConflict(s: Schedule, ev: SystemEventSnapshot, kind: string, reason: string): CalendarConflict {
+    const c: CalendarConflict = new CalendarConflict(s.id, kind, reason);
+    c.gnxName = s.name;
+    c.gnxDate = s.date === '' ? '' : s.date + (s.isAllDay ? '' : ' ' + s.startTime + '-' + s.endTime);
+    c.gnxLocation = s.location;
+    c.sysName = ev.title;
+    const sysDate: string = millisToDateStr(ev.startMillis);
+    c.sysDate = sysDate === '' ? '' : sysDate + (ev.isAllDay ? '' :
+      ' ' + millisToTimeStr(ev.startMillis) + '-' + millisToTimeStr(ev.endMillis));
+    c.sysLocation = ev.location;
+    const sysJson: string = JSON.stringify(ev);
+    c.sysJson = sysJson;
+    return c;
+  }
+
+  // 系统变更 → GNX（updateOne 自增 revision + Outbox + 审计，actor='system-calendar'）
+  private static applySystemToGnx(scheduleId: string, ev: SystemEventSnapshot): void {
+    const date: string = millisToDateStr(ev.startMillis);
+    const allDay: boolean = ev.isAllDay;
+    const start: string = allDay ? '' : millisToTimeStr(ev.startMillis);
+    const end: string = allDay ? '' : millisToTimeStr(ev.endMillis);
+    ScheduleStore.updateOne(scheduleId, 'system-calendar', (t: Schedule) => {
+      t.name = ev.title;
+      t.desc = ev.description;
+      t.location = ev.location;
+      t.date = date;
+      t.isAllDay = allDay;
+      t.startTime = start;
+      t.endTime = end;
+    });
+  }
+
+  // 裁决 A：保留 GNX → 强制把 GNX 覆盖到系统日历并刷新基线
+  static async resolveKeepGnx(scheduleId: string): Promise<boolean> {
+    const conflict: CalendarConflict | null = CalendarConflictStore.forId(scheduleId);
+    const s: Schedule | null = ScheduleStore.scheduleById(scheduleId);
+    if (conflict === null || s === null) {
+      CalendarConflictStore.remove(scheduleId);
+      return false;
+    }
+    const b: CalendarBridge = activeCalendarBridge();
+    const link: CalendarLink | null = CalendarLinkStore.linkFor(scheduleId);
+    try {
+      let ok: boolean = false;
+      if (link !== null && link.eventId >= 0) {
+        ok = await b.updateEvent(link.eventId, s);
+      } else {
+        const id: number = await b.addEvent(s);
+        ok = id >= 0;
+        if (ok && link !== null) {
+          link.eventId = id;
+        }
+      }
+      if (!ok) {
+        return false;
+      }
+    } catch (err) {
+      return false;
+    }
+    if (link !== null) {
+      link.revision = s.revision;
+      applyScheduleSnapshot(link, s);
+      const all: CalendarLink[] = CalendarLinkStore.load();
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].scheduleId === scheduleId) {
+          all[i] = link;
+        }
+      }
+      CalendarLinkStore.save(all);
+    }
+    CalendarConflictStore.remove(scheduleId);
+    return true;
+  }
+
+  // 裁决 B：采用系统日历 → 回写 GNX 并刷新基线（unsupported 形态不允许采用）
+  static async resolveTakeSystem(scheduleId: string): Promise<boolean> {
+    const conflict: CalendarConflict | null = CalendarConflictStore.forId(scheduleId);
+    if (conflict === null || conflict.sysJson === '') {
+      CalendarConflictStore.remove(scheduleId);
+      return false;
+    }
+    if (conflict.kind === 'unsupported') {
+      return false;
+    }
+    const ev: SystemEventSnapshot = JSON.parse(conflict.sysJson) as SystemEventSnapshot;
+    const invalid: string = validateSystemSnapshot(ev);
+    if (invalid !== '') {
+      return false;
+    }
+    CalendarSync.applySystemToGnx(scheduleId, ev);
+    const updated: Schedule | null = ScheduleStore.scheduleById(scheduleId);
+    const link: CalendarLink | null = CalendarLinkStore.linkFor(scheduleId);
+    if (updated !== null && link !== null) {
+      link.revision = updated.revision;
+      applyScheduleSnapshot(link, updated);
+      const all: CalendarLink[] = CalendarLinkStore.load();
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].scheduleId === scheduleId) {
+          all[i] = link;
+        }
+      }
+      CalendarLinkStore.save(all);
+    }
+    CalendarConflictStore.remove(scheduleId);
+    return true;
+  }
+
   static async requestThenSync(schedules: Schedule[]): Promise<CalendarSyncReport> {
     const bridge: CalendarBridge = activeCalendarBridge();
     let ok: boolean = false;
@@ -283,7 +629,6 @@ export class CalendarSync {
     return report;
   }
 
-  // 非阻塞后台触发（写路径/启动/回前台）：失败只记日志
   static triggerBackground(schedules: Schedule[]): void {
     CalendarSync.syncAll(schedules).catch((err: Error) => {
       hilog.warn(DOMAIN, TAG, 'calendar background sync failed: %{public}s', err.message);

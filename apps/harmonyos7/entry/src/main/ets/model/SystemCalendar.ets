@@ -23,6 +23,49 @@ const TAG = 'GNX';
 export const GNX_CALENDAR_ACCOUNT_NAME: string = 'gravity-nexus';
 export const GNX_CALENDAR_DISPLAY_NAME: string = 'Gravity Nexus';
 
+// PR #20：系统事件快照（仅专属账户读取；用于双向差异判定）
+export class SystemEventSnapshot {
+  id: number = -1;
+  title: string = '';
+  description: string = '';
+  location: string = '';
+  startMillis: number = -1;
+  endMillis: number = -1;
+  isAllDay: boolean = false;
+
+  constructor(id: number, title: string, description: string, location: string,
+    startMillis: number, endMillis: number, isAllDay: boolean) {
+    this.id = id;
+    this.title = title;
+    this.description = description;
+    this.location = location;
+    this.startMillis = startMillis;
+    this.endMillis = endMillis;
+    this.isAllDay = isAllDay;
+  }
+}
+
+// 时间戳 → 本地 'YYYY-MM-DD' / 'HH:mm'（双向同步反解析；边界在单测覆盖）
+export function millisToDateStr(millis: number): string {
+  if (!Number.isFinite(millis) || millis < 0) {
+    return '';
+  }
+  const d: Date = new Date(millis);
+  const m: number = d.getMonth() + 1;
+  const day: number = d.getDate();
+  return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
+
+export function millisToTimeStr(millis: number): string {
+  if (!Number.isFinite(millis) || millis < 0) {
+    return '';
+  }
+  const d: Date = new Date(millis);
+  const h: number = d.getHours();
+  const mi: number = d.getMinutes();
+  return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+}
+
 // 单向同步所需的最小系统能力（真实实现与 mock 同一契约）
 export interface CalendarBridge {
   // 权限是否已授予（拒绝时所有同步静默跳过，GNX 功能不受影响）
@@ -40,6 +83,9 @@ export interface CalendarBridge {
   // PR #18 复审 P1：批量校验事件是否仍存在（仅限专属账户）。
   // 返回存在的 id 列表；null = 无法确认（临时异常，调用方不得据此重建以免重复）。
   existingEventIds(ids: number[]): Promise<number[] | null>;
+  // PR #20 双向同步：批量读取事件快照（仅专属账户）。
+  // null = 无法确认（权限/临时异常）→ 整轮同步安全跳过，不得据此判冲突或回写。
+  readEvents(ids: number[]): Promise<SystemEventSnapshot[] | null>;
 }
 
 // ohosTest 注入钩子：非 null 时优先使用（生产恒 null，走真实系统日历）
@@ -264,6 +310,39 @@ export class RealCalendarBridge implements CalendarBridge {
       const e: BusinessError = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'updateEvent failed (treat as externally deleted): %{public}s', e.message);
       return false;
+    }
+  }
+
+  // PR #20：批量读取事件快照（限专属账户；只读映射内 id，不枚举其他账户）
+  async readEvents(ids: number[]): Promise<SystemEventSnapshot[] | null> {
+    if (ids.length === 0) {
+      return [];
+    }
+    if (this.calendar === null && !(await this.ensureCalendar())) {
+      return null;
+    }
+    try {
+      const events: calendarManager.Event[] = await this.calendar!.getEvents(
+        calendarManager.EventFilter.filterById(ids),
+        ['id', 'title', 'description', 'location', 'startTime', 'endTime', 'isAllDay']);
+      const out: SystemEventSnapshot[] = [];
+      for (const e of events) {
+        if (typeof e.id !== 'number') {
+          continue;
+        }
+        const loc: string = e.location !== undefined && typeof e.location.location === 'string'
+          ? e.location.location : '';
+        out.push(new SystemEventSnapshot(e.id, typeof e.title === 'string' ? e.title : '',
+          typeof e.description === 'string' ? e.description : '', loc,
+          typeof e.startTime === 'number' ? e.startTime : -1,
+          typeof e.endTime === 'number' ? e.endTime : -1,
+          e.isAllDay === true));
+      }
+      return out;
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'readEvents failed (unknown state): %{public}s', e.message);
+      return null;
     }
   }
 
