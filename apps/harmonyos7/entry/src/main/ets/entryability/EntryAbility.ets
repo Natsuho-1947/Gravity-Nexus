@@ -6,6 +6,9 @@ import { ScheduleStore, ScheduleProposalStore } from '../model/Schedule';
 import { SyncStore } from '../model/Sync';
 import { SyncSchema } from '../model/SyncSchema';
 import { ReliableStore } from '../model/ReliableStore';
+import { CalendarSync } from '../model/CalendarSync';
+import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
+import { RealCalendarBridge } from '../model/SystemCalendar';
 
 const DOMAIN = 0x0000;
 
@@ -30,6 +33,13 @@ export default class EntryAbility extends UIAbility {
     // PR #14 P1-3：日程超时巡检同入口补齐——status='planned' 且 date 已过今天的
     // 日程在此记一次系统 overdue 事件（去重标记持久化，跨重启不重复）
     ScheduleStore.checkOverdue();
+    // PR #18：系统日历单向同步——注册写路径触发器并在启动时补一轮
+    // （权限未授予时内部静默跳过，GNX 功能不受影响）
+    RealCalendarBridge.getInstance().setContext(this.context);
+    CalendarSyncNotify.impl = () => {
+      CalendarSync.triggerBackground(ScheduleStore.load());
+    };
+    CalendarSync.triggerBackground(ScheduleStore.load());
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
@@ -68,6 +78,8 @@ export default class EntryAbility extends UIAbility {
     // PR #14 P1-3：日程超时巡检同入口（回前台跨过 date 的 planned 日程补记）
     ScheduleStore.checkOverdue();
     AppStorage.setOrCreate<number>('gnx_foreground_tick', Date.now());
+    // PR #18：回前台补一轮系统日历单向同步（外部删除的事件在此重建）
+    CalendarSync.triggerBackground(ScheduleStore.load());
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 

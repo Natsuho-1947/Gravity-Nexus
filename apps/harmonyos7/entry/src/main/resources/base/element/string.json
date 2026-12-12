@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "Gravity Nexus"
+    },
+    {
+      "name": "calendar_permission_reason",
+      "value": "将 GNX 日程同步到系统日历的专属账户，方便在系统日历中查看"
     }
   ]
 }

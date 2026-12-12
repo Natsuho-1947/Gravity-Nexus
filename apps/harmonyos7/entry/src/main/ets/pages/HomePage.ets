@@ -3,6 +3,7 @@ import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
+import { Schedule, ScheduleProposalStore } from '../model/Schedule';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -18,6 +19,7 @@ export struct HomePage {
   @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
   @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
   @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
+  @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
@@ -41,6 +43,7 @@ export struct HomePage {
   // 首页每次切入都会重建（条件渲染），此时重读最新项目数据保证同步
   private loadProjects(): void {
     ProjectStore.ensureSeeded();
+    this.proposals = ScheduleProposalStore.load();
     const today: string = formatDate(new Date());
     // Issue #4：已完成的不再进首页任何列表（只在项目栏(已完成)分组可见）
     // Issue #7 v8 阶段三：合并读——ScheduleStore 日程映射为伪 Project 一并参与
@@ -108,6 +111,48 @@ export struct HomePage {
       .height(148)
       .onClick(() => {
         this.refreshStatus();
+      })
+    }
+  }
+
+  // PR #16 收尾：待审批摘要——真实数量 + 首条提案名；为空保持占位文案
+  private approvalSummary(): string {
+    if (this.proposals.length === 0) {
+      return '暂无待审批事项';
+    }
+    const first: Schedule = this.proposals[0];
+    const name: string = first.name !== '' ? first.name : '未命名日程';
+    if (this.proposals.length === 1) {
+      return name;
+    }
+    return this.proposals.length + ' 项 · ' + name;
+  }
+
+  // 待审批卡：与信息位同构，但可点击跳转日程页（tab 14）处理提案
+  @Builder
+  approvalTile() {
+    GlassCard() {
+      Column() {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.seal'))
+            .fontSize(20)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text('待审批')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+        }
+        Blank()
+        Text(this.approvalSummary())
+          .fontSize(12)
+          .fontColor(this.proposals.length > 0 ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .onClick(() => {
+        this.onOpenTab(14);
       })
     }
   }
@@ -368,7 +413,7 @@ export struct HomePage {
       // 优先级最低的两个信息位：审批在前、后端状态在后
       Row({ space: 12 }) {
         Column() {
-          this.infoTile($r('sys.symbol.seal'), '待审批', '暂无待审批事项')
+          this.approvalTile()
         }
         .layoutWeight(1)
 

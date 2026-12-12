@@ -49,8 +49,13 @@ This log separates confirmed user decisions from working directions and unresolv
   O-001：~~Fold S 上可用的 DevEco Studio / DevEco Code 具体版本是什么？~~ 2026-11-28 部分解决：DevEco Studio + DevEco Code 可在本机运行；构建与部署已端到端验证（具体版本号尚未记录）。
 - O-002: ~~How much free disk space remains, and what are the actual SDK/toolchain requirements?~~ Partially resolved 2026-11-28: toolchain fits and works on-device; exact free-space figure still unrecorded.  
   O-002：~~设备还剩多少可用磁盘空间？SDK 和工具链的实际空间要求是多少？~~ 2026-11-28 部分解决：工具链已在本机装下并可用；确切剩余空间数值尚未记录。
-- O-003: Which HarmonyOS Calendar Kit APIs and permissions are available on the target SDK/device?  
-  O-003：目标 SDK/设备支持哪些 HarmonyOS Calendar Kit API 和权限？
+- O-003: ~~Which HarmonyOS Calendar Kit APIs and permissions are available on the target SDK/device?~~ Resolved 2026-12-12 on Fold S (API 26 / HarmonyOS, compatibleSdkVersion 26.0.0). Verified in `@ohos.calendarManager` (imported via `@kit.CalendarKit` → `calendarManager`):
+  - `calendarManager.getCalendarManager(context)` → `CalendarManager`; `createCalendar(account)` / `getCalendar(account)` with `CalendarAccount { name, type: CalendarType.LOCAL, displayName }` — a dedicated "Gravity Nexus" local account can be created and reused on-device.
+  - `Calendar.addEvent(event): Promise<number>` / `updateEvent(event)` / `deleteEvent(id)` / `getEvents(EventFilter.filterById([...]))` all usable; `Event { type: EventType.NORMAL, title, description, startTime, endTime, isAllDay, identifier }` covers the GNX schedule shape.
+  - Permissions: `ohos.permission.READ_CALENDAR` + `ohos.permission.WRITE_CALENDAR` (user_grant; `WRITE_WHOLE_CALENDAR`/`READ_WHOLE_CALENDAR` also accepted by the API annotations). Declared in `module.json5` with reason/usedScene and requested at runtime via `abilityAccessCtrl.requestPermissionsFromUser`.
+  - Limitation observed: the ArkTS checker still emits informational 28079 "apply for permission" hints on SDK API calls even when the permission is declared — harmless (build passes); no platform-level restriction found for third-party local accounts.
+  - Scope decision (Slice 1): GNX stays canonical; only one-way GNX → dedicated system calendar account is implemented (no reverse write-back yet), other system calendars are never read or modified.
+  O-003：~~目标 SDK/设备支持哪些 HarmonyOS Calendar Kit API 和权限？~~ 2026-12-12 在 Fold S（API 26，compatibleSdkVersion 26.0.0）实测解决：`@ohos.calendarManager`（经 `@kit.CalendarKit` 的 `calendarManager` 导入）可创建/复用专属本地账户（`CalendarType.LOCAL` + displayName "Gravity Nexus"），addEvent/updateEvent/deleteEvent/getEvents 均可用；权限为 user_grant 的 `READ_CALENDAR` + `WRITE_CALENDAR`（`*_WHOLE_CALENDAR` 亦被 API 注解接受），已在 module.json5 声明并在运行时申请。唯一遗留为 ArkTS 检查器对已声明权限仍提示 28079 信息级告警（不影响构建）。Slice 1 范围：GNX 权威，仅做 GNX → 专属账户单向同步，绝不读取/修改其他系统日历。
 - O-004: What background execution and transfer behavior can the HarmonyOS app reliably use?  
   O-004：HarmonyOS 应用能够可靠使用哪些后台执行和文件传输能力？
 - O-005: Is remote access LAN-only, LAN + Tailscale, or another design?  

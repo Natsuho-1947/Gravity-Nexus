@@ -17,6 +17,7 @@ import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { ReliableStore } from './ReliableStore';
 import { formatDate, bumpDataTick, ProjectStore } from './Project';
+import { CalendarSyncNotify } from './CalendarSyncNotify';
 
 // v8 §5：人员引用——attendees（实际参与者）与 cc（知晓人）共用的最小人员结构
 export class PersonRef {
@@ -221,6 +222,7 @@ export class ScheduleStore {
     bumpDataTick();
     ScheduleStore.drainOutbox();
     ScheduleStore.checkOverdue();
+    CalendarSyncNotify.scheduleChanged();
   }
 
   // 修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写。
@@ -256,6 +258,7 @@ export class ScheduleStore {
       ScheduleStore.drainOutbox();
       // 运行期改期/完成态 → 立即巡检：改到过去当场记 overdue 事件，不等下次启动
       ScheduleStore.checkOverdue();
+      CalendarSyncNotify.scheduleChanged();
       return;
     }
   }
@@ -289,6 +292,7 @@ export class ScheduleStore {
     }
     bumpDataTick();
     ScheduleStore.drainOutbox();
+    CalendarSyncNotify.scheduleChanged();
   }
 
   // PR #16：批准 Agent 提案——按远端 revision rebase 落库为 planned 并上行。
@@ -335,6 +339,7 @@ export class ScheduleStore {
     bumpDataTick();
     ScheduleStore.drainOutbox();
     ScheduleStore.checkOverdue();
+    CalendarSyncNotify.scheduleChanged();
     return '';
   }
 
