@@ -274,6 +274,49 @@ export class ScheduleStore {
     ScheduleStore.drainOutbox();
   }
 
+  // PR #16：批准 Agent 提案——按远端 revision rebase 落库为 planned 并上行。
+  // baseRev=提案远端版本（服务端 storedRev 必须等于它才 applied，见 backend
+  // /agent/tasks/ops 版本校验），newRev=baseRev+1；审计记 create；决策记录写入
+  // 提案存储（approved），随后移除提案。已存在同 id 正式日程时跳过（幂等）。
+  // 编辑过的提案草稿（名称/日期/时间等）随对象一并提交。
+  static approveProposal(p: Schedule, actor: string): void {
+    for (const s of ScheduleStore.load()) {
+      if (s.id === p.id) {
+        ScheduleProposalStore.remove(p.id);
+        return;
+      }
+    }
+    const baseRev: number = p.revision > 0 ? p.revision : 0;
+    p.status = 'planned';
+    p.revision = baseRev + 1;
+    p.origin = p.origin !== '' ? p.origin : 'agent';
+    p.lastModifiedBy = actor;
+    p.updatedAt = new Date().toISOString();
+    const list: Schedule[] = ScheduleStore.load();
+    list.push(p);
+    ReliableStore.setString(ScheduleStore.KEY, JSON.stringify(list));
+    ScheduleStore.enqueueOp(p, 'upsert', baseRev, p.revision, actor);
+    ScheduleStore.recordEvent(actor, 'create', p, []);
+    ScheduleProposalStore.recordDecision(p.id, 'approved', baseRev);
+    ScheduleProposalStore.remove(p.id);
+    bumpDataTick();
+    ScheduleStore.drainOutbox();
+    ScheduleStore.checkOverdue();
+  }
+
+  // PR #16：拒绝 Agent 提案——不落正式日程、不上行；记决策（rejected @ 当前提案
+  // 版本），服务端记录保留。Agent 若提高 revision 重新提案，下行会再次进入提案区。
+  static rejectProposal(id: string, actor: string): void {
+    const p: Schedule | null = ScheduleProposalStore.proposalById(id);
+    const rev: number = p !== null ? p.revision : 0;
+    ScheduleProposalStore.recordDecision(id, 'rejected', rev);
+    ScheduleProposalStore.remove(id);
+    const event: ActivityEvent = new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
+      SyncStore.deviceId(), actor, 'reject', 'schedule', id, p !== null ? p.name : '', [], rev);
+    SyncStore.record(event);
+    bumpDataTick();
+  }
+
   // PR #14 P1-3：日程超时巡检——对照 ProjectStore.checkOverdue（Issue #4）语义，
   // status='planned' 且 date 已过今天 → 记一次系统事件（actor='system'，action='overdue'，
   // changedFields=['date']）。去重键 'schedule|{id}|{date}' 存 gnx_overdue_marks
@@ -350,5 +393,210 @@ export class ScheduleStore {
     const event: ActivityEvent = new ActivityEvent(SyncStore.newId(), new Date().toISOString(),
       SyncStore.deviceId(), actor, action, 'schedule', s.id, s.name, changedFields, s.revision);
     SyncStore.record(event);
+  }
+}
+
+// ============================================================================
+// PR #16（Phase 3）：Agent 日程提案审批流。
+// 概念依据 docs/DATA_MODEL.md：日历事件 status ∈ (proposed, confirmed, cancelled)。
+// 本客户端用 status='proposed' 标记"Agent 提出、待用户审批"的远端日程：
+// - 下行（SyncCoordinator.mergeScheduleRecords）把 proposed 记录分流到本存储，
+//   不进入正式日程列表（ScheduleStore），也不进旧视图（伪 Project）；
+// - 用户批准 → ScheduleStore.approveProposal 按远端 revision rebase 落库为
+//   planned 并上行 upsert（baseRev=远端版本，服务端校验一致后落盘）；
+// - 用户拒绝 → 只记本地决策（服务端记录保留；Agent 提高 revision 可重新提案，
+//   见 decisionFor/recordDecision 的 revision 比较）。
+// ============================================================================
+
+// 用户对某提案的最终决策（用于下行去重与"Agent 改版后重新提案"判定）
+export class ProposalDecision {
+  id: string = '';
+  decision: string = ''; // 'approved' | 'rejected'
+  revision: number = 0; // 决策时对应的提案版本
+  decidedAt: string = '';
+
+  constructor(id: string, decision: string, revision: number, decidedAt: string) {
+    this.id = id;
+    this.decision = decision;
+    this.revision = revision;
+    this.decidedAt = decidedAt;
+  }
+}
+
+export class ScheduleProposalStore {
+  private static readonly KEY = 'gnx_schedule_proposals';
+  private static readonly DEC_KEY = 'gnx_schedule_proposal_decisions';
+
+  static initPersistence(): void {
+    PersistentStorage.persistProp<string>(ScheduleProposalStore.KEY, '');
+    PersistentStorage.persistProp<string>(ScheduleProposalStore.DEC_KEY, '');
+  }
+
+  static load(): Schedule[] {
+    const text: string | undefined = AppStorage.get<string>(ScheduleProposalStore.KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    const parsed: Schedule[] = JSON.parse(text);
+    for (const s of parsed) {
+      if (!s.name) {
+        s.name = '';
+      }
+      if (!s.desc) {
+        s.desc = '';
+      }
+      if (!s.color) {
+        s.color = '#B8860B';
+      }
+      if (!s.date) {
+        s.date = '';
+      }
+      s.isAllDay = s.isAllDay !== false;
+      if (!s.startTime) {
+        s.startTime = '';
+      }
+      if (!s.endTime) {
+        s.endTime = '';
+      }
+      s.status = 'proposed';
+      if (!s.completedAt) {
+        s.completedAt = '';
+      }
+      if (!s.projectId) {
+        s.projectId = '';
+      }
+      if (!(s.attendees instanceof Array)) {
+        s.attendees = [];
+      }
+      if (!(s.cc instanceof Array)) {
+        s.cc = [];
+      }
+      if (!(s.legacyCcSent instanceof Array)) {
+        s.legacyCcSent = [];
+      }
+      s.byAgent = s.byAgent === true;
+      s.hidden = s.hidden === true;
+      if (!s.sourceProjectId) {
+        s.sourceProjectId = '';
+      }
+      if (!s.revision) {
+        s.revision = 1;
+      }
+      if (!s.origin) {
+        s.origin = 'agent';
+      }
+      if (!s.lastModifiedBy) {
+        s.lastModifiedBy = 'agent';
+      }
+    }
+    return parsed;
+  }
+
+  static save(list: Schedule[]): void {
+    ReliableStore.setString(ScheduleProposalStore.KEY, JSON.stringify(list));
+  }
+
+  static proposalById(id: string): Schedule | null {
+    for (const p of ScheduleProposalStore.load()) {
+      if (p.id === id) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  // 下行汇入：按 id 覆盖（远端 revision 更高的提案内容为准）或新增
+  static upsert(p: Schedule): void {
+    const list: Schedule[] = ScheduleProposalStore.load();
+    let found: boolean = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === p.id) {
+        list[i] = p;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      list.push(p);
+    }
+    ScheduleProposalStore.save(list);
+  }
+
+  // 移除提案（批准/拒绝/远端墓碑）；返回是否确实移除
+  static remove(id: string): boolean {
+    const list: Schedule[] = ScheduleProposalStore.load();
+    const rest: Schedule[] = [];
+    let removed: boolean = false;
+    for (const p of list) {
+      if (p.id === id) {
+        removed = true;
+      } else {
+        rest.push(p);
+      }
+    }
+    if (removed) {
+      ScheduleProposalStore.save(rest);
+    }
+    return removed;
+  }
+
+  // 用户在审批前编辑提案（仅本地草稿，不改远端版本；批准时按草稿内容提交）
+  static update(id: string, mutate: (p: Schedule) => void): boolean {
+    const list: Schedule[] = ScheduleProposalStore.load();
+    for (const p of list) {
+      if (p.id === id) {
+        mutate(p);
+        ScheduleProposalStore.save(list);
+        bumpDataTick();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static decisions(): ProposalDecision[] {
+    const text: string | undefined = AppStorage.get<string>(ScheduleProposalStore.DEC_KEY);
+    if (text === undefined || text === '') {
+      return [];
+    }
+    const parsed: ProposalDecision[] = JSON.parse(text);
+    for (const d of parsed) {
+      if (!d.decision) {
+        d.decision = '';
+      }
+      if (!d.revision) {
+        d.revision = 0;
+      }
+      if (!d.decidedAt) {
+        d.decidedAt = '';
+      }
+    }
+    return parsed;
+  }
+
+  static decisionFor(id: string): ProposalDecision | null {
+    for (const d of ScheduleProposalStore.decisions()) {
+      if (d.id === id) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  static recordDecision(id: string, decision: string, revision: number): void {
+    const list: ProposalDecision[] = ScheduleProposalStore.decisions();
+    const now: string = new Date().toISOString();
+    let found: boolean = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        list[i] = new ProposalDecision(id, decision, revision, now);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      list.push(new ProposalDecision(id, decision, revision, now));
+    }
+    ReliableStore.setString(ScheduleProposalStore.DEC_KEY, JSON.stringify(list));
   }
 }

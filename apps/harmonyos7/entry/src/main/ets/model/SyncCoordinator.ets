@@ -20,7 +20,7 @@
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload } from '../net/AgentClient';
 import { ActivityEvent, ConflictItem, SyncStore, entityResolved } from './Sync';
 import { ProjectStore, bumpDataTick } from './Project';
-import { Schedule, ScheduleStore } from './Schedule';
+import { Schedule, ScheduleStore, ScheduleProposalStore, ProposalDecision } from './Schedule';
 import { SyncSchema } from './SyncSchema';
 import { scheduleFromRemoteJson, applyRemoteSchedule } from './UnifiedTasks';
 
@@ -138,6 +138,20 @@ export class SyncCoordinator {
   // pendingEntities 防复活：离线新建/删除尚未送达时不导入/不覆盖（等投递对账
   // 后自然收敛）。返回是否有数据变更。
   static mergeScheduleRecords(remotes: RemoteTaskRecord[]): boolean {
+    // PR #16（Phase 3）：status='proposed' 的远端日程是 Agent 提案——分流到提案区，
+    // 不导入正式日程、不进旧视图；批准/拒绝的版本决策用于去重，Agent 改版后重提。
+    const liveRemotes: RemoteTaskRecord[] = [];
+    let changed: boolean = false;
+    for (const r of remotes) {
+      const parsed: Schedule = JSON.parse(JSON.stringify(r)) as Schedule;
+      if (parsed.status === 'proposed') {
+        if (SyncCoordinator.mergeProposal(r)) {
+          changed = true;
+        }
+      } else {
+        liveRemotes.push(r);
+      }
+    }
     const list: Schedule[] = ScheduleStore.load();
     const pendingEntities: string[] = [];
     for (const e of SyncStore.pendingOutbox()) {
@@ -145,8 +159,7 @@ export class SyncCoordinator {
         pendingEntities.push(e.entityId);
       }
     }
-    let changed: boolean = false;
-    for (const r of remotes) {
+    for (const r of liveRemotes) {
       let local: Schedule | undefined = undefined;
       for (const s of list) {
         if (s.id === r.id) {
@@ -196,5 +209,33 @@ export class SyncCoordinator {
       ScheduleStore.checkOverdue();
     }
     return changed;
+  }
+
+  // PR #16：Agent 提案下行合并。返回提案区是否有变化。
+  // - 远端墓碑 → 移除本地提案（不产生冲突：提案从未落正式日程）
+  // - 已批准/已入库（正式日程存在同 id）→ 跳过，避免审批后又被重新提出来
+  // - 已有决策且决策版本 >= 远端版本 → 跳过（拒绝/批准的旧提案不复活）
+  // - 否则写/更新提案区；revision 采纳远端，供审批时做 baseRev
+  static mergeProposal(r: RemoteTaskRecord): boolean {
+    if (r.deleted) {
+      return ScheduleProposalStore.remove(r.id);
+    }
+    for (const s of ScheduleStore.load()) {
+      if (s.id === r.id) {
+        return false;
+      }
+    }
+    const decision: ProposalDecision | null = ScheduleProposalStore.decisionFor(r.id);
+    if (decision !== null && r.revision <= decision.revision) {
+      return false;
+    }
+    const existing: Schedule | null = ScheduleProposalStore.proposalById(r.id);
+    if (existing !== null && existing.revision >= r.revision) {
+      return false; // 本地已是最新（或用户已编辑草稿），不覆盖
+    }
+    const proposal: Schedule = scheduleFromRemoteJson(JSON.stringify(r));
+    proposal.status = 'proposed';
+    ScheduleProposalStore.upsert(proposal);
+    return true;
   }
 }

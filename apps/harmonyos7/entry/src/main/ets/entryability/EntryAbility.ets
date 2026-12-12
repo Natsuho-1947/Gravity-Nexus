@@ -2,7 +2,7 @@ import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.Ab
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { ProjectStore } from '../model/Project';
-import { ScheduleStore } from '../model/Schedule';
+import { ScheduleStore, ScheduleProposalStore } from '../model/Schedule';
 import { SyncStore } from '../model/Sync';
 import { SyncSchema } from '../model/SyncSchema';
 import { ReliableStore } from '../model/ReliableStore';
@@ -16,6 +16,7 @@ export default class EntryAbility extends UIAbility {
     // 为权威覆盖/迁移（写穿透 + fsync，进程被杀/设备重启不丢数据）。
     ProjectStore.initPersistence();
     ScheduleStore.initPersistence();
+    ScheduleProposalStore.initPersistence();
     SyncStore.init();
     ReliableStore.init(this.context);
     // Issue #7（Schedule v8 §1）：Schema 三分支——升级走两键批量原子提交
