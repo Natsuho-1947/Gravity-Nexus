@@ -396,7 +396,7 @@ struct Index {
             } else if (this.currentTab === 2) {
               CalendarPage()
             } else if (this.currentTab === 3) {
-              ProjectsPage({ mode: 'project' })
+              ProjectsPage()
             } else if (this.currentTab === 14) {
               // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
               // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
