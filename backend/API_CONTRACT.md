@@ -179,6 +179,7 @@ Layout / 存储布局：`<dataDir>/files/<id>.bin`（临时文件 + atomic renam
 ### `POST /files` — upload a new file / 新建文件
 
 Headers: `Content-Type`（MIME）、`X-File-Name`（展示名）、`X-File-Sha256`（可选，客户端算好的 SHA-256，必须与服务端一致）。
+非 ASCII 文件名推荐同时发送 `X-File-Name-Encoding: uri`，此时 `X-File-Name` 为 `encodeURIComponent` 结果，服务端解码后落库；解码失败返回 `400 INVALID_NAME`。不带该头时按原样使用（兼容直接 `curl`）。
 Body: raw bytes. 原始字节。
 - `201` 返回元数据；`413 BODY_TOO_LARGE` 超限；`400 HASH_MISMATCH` 哈希不一致（不落盘）；`400 INVALID_NAME`。
 

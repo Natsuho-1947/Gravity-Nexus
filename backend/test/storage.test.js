@@ -231,3 +231,33 @@ test('storage: delete removes metadata and blob', async () => {
   const blob = path.join(TEST_STORAGE_DIR, 'files', up.json.id + '.bin');
   assert.equal(fs.existsSync(blob), false);
 });
+
+test('storage: URI-encoded non-ASCII file names round-trip correctly', async () => {
+  const body = Buffer.from('会议内容');
+  const name = '会议纪要 2026.txt';
+  const up = await request('POST', '/files', {
+    body,
+    headers: {
+      'Content-Type': 'text/plain',
+      'X-File-Name': encodeURIComponent(name),
+      'X-File-Name-Encoding': 'uri',
+    },
+  });
+  assert.equal(up.status, 201);
+  assert.equal(up.json.name, name);
+  const list = await request('GET', '/files');
+  const item = list.json.files.find((f) => f.id === up.json.id);
+  assert.ok(item);
+  assert.equal(item.name, name);
+  const down = await request('GET', '/files/' + up.json.id + '/content');
+  assert.equal(down.buffer.equals(body), true);
+});
+
+test('storage: invalid URI-encoded name is rejected', async () => {
+  const res = await request('POST', '/files', {
+    body: Buffer.from('x'),
+    headers: { 'X-File-Name': '%E0%A4%A', 'X-File-Name-Encoding': 'uri' },
+  });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.error.code, 'INVALID_NAME');
+});

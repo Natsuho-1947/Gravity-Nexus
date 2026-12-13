@@ -25,6 +25,9 @@ export class FilePickerHook {
 }
 
 export class FilePickerBridge {
+  // 读取上限（与后端默认 16MB 对齐；测试可修改）
+  static MAX_PICK_BYTES: number = 16 * 1024 * 1024;
+
   // 选取一个文件（DocumentViewPicker；用户取消返回 null）
   static async pickFile(context: common.Context | undefined): Promise<PickedFile | null> {
     if (FilePickerHook.pickImpl !== null) {
@@ -41,16 +44,36 @@ export class FilePickerBridge {
       return null;
     }
     const uri: string = uris[0];
+    let file: fileIo.File | null = null;
     try {
-      const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       const stat: fileIo.Stat = fileIo.statSync(file.fd);
+      if (stat.size > FilePickerBridge.MAX_PICK_BYTES) {
+        throw new Error('文件超过 ' + Math.floor(FilePickerBridge.MAX_PICK_BYTES / (1024 * 1024)) +
+          'MB 上限，已取消读取');
+      }
       const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
       fileIo.readSync(file.fd, buffer);
-      fileIo.closeSync(file);
-      const name: string = uri.substring(uri.lastIndexOf('/') + 1);
+      // URI 中的文件名可能是百分比编码（中文/空格），还原失败时保留原文
+      const raw: string = uri.substring(uri.lastIndexOf('/') + 1);
+      let name: string = raw;
+      try {
+        name = decodeURIComponent(raw);
+      } catch (e) {
+        name = raw;
+      }
       return new PickedFile(name, '', new Uint8Array(buffer));
     } catch (err) {
-      throw new Error('读取所选文件失败');
+      throw new Error((err as Error).message !== undefined && (err as Error).message !== ''
+        ? (err as Error).message : '读取所选文件失败');
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          // 关闭失败不覆盖原始异常
+        }
+      }
     }
   }
 
@@ -70,14 +93,22 @@ export class FilePickerBridge {
     }
     const safe: string = FilePickerBridge.sanitizeName(name);
     const path: string = dir + '/' + safe;
+    let file: fileIo.File | null = null;
     try {
-      const file: fileIo.File = fileIo.openSync(path,
+      file = fileIo.openSync(path,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       fileIo.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      fileIo.closeSync(file);
       return path;
     } catch (err) {
       throw new Error('写入下载文件失败');
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          // 关闭失败不覆盖原始异常
+        }
+      }
     }
   }
 

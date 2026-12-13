@@ -75,11 +75,16 @@ export class HttpStorageTransport implements StorageTransport {
         let text: string = '';
         if (resp.result instanceof ArrayBuffer) {
           bytes = new Uint8Array(resp.result);
-          text = '';
-          try {
-            text = decodeText(bytes);
-          } catch (e) {
-            text = '';
+          // 仅对疑似 JSON/文本响应做解码；二进制文件体不做无效 UTF-8 转码
+          const ct: string = typeof resp.header['content-type'] === 'string'
+            ? String(resp.header['content-type']).toLowerCase() : '';
+          const textual: boolean = ct.indexOf('json') >= 0 || ct.indexOf('text') >= 0;
+          if (textual) {
+            try {
+              text = decodeText(bytes);
+            } catch (e) {
+              text = '';
+            }
           }
         } else if (typeof resp.result === 'string') {
           text = resp.result;
@@ -138,7 +143,9 @@ export class StorageClient {
     const localSha: string = await sha256Hex(bytes);
     const headers: Record<string, string> = {
       'Content-Type': mimeType === '' ? 'application/octet-stream' : mimeType,
-      'X-File-Name': name,
+      // 非 ASCII 文件名：URI 分量编码发送 + 显式编码头（服务端据此解码）
+      'X-File-Name': encodeURIComponent(name),
+      'X-File-Name-Encoding': 'uri',
       'X-File-Sha256': localSha
     };
     const resp: StorageResponse = await StorageClient.transport().send('POST', '/files', headers, bytes);
@@ -154,7 +161,7 @@ export class StorageClient {
 
   // 下载：本地摘要与服务端头/元数据比对，不一致拒绝返回内容
   static async download(id: string): Promise<DownloadResult> {
-    const resp: StorageResponse = await StorageClient.transport().send('GET', '/files/' + id + '/content', {});
+    const resp: StorageResponse = await StorageClient.transport().send('GET', '/files/' + encodeURIComponent(id) + '/content', {});
     if (resp.status !== 200) {
       throw new Error(StorageClient.errorMessage(resp, '下载失败'));
     }
@@ -172,7 +179,7 @@ export class StorageClient {
   }
 
   static async remove(id: string): Promise<void> {
-    const resp: StorageResponse = await StorageClient.transport().send('DELETE', '/files/' + id, {});
+    const resp: StorageResponse = await StorageClient.transport().send('DELETE', '/files/' + encodeURIComponent(id), {});
     if (resp.status !== 200) {
       throw new Error(StorageClient.errorMessage(resp, '删除失败'));
     }

@@ -57,6 +57,24 @@ function headerRev(req) {
   return raw !== '' && Number.isInteger(n) && n >= 0 ? n : null;
 }
 
+// 解析展示文件名：客户端可能以 URI 编码发送（X-File-Name-Encoding: uri），
+// 非 ASCII 文件名因此不会在 HTTP 头里乱码；不带该头时保持原样（兼容 curl）。
+function resolveFileName(req) {
+  const raw = headerString(req, 'x-file-name');
+  if (raw === '') {
+    return '';
+  }
+  const encoding = headerString(req, 'x-file-name-encoding').toLowerCase();
+  if (encoding !== 'uri') {
+    return raw;
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch (e) {
+    throw new StorageError(400, 'INVALID_NAME', 'X-File-Name is not valid URI-encoded text.');
+  }
+}
+
 // 返回 true 表示已处理（调用方不再继续路由）
 function handleStorageRoutes(req, res, url, deps) {
   const store = deps.store;
@@ -74,7 +92,13 @@ function handleStorageRoutes(req, res, url, deps) {
           return sendError(res, err.status, err.code, err.message);
         }
         try {
-          const newName = headerString(req, 'x-file-name');
+          let newName = '';
+          try {
+            newName = resolveFileName(req);
+          } catch (e) {
+            const se = e instanceof StorageError ? e : new StorageError(400, 'INVALID_NAME', 'Invalid file name.');
+            return sendError(res, se.status, se.code, se.message);
+          }
           const newMime = headerString(req, 'content-type');
           const meta = store.put({
             name: newName === '' ? undefined : newName,
@@ -132,7 +156,13 @@ function handleStorageRoutes(req, res, url, deps) {
           return sendError(res, 400, 'INVALID_BODY', 'X-Base-Rev header is required for updates.');
         }
         try {
-          const name = headerString(req, 'x-file-name');
+          let name = '';
+          try {
+            name = resolveFileName(req);
+          } catch (e) {
+            const se = e instanceof StorageError ? e : new StorageError(400, 'INVALID_NAME', 'Invalid file name.');
+            return sendError(res, se.status, se.code, se.message);
+          }
           const mime = headerString(req, 'content-type');
           const meta = store.put({
             id: id,

@@ -50,9 +50,13 @@ class MockTransport implements StorageTransport {
     }
     if (method === 'POST' && path === '/files') {
       resp.status = this.uploadStatus;
+      let decodedName: string = headers['X-File-Name'];
+      if (headers['X-File-Name-Encoding'] === 'uri') {
+        decodedName = decodeURIComponent(decodedName);
+      }
       const meta: FileMeta = {
         id: 'f-new',
-        name: headers['X-File-Name'],
+        name: decodedName,
         size: body !== undefined ? body.length : 0,
         mimeType: headers['Content-Type'],
         sha256: this.uploadEchoSha !== '' ? this.uploadEchoSha : headers['X-File-Sha256'],
@@ -116,6 +120,31 @@ export default function storageClientTest() {
       expect(meta.sha256).assertEqual(expected);
       StorageTransportHook.impl = null;
       Sha256Hook.impl = null;
+    });
+
+    it('uploadEncodesChineseFileNameAndRoundTrips', 0, async () => {
+      // P1：中文文件名以 URI 编码发送（X-File-Name-Encoding: uri），回执为解码后的名字
+      Sha256Hook.impl = fakeSha;
+      const name: string = '会议纪要 2026.txt';
+      const t: MockTransport = new MockTransport();
+      StorageTransportHook.impl = t;
+      const meta: FileMeta = await StorageClient.upload(name, 'text/plain', bytesOf('abc'));
+      expect(t.lastHeaders['X-File-Name-Encoding']).assertEqual('uri');
+      expect(t.lastHeaders['X-File-Name']).assertEqual(encodeURIComponent(name));
+      expect(meta.name).assertEqual(name);
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+    });
+
+    it('listParsesChineseFileName', 0, async () => {
+      // 列表中的中文文件名原样呈现
+      const t: MockTransport = new MockTransport();
+      t.listBody = '{"files":[{"id":"f-cn","name":"会议纪要 2026.txt","size":6,"mimeType":"text/plain","sha256":"sha-x","rev":2,"createdAt":"2026-12-13T00:00:00.000Z","updatedAt":"2026-12-13T00:00:00.000Z"}]}';
+      StorageTransportHook.impl = t;
+      const list: FileMeta[] = await StorageClient.list();
+      expect(list.length).assertEqual(1);
+      expect(list[0].name).assertEqual('会议纪要 2026.txt');
+      StorageTransportHook.impl = null;
     });
 
     it('rejectsServerHashMismatchOnUpload', 0, async () => {

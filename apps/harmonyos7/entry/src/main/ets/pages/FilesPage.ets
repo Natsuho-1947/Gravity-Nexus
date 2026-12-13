@@ -33,8 +33,10 @@ export struct FilesPage {
     StorageClient.list().then((list: FileMeta[]) => {
       this.files = list;
       this.loading = false;
-      if (this.message === '正在加载文件…') {
+      // 恢复联网后清除旧错误横幅（不依赖任何占位文案）
+      if (this.messageIsError) {
         this.message = '';
+        this.messageIsError = false;
       }
     }).catch((err: Error) => {
       this.loading = false;
