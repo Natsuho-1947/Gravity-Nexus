@@ -1,6 +1,8 @@
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkDone, questDelete } from '../model/UnifiedTasks';
+import { common } from '@kit.AbilityKit';
+import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 
 class WeekRow {
   days: number[] = [];
@@ -28,6 +30,7 @@ export struct CalendarPage {
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
+  @State mapMsg: string = ''; // PR #21：日历地图跳转降级提示
   @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片缩放原点）
   @State tapY: number = 0;
   private pageW: number = -1; // 页面尺寸（vp，openDay 时测量；-1 = 测量失败）
@@ -426,6 +429,16 @@ export struct CalendarPage {
     .height('100%')
   }
 
+  // PR #21：地点 → 地图（降级只提示，不阻塞）
+  private openMap(location: string): void {
+    const host: Context | undefined = this.getUIContext().getHostContext();
+    const ctx: common.UIAbilityContext | null =
+      host !== undefined ? host as common.UIAbilityContext : null;
+    MapLauncher.open(location, ctx).then((r: MapLaunchResult) => {
+      this.mapMsg = r.ok ? '' : MapLauncher.messageOf(r);
+    });
+  }
+
   // 当日详情卡片（毛玻璃）
   @Builder
   dayCard() {
@@ -463,6 +476,13 @@ export struct CalendarPage {
         Divider()
           .color($r('app.color.gnx_separator'))
           .margin({ top: 12, bottom: 4 })
+
+        if (this.mapMsg !== '') {
+          Text(this.mapMsg)
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width('100%')
+        }
 
         if (this.dayProjects().length === 0) {
           Column() {
@@ -508,6 +528,24 @@ export struct CalendarPage {
                       }
                     }
                     .width('100%')
+                    if (p.location !== '') {
+                      Row({ space: 3 }) {
+                        SymbolGlyph($r('sys.symbol.map'))
+                          .fontSize(10)
+                          .fontColor([$r('app.color.gnx_accent')])
+                        Text(p.location)
+                          .fontSize(10)
+                          .fontColor($r('app.color.gnx_accent'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+                        Text('地图')
+                          .fontSize(10)
+                          .fontColor($r('app.color.gnx_accent'))
+                      }
+                      .width('100%')
+                      .onClick(() => this.openMap(p.location))
+                    }
                     Text(formatShort(p.startDate) + ' – ' + formatShort(p.endDate)
                       + (p.desc !== '' ? ' · ' + p.desc : ''))
                       .fontSize(10)
@@ -991,6 +1029,7 @@ export struct CalendarPage {
 
         TextInput({ text: p.name, placeholder: '任务名称' })
           .fontSize(11)
+          .placeholderFont({ size: 10 })
           .height(32)
           .padding({ left: 10, right: 10 })
           .fontColor($r('app.color.gnx_text_primary'))
@@ -1049,6 +1088,7 @@ export struct CalendarPage {
 
         TextArea({ text: p.desc, placeholder: '备注内容' })
           .fontSize(11)
+          .placeholderFont({ size: 10 })
           .constraintSize({ minHeight: 32, maxHeight: 120 })
           .padding({ left: 10, right: 10 })
           .fontColor($r('app.color.gnx_text_primary'))
@@ -1156,6 +1196,19 @@ export struct CalendarPage {
         Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
           .fontSize(9)
           .fontColor($r('app.color.gnx_text_tertiary'))
+        if (p.location !== '') {
+          Row() {
+            SymbolGlyph($r('sys.symbol.map'))
+              .fontSize(11)
+              .fontColor([$r('app.color.gnx_accent')])
+          }
+          .width(22)
+          .height(22)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(11)
+          .backgroundColor($r('app.color.gnx_glass_border'))
+          .onClick(() => this.openMap(p.location))
+        }
         if (p.ccSent.length > 0) {
           SymbolGlyph($r('sys.symbol.paperplane'))
             .fontSize(10)

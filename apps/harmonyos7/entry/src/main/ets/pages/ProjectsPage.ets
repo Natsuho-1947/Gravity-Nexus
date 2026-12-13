@@ -1034,6 +1034,7 @@ export struct ProjectsPage {
 
       TextInput({ text: p.name, placeholder: '项目名称' })
         .fontSize(13)
+        .placeholderFont({ size: 12 })
         .height(38)
         .padding({ left: 12, right: 12 })
         .fontColor($r('app.color.gnx_text_primary'))
@@ -1466,6 +1467,7 @@ export struct ProjectsPage {
 
         TextInput({ placeholder: '项目名称', text: this.newName })
           .fontSize(13)
+          .placeholderFont({ size: 12 })
           .height(38)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .borderRadius(10)

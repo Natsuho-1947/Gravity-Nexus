@@ -1,9 +1,11 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { common } from '@kit.AbilityKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
+import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -19,6 +21,8 @@ export struct HomePage {
   @State todayProjects: Project[] = []; // 今日行程：今天在排期内的项目
   @State openProjects: Project[] = []; // 待办：尚未结束（进行中 + 未开始）的项目
   @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
+  @State mapMsg: string = ''; // PR #21：首页地图跳转降级提示
+  @State hoverRowId: string = ''; // 右侧地图边条悬停展开的行
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
@@ -26,6 +30,16 @@ export struct HomePage {
   // PR #14 P2-2：数据变更 tick——任意写路径（增删改、下行合并、迁移完成）落盘后
   // 广播；首页挂载期间其他页面/后台同步改了数据，切回首页前列表已是最新
   @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+
+  // PR #21：今日行程条目上的地图入口——失败仅轻提示，不阻塞跳转
+  private openMap(location: string): void {
+    const host: Context | undefined = this.getUIContext().getHostContext();
+    const ctx: common.UIAbilityContext | null =
+      host !== undefined ? host as common.UIAbilityContext : null;
+    MapLauncher.open(location, ctx).then((r: MapLaunchResult) => {
+      this.mapMsg = r.ok ? '' : MapLauncher.messageOf(r);
+    });
+  }
 
   private onDataTick(): void {
     this.loadProjects();
@@ -152,6 +166,7 @@ export struct HomePage {
       .alignItems(HorizontalAlign.Start)
       .width('100%')
       .onClick(() => {
+        this.hoverRowId = '';
         this.onOpenTab(14);
       })
     }
@@ -182,39 +197,91 @@ export struct HomePage {
     }
   }
 
-  // 日程/项目角标：单日=日程（金色），跨天=项目
+  // 日程/项目左侧竖排边条：占满行高，字竖排（日程=金色，项目=次要色）
   @Builder
-  typeBadge(p: Project) {
-    Text(isSchedule(p) ? '日程' : '项目')
-      .fontSize(9)
-      .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
-      .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-      .borderRadius(6)
-      .backgroundColor($r('app.color.gnx_glass_border'))
+  sideTag(p: Project) {
+    Column() {
+      Text(isSchedule(p) ? '日\n程' : '项\n目')
+        .fontSize(9)
+        .lineHeight(13)
+        .textAlign(TextAlign.Center)
+        .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+    }
+    .width(16)
+    .height(46)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor($r('app.color.gnx_glass_border'))
+    .borderRadius({ topLeft: 8, bottomLeft: 8 })
   }
 
-  // 行程条目：色点 + 名称 + 起止日期
+  // 右侧地图边条：默认窄条（仅图标），鼠标悬停展开为「地图」
+  @Builder
+  mapEdgeBar(p: Project) {
+    // 右侧竖排边条：折叠仅 10vp（尽量不影响日期位置），悬停展开显示「地图」
+    Column({ space: 2 }) {
+      SymbolGlyph($r('sys.symbol.map'))
+        .fontSize(12)
+        .fontColor([$r('app.color.gnx_accent')])
+      if (this.hoverRowId === p.id) {
+        Text('地图')
+          .fontSize(9)
+          .fontColor($r('app.color.gnx_accent'))
+      }
+    }
+    .width(this.hoverRowId === p.id ? 40 : 18)
+    .height(46)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius({ topRight: 10, bottomRight: 10 })
+    .offset({ x: 11 })
+    .backgroundColor(this.hoverRowId === p.id ? $r('app.color.gnx_nav_active_bg') : $r('app.color.gnx_glass_border'))
+    .clip(true)
+    .animation({ duration: 150, curve: Curve.EaseOut })
+    .onClick(() => {
+      // 鼠标：悬停整行已自动展开，点击即打开地图；
+      // 触屏：首次精准点击边条展开，展开后再次点击打开地图
+      if (this.hoverRowId !== p.id) {
+        this.hoverRowId = p.id;
+        return;
+      }
+      this.hoverRowId = '';
+      this.openMap(p.location);
+    })
+  }
+
+  // 行程条目：左侧竖排边条 + 色点 + 名称 + 日期 + 右侧悬停展开的地图边条
   @Builder
   scheduleRow(p: Project) {
-    Row({ space: 10 }) {
-      Circle({ width: 10, height: 10 })
-        .fill(p.color)
-      Text(p.name)
-        .fontSize(15)
-        .fontColor($r('app.color.gnx_text_primary'))
-        .layoutWeight(1)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      this.typeBadge(p)
-      Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
-        .fontSize(12)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+    Row({ space: 0 }) {
+      this.sideTag(p)
+      Row({ space: 10 }) {
+        Circle({ width: 10, height: 10 })
+          .fill(p.color)
+        Text(p.name)
+          .fontSize(15)
+          .fontColor($r('app.color.gnx_text_primary'))
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+        if (p.location !== '') {
+          this.mapEdgeBar(p)
+        }
+      }
+      .layoutWeight(1)
+      .padding({ left: 10, right: 4 })
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .constraintSize({ minHeight: 46 })
-    .padding({ left: 12, right: 12 })
+    .padding({ left: 0, right: 8 })
     .borderRadius(10)
     .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .onHover((isHover: boolean) => {
+      // 鼠标移入整行即展开地图侧边条
+      this.hoverRowId = isHover ? p.id : '';
+    })
   }
 
   // 今日行程大卡：列出今天的行程，点开跳日历并打开今日详情
@@ -259,7 +326,10 @@ export struct HomePage {
       .width('100%')
       .alignItems(HorizontalAlign.Start)
       .onClick(() => {
+        // 触屏：点击卡片其他区域收起地图侧边条（本行/边条点击已自行消费）
+        this.hoverRowId = '';
         AppStorage.setOrCreate<string>('gnx_pending_day', formatDate(new Date()));
+        this.hoverRowId = '';
         this.onOpenTab(2);
       })
     }
@@ -293,27 +363,33 @@ export struct HomePage {
             .padding({ top: 6, bottom: 6 })
         } else {
           ForEach(this.openProjects.slice(0, 4), (p: Project) => {
-            Row({ space: 10 }) {
-              Circle({ width: 10, height: 10 })
-                .fill(p.color)
-              Text(p.name)
-                .fontSize(15)
-                .fontColor($r('app.color.gnx_text_primary'))
-                .layoutWeight(1)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              this.typeBadge(p)
-              Text(p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+            Row({ space: 0 }) {
+              this.sideTag(p)
+              Row({ space: 10 }) {
+                Circle({ width: 10, height: 10 })
+                  .fill(p.color)
+                Text(p.name)
+                  .fontSize(15)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+              }
+              .layoutWeight(1)
+              .padding({ left: 12, right: 12 })
+              .alignItems(VerticalAlign.Center)
             }
             .width('100%')
             .constraintSize({ minHeight: 46 })
-            .padding({ left: 12, right: 12 })
+            .padding({ left: 0, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
             .onClick(() => {
               // 条目级分流：日程 → 日程页，项目 → 项目页
+              this.hoverRowId = '';
               this.onOpenTab(isSchedule(p) ? 14 : 3);
             })
           }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
@@ -359,23 +435,28 @@ export struct HomePage {
           .width('100%')
 
           ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
-            Row({ space: 10 }) {
-              Circle({ width: 10, height: 10 })
-                .fill(p.color)
-              Text(p.name)
-                .fontSize(15)
-                .fontColor($r('app.color.gnx_text_primary'))
-                .layoutWeight(1)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              this.typeBadge(p)
-              Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_error'))
+            Row({ space: 0 }) {
+              this.sideTag(p)
+              Row({ space: 10 }) {
+                Circle({ width: 10, height: 10 })
+                  .fill(p.color)
+                Text(p.name)
+                  .fontSize(15)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_error'))
+              }
+              .layoutWeight(1)
+              .padding({ left: 12, right: 12 })
+              .alignItems(VerticalAlign.Center)
             }
             .width('100%')
             .constraintSize({ minHeight: 46 })
-            .padding({ left: 12, right: 12 })
+            .padding({ left: 0, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
             .onClick(() => {
@@ -406,6 +487,13 @@ export struct HomePage {
         .width('100%')
         .margin({ top: 28, bottom: 8 })
 
+      if (this.mapMsg !== '') {
+        Text(this.mapMsg)
+          .fontSize(11)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width('100%')
+      }
+
       this.scheduleCard()
       this.todoCard()
       this.overdueCard()
@@ -423,8 +511,16 @@ export struct HomePage {
         .layoutWeight(1)
       }
       .width('100%')
+      .onClick(() => {
+        // 触屏点击页面空白处收起地图侧边条
+        this.hoverRowId = '';
+      })
     }
     .width('100%')
     .padding({ left: 24, right: 24, bottom: 24 })
+    .onClick(() => {
+      // 触屏点击页面任意空白区域（含顶部留白）收起地图侧边条
+      this.hoverRowId = '';
+    })
   }
 }

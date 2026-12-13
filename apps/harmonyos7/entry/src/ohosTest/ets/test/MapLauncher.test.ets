@@ -12,7 +12,7 @@ export default function mapLauncherTest() {
       expect(buildMapUri('')).assertEqual('');
       expect(buildMapUri('   ')).assertEqual('');
       const uri: string = buildMapUri('望京 SOHO');
-      expect(uri.indexOf('geo:0,0?q=') === 0).assertTrue();
+      expect(uri.indexOf('maps://textSearch?query=') === 0).assertTrue();
       expect(uri.indexOf('%E6%9C%9B%E4%BA%AC') >= 0).assertTrue(); // 中文已 URL 编码
     });
 
@@ -37,7 +37,7 @@ export default function mapLauncherTest() {
       MapLauncherHook.impl = () => Promise.resolve(true);
       const r: MapLaunchResult = await MapLauncher.open('人民广场', null);
       expect(r.ok).assertTrue();
-      expect(r.uri.indexOf('geo:0,0?q=') === 0).assertTrue();
+      expect(r.uri.indexOf('maps://textSearch?query=') === 0).assertTrue();
       MapLauncherHook.impl = null;
     });
 
