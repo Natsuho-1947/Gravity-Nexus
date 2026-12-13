@@ -1955,7 +1955,7 @@ export struct SchedulePage {
   }
 
   @Builder
-  proposalCard(rec: Schedule) {
+  proposalCard(pv: Schedule) {
     GlassCard() {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
@@ -1965,47 +1965,47 @@ export struct SchedulePage {
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          Text(rec.name === '' ? '（未命名日程）' : rec.name)
+          Text(pv.name === '' ? '（未命名日程）' : pv.name)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.gnx_text_primary'))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text('v' + rec.revision)
+          Text('v' + pv.revision)
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
         .width('100%')
 
-        if (this.proposalEditId === rec.id) {
-          this.proposalEditForm(rec)
+        if (this.proposalEditId === pv.id) {
+          this.proposalEditForm(pv)
         } else {
-          if (rec.desc !== '') {
-            Text(rec.desc)
+          if (pv.desc !== '') {
+            Text(pv.desc)
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
               .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(this.dateLine(rec))
+          Text(this.dateLine(pv))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
             .width('100%')
-          if (rec.location !== '') {
+          if (pv.location !== '') {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(10)
                 .fontColor([$r('app.color.gnx_accent')])
-              Text(rec.location)
+              Text(pv.location)
                 .fontSize(11)
                 .fontColor($r('app.color.gnx_accent'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .width('100%')
-            .onClick(() => this.openMap(rec.location))
+            .onClick(() => this.openMap(pv.location))
           }
           Row({ space: 8 }) {
             Row() {
@@ -2018,7 +2018,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.beginProposalEdit(rec))
+            .onClick(() => this.beginProposalEdit(pv))
             Blank()
             Row() {
               Text('拒绝')
@@ -2030,7 +2030,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.rejectProposal(rec.id))
+            .onClick(() => this.rejectProposal(pv.id))
             Row() {
               Text('批准并加入日程')
                 .fontSize(11)
@@ -2042,7 +2042,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.approveProposal(rec))
+            .onClick(() => this.approveProposal(pv))
           }
           .width('100%')
         }
@@ -3145,7 +3145,8 @@ export struct SchedulePage {
         }
         ForEach(this.calConflicts(), (c: CalendarConflict) => {
           this.calendarConflictCard(c)
-        }, (c: CalendarConflict) => c.scheduleId + '-' + c.kind + '-' + c.gnxName + '-' + c.sysName)
+        }, (c: CalendarConflict) => c.scheduleId + '-' + c.kind + '-' + c.gnxName + '-' + c.sysName + '-' +
+          c.gnxDate + '-' + c.sysDate + '-' + c.createdAt)
       }
 
       if (this.showForm) {

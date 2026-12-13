@@ -479,6 +479,8 @@ export class CalendarSync {
           byId.delete(s.id);
           report.removed++;
         }
+        // PR #20 复审 P2：已取消/不可同步日程的残留冲突一并清理
+        CalendarConflictStore.remove(s.id);
       }
     }
 
@@ -496,6 +498,8 @@ export class CalendarSync {
           if (l.eventId >= 0) {
             await b.deleteEvent(l.eventId);
           }
+          // PR #20 复审 P2：GNX 已删除日程的残留冲突清理
+          CalendarConflictStore.remove(l.scheduleId);
           report.removed++;
         }
       } else {
@@ -543,7 +547,8 @@ export class CalendarSync {
   static async resolveKeepGnx(scheduleId: string): Promise<boolean> {
     const conflict: CalendarConflict | null = CalendarConflictStore.forId(scheduleId);
     const s: Schedule | null = ScheduleStore.scheduleById(scheduleId);
-    if (conflict === null || s === null) {
+    if (conflict === null || s === null || !CalendarSync.isSyncable(s)) {
+      // PR #20 复审 P2：日程已删除/已取消 → 清理冲突，绝不写回系统日历
       CalendarConflictStore.remove(scheduleId);
       return false;
     }
@@ -589,6 +594,12 @@ export class CalendarSync {
       return false;
     }
     if (conflict.kind === 'unsupported') {
+      return false;
+    }
+    const cur: Schedule | null = ScheduleStore.scheduleById(scheduleId);
+    if (cur === null || !CalendarSync.isSyncable(cur)) {
+      // PR #20 复审 P2：已删除/已取消日程 → 清理冲突，不回写
+      CalendarConflictStore.remove(scheduleId);
       return false;
     }
     const ev: SystemEventSnapshot = JSON.parse(conflict.sysJson) as SystemEventSnapshot;

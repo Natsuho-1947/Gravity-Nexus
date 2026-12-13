@@ -485,6 +485,41 @@ export default function calendarSyncTest() {
       }
     });
 
+    it('cancelledOrDeletedScheduleClearsConflictAndBlocksResolve', 0, async () => {
+      // PR #20 复审 P2：取消/删除带冲突的日程 → syncAll 清理冲突，裁决不写回系统日历
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const s: Schedule = makeSchedule('s-bi-6', 'GNX名');
+      ScheduleStore.save([s]);
+      await CalendarSync.syncAll([s], bridge);
+      const link: CalendarLink | null = CalendarLinkStore.linkFor('s-bi-6');
+      if (link !== null) {
+        bridge.editEvent(link.eventId, '系统名', '', '', true,
+          scheduleStartMillis(s), scheduleEndMillis(s));
+      }
+      ScheduleStore.updateOne('s-bi-6', 'user', (t: Schedule) => {
+        t.name = 'GNX改名';
+      });
+      await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+      expect(CalendarConflictStore.forId('s-bi-6') !== null).assertTrue();
+      // 取消该日程 → 下一轮同步清理冲突与映射（并删除系统事件）
+      ScheduleStore.updateOne('s-bi-6', 'user', (t: Schedule) => {
+        t.status = 'cancelled';
+      });
+      const writesBefore: number = bridge.addCalls + bridge.updateCalls;
+      await CalendarSync.syncAll(ScheduleStore.load(), bridge);
+      expect(CalendarConflictStore.forId('s-bi-6') === null).assertTrue();
+      expect(CalendarLinkStore.linkFor('s-bi-6') === null).assertTrue();
+      // 裁决接口对已取消日程必须拒绝且不写系统日历
+      CalendarBridgeHook.impl = bridge;
+      const keep: boolean = await CalendarSync.resolveKeepGnx('s-bi-6');
+      expect(keep).assertFalse();
+      const take: boolean = await CalendarSync.resolveTakeSystem('s-bi-6');
+      expect(take).assertFalse();
+      expect(bridge.addCalls + bridge.updateCalls).assertEqual(writesBefore);
+      CalendarBridgeHook.impl = null;
+    });
+
     it('legacyMapWithoutSnapshotIsBackwardCompatible', 0, () => {
       // 旧版 map JSON（无快照字段）→ 加载不崩溃，首次同步以当前 GNX 对齐基线
       resetCalendarState();
