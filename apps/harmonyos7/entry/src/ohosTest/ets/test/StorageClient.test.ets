@@ -36,6 +36,7 @@ class MockTransport implements StorageTransport {
   initialUploaded: number[] = [];
   totalChunks: number = 1;
   chunkSizeConf: number = 512 * 1024;
+  initCalls: number = 0;
   chunks: Map<number, Uint8Array> = new Map<number, Uint8Array>();
   completeConflict: boolean = false;
   versions: VersionMeta[] = [];
@@ -61,6 +62,7 @@ class MockTransport implements StorageTransport {
       return r;
     };
     if (path === '/files/uploads' && method === 'POST') {
+      this.initCalls++;
       return mk(201, this.sessionJson());
     }
     if (path.indexOf('/files/uploads/') === 0 && path.indexOf('/complete') < 0 && method === 'GET') {
@@ -412,6 +414,66 @@ export default function storageClientTest() {
       expect(failed).assertTrue();
       StorageTransportHook.impl = null;
       Sha256Hook.impl = null;
+    });
+
+    it('sameSizeDifferentContentDoesNotReuseSession', 0, async () => {
+      // P2：等长但内容不同 → sessionKey 含 sha，必须重新初始化会话
+      Sha256Hook.impl = fakeSha;
+      const chunkSize: number = 4;
+      const t: MockTransport = new MockTransport();
+      t.chunkSizeConf = chunkSize;
+      t.totalChunks = 2;
+      StorageTransportHook.impl = t;
+      const a: MockStream = new MockStream('same.bin', bytesOf('abcdefgh'));
+      await StorageClientChunked.uploadStream(a, chunkSize);
+      const b: MockStream = new MockStream('same.bin', bytesOf('12345678'));
+      await StorageClientChunked.uploadStream(b, chunkSize);
+      expect(t.initCalls).assertEqual(2);
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+      UploadSessionStore.remove(StorageClientChunked.sessionKeyFor('same.bin', 8, await fakeSha(bytesOf('abcdefgh')), '', -1));
+      UploadSessionStore.remove(StorageClientChunked.sessionKeyFor('same.bin', 8, await fakeSha(bytesOf('12345678')), '', -1));
+    });
+
+    it('conflictClearsStoredUploadSession', 0, async () => {
+      // P2：409 冲突后清理本地续传会话，避免下次误复用
+      Sha256Hook.impl = fakeSha;
+      const chunkSize: number = 8;
+      const data: Uint8Array = bytesOf('conflict-body');
+      const sha: string = await fakeSha(data);
+      const key: string = StorageClientChunked.sessionKeyFor('conflict.txt', data.length, sha, 'f-existing', 3);
+      const t: MockTransport = new MockTransport();
+      t.chunkSizeConf = chunkSize;
+      t.totalChunks = 2;
+      t.completeConflict = true;
+      StorageTransportHook.impl = t;
+      const stream: MockStream = new MockStream('conflict.txt', data);
+      let conflict: boolean = false;
+      try {
+        await StorageClientChunked.uploadStream(stream, chunkSize, 'f-existing', 3);
+      } catch (e) {
+        conflict = e instanceof UploadConflictError;
+      }
+      expect(conflict).assertTrue();
+      expect(UploadSessionStore.get(key)).assertEqual('');
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+    });
+
+    it('rejectsEmptyStream', 0, async () => {
+      // P2：空文件直接拒绝（不发到后端）
+      const t: MockTransport = new MockTransport();
+      StorageTransportHook.impl = t;
+      const stream: MockStream = new MockStream('empty.bin', new Uint8Array(0));
+      let failed: boolean = false;
+      try {
+        await StorageClientChunked.uploadStream(stream, 4);
+      } catch (e) {
+        failed = (e as Error).message.indexOf('空文件') >= 0;
+      }
+      expect(failed).assertTrue();
+      expect(t.initCalls).assertEqual(0);
+      StorageTransportHook.impl = null;
     });
 
     it('sanitizesDownloadFileName', 0, () => {

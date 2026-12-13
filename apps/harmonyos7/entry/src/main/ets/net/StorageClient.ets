@@ -231,7 +231,7 @@ export class DownloadResult {
 }
 
 // ============================================================================
-// PR #26（Phase 4 Slice 2）：分块上传 / 断点续传 / 更新冲突 / 版本历史
+// PR #24（Phase 4 Slice 2）：分块上传 / 断点续传 / 更新冲突 / 版本历史
 // ============================================================================
 
 export interface UploadSessionInfo {
@@ -387,10 +387,18 @@ export class StorageClientChunked {
     await StorageClient.transportSend('DELETE', '/files/uploads/' + encodeURIComponent(uploadId), {});
   }
 
+  // 断点续传键：名称/大小/内容摘要/baseRev 共同定位同一次上传意图，
+  // 避免等长内容修改或不同 baseRev 复用旧会话导致哈希/版本错乱
+  static sessionKeyFor(name: string, size: number, sha: string, fileId: string, baseRev: number): string {
+    return name + '|' + size + '|' + sha + '|' + fileId + '|' + baseRev;
+  }
+
   // 流式分块上传：先流式算全量 SHA-256；断点续传只补缺失分片；完成时服务端复核哈希
   static async uploadStream(stream: FileStream, chunkSize: number = 512 * 1024,
     fileId: string = '', baseRev: number = -1): Promise<FileMeta> {
-    const sessionKey: string = stream.name + '|' + stream.size + '|' + fileId;
+    if (stream.size <= 0) {
+      throw new Error('暂不支持空文件上传');
+    }
     // 1) 流式摘要（不把整文件拉进内存）
     const hash: Sha256Stream = new Sha256Stream();
     let offset: number = 0;
@@ -403,13 +411,15 @@ export class StorageClientChunked {
       offset += chunk.length;
     }
     const sha: string = await hash.digest();
+    const sessionKey: string = StorageClientChunked.sessionKeyFor(stream.name, stream.size, sha, fileId, baseRev);
 
-    // 2) 复用未完成会话（断点续传）；服务端会话失效则重新初始化
+    // 2) 复用未完成会话（断点续传）；会话失效或分片大小不一致则重新初始化
     let info: UploadSessionInfo | null = null;
     const savedId: string = UploadSessionStore.get(sessionKey);
     if (savedId !== '') {
       try {
-        info = await StorageClientChunked.getUpload(savedId);
+        const existing: UploadSessionInfo = await StorageClientChunked.getUpload(savedId);
+        info = existing.chunkSize === chunkSize ? existing : null;
       } catch (e) {
         info = null;
       }
@@ -430,13 +440,30 @@ export class StorageClientChunked {
       await StorageClientChunked.putChunk(info.uploadId, i, chunk);
     }
 
-    // 4) 完成并校验回执
-    const meta: FileMeta = await StorageClientChunked.complete(info.uploadId);
-    UploadSessionStore.remove(sessionKey);
-    if (meta.sha256.toLowerCase() !== sha) {
-      throw new Error('服务端回执哈希与本地不一致，已中止');
+    // 4) 完成并校验回执；终止性失败清理本地会话（HASH_MISMATCH 时尽力释放服务端分片）
+    try {
+      const meta: FileMeta = await StorageClientChunked.complete(info.uploadId);
+      UploadSessionStore.remove(sessionKey);
+      if (meta.sha256.toLowerCase() !== sha) {
+        throw new Error('服务端回执哈希与本地不一致，已中止');
+      }
+      return meta;
+    } catch (err) {
+      const msg: string = (err as Error).message;
+      const terminal: boolean = err instanceof UploadConflictError || msg.indexOf('HASH_MISMATCH') >= 0
+        || msg.indexOf('NOT_FOUND') >= 0 || msg.indexOf('版本冲突') >= 0;
+      if (terminal) {
+        UploadSessionStore.remove(sessionKey);
+        if (msg.indexOf('HASH_MISMATCH') >= 0) {
+          try {
+            await StorageClientChunked.cancel(info.uploadId);
+          } catch (e) {
+            // 释放失败不覆盖原始错误
+          }
+        }
+      }
+      throw err as Error;
     }
-    return meta;
   }
 
   static async listVersions(id: string): Promise<VersionMeta[]> {

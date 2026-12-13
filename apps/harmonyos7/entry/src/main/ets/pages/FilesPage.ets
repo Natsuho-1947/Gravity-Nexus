@@ -114,20 +114,26 @@ export struct FilesPage {
     });
   }
 
-  // 强制覆盖：取最新 rev 作为 baseRev 后重试（重新选同一文件）
+  // 强制覆盖：必须先拉取服务端最新列表拿到真实最新 rev，不能使用本地旧 this.files
   private forceOverwrite(fileId: string): void {
-    let latestRev: number = 0;
-    for (const f of this.files) {
-      if (f.id === fileId) {
-        latestRev = f.rev;
+    this.showMessage('正在获取服务端最新版本…', false);
+    StorageClient.list().then((list: FileMeta[]) => {
+      this.files = list;
+      let latestRev: number = 0;
+      for (const f of list) {
+        if (f.id === fileId) {
+          latestRev = f.rev;
+        }
       }
-    }
-    if (latestRev <= 0) {
-      this.refresh();
-      return;
-    }
-    this.showMessage('正在以最新版本（v' + latestRev + '）强制覆盖…', false);
-    this.uploadStreamFromPicker(fileId, latestRev);
+      if (latestRev <= 0) {
+        this.showMessage('文件已被其他端删除，已中止强制覆盖', true);
+        return;
+      }
+      this.showMessage('正在以最新版本（v' + latestRev + '）强制覆盖…', false);
+      this.uploadStreamFromPicker(fileId, latestRev);
+    }).catch((err: Error) => {
+      this.showMessage('获取服务端最新版本失败：' + err.message, true);
+    });
   }
 
   private download(meta: FileMeta): void {

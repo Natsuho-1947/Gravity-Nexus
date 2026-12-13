@@ -67,8 +67,10 @@ export class FilePickerHook {
 }
 
 export class FilePickerBridge {
-  // 读取上限（与后端默认 16MB 对齐；测试可修改）
+  // 单次整体读取上限（小文件直接读路径；测试可修改）
   static MAX_PICK_BYTES: number = 16 * 1024 * 1024;
+  // 流式分块上传上限：与后端 DEFAULT_UPLOAD_MAX_BYTES（64MB）对齐
+  static MAX_STREAM_BYTES: number = 64 * 1024 * 1024;
 
   // 选取一个文件（DocumentViewPicker；用户取消返回 null）
   static async pickFile(context: common.Context | undefined): Promise<PickedFile | null> {
@@ -140,13 +142,13 @@ export class FilePickerBridge {
       const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       fd = file.fd;
       const stat: fileIo.Stat = fileIo.statSync(fd);
-      if (stat.size > FilePickerBridge.MAX_PICK_BYTES) {
+      if (stat.size > FilePickerBridge.MAX_STREAM_BYTES) {
         try {
           fileIo.closeSync(fd);
         } catch (e) {
           // 关闭失败忽略
         }
-        throw new Error('文件超过 ' + Math.floor(FilePickerBridge.MAX_PICK_BYTES / (1024 * 1024)) +
+        throw new Error('文件超过 ' + Math.floor(FilePickerBridge.MAX_STREAM_BYTES / (1024 * 1024)) +
           'MB 上限，已取消读取');
       }
       const raw: string = uri.substring(uri.lastIndexOf('/') + 1);
