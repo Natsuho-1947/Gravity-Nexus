@@ -313,7 +313,7 @@ export struct HomePage {
         } else {
           ForEach(this.todayProjects.slice(0, 4), (p: Project) => {
             this.scheduleRow(p)
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.location)
           if (this.todayProjects.length > 4) {
             Text('还有 ' + (this.todayProjects.length - 4) + ' 个行程未展示')
               .fontSize(11)
@@ -329,7 +329,6 @@ export struct HomePage {
         // 触屏：点击卡片其他区域收起地图侧边条（本行/边条点击已自行消费）
         this.hoverRowId = '';
         AppStorage.setOrCreate<string>('gnx_pending_day', formatDate(new Date()));
-        this.hoverRowId = '';
         this.onOpenTab(2);
       })
     }

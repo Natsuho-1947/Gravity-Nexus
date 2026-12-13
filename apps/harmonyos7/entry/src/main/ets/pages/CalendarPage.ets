@@ -383,11 +383,13 @@ export struct CalendarPage {
       this.tapX = 0;
       this.tapY = 0;
     }
+    this.mapMsg = '';
     this.selectedDate = formatDate(new Date(y, m - 1, day));
   }
 
   // 关闭当日详情：transition 反向缩回日期格
   private closeDay(): void {
+    this.mapMsg = '';
     this.selectedDate = '';
   }
 
