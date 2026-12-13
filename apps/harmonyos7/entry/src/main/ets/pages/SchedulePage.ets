@@ -3,7 +3,7 @@ import { GlassCard } from '../components/GlassCard';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
-import { CalendarSync, CalendarSyncReport } from '../model/CalendarSync';
+import { CalendarSync, CalendarSyncReport, CalendarConflict, CalendarConflictStore } from '../model/CalendarSync';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
@@ -36,6 +36,10 @@ export struct SchedulePage {
   @State proposalDraftDate: string = '';
   @State proposalDraftLocation: string = ''; // PR #19：提案草稿地点
   @State mapMsg: string = ''; // PR #19：地图跳转降级提示
+  // PR #20：系统日历双向同步冲突（双方变更/系统形态不支持）
+  @StorageLink('gnx_calendar_conflicts') conflictsCalJson: string = '';
+  @State calConflictOpen: boolean = false;
+  @State calConflictMsg: string = '';
   // 新建表单（v8 §3 完整字段）
   @State newName: string = '';
   @State newDesc: string = '';
@@ -1825,6 +1829,96 @@ export struct SchedulePage {
   }
 
   // 超时分组——行可点开详情（日期时间/备注/参与者/抄送/关联项目）+ 完成或删除
+  // ---------- PR #20：系统日历冲突卡 ----------
+
+  @Builder
+  calendarConflictCard(c: CalendarConflict) {
+    GlassCard() {
+      Column({ space: 8 }) {
+        Row({ space: 8 }) {
+          Text(c.kind === 'unsupported' ? '系统日历格式不支持' : '双方同时修改')
+            .fontSize(9)
+            .fontColor($r('app.color.gnx_error'))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(8)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          Text(c.gnxName === '' ? '（未命名日程）' : c.gnxName)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          Text('GNX')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width(36)
+          Text(c.gnxName + ' · ' + c.gnxDate + (c.gnxLocation !== '' ? ' · ' + c.gnxLocation : ''))
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_secondary'))
+            .layoutWeight(1)
+            .maxLines(2)
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          Text('系统')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width(36)
+          Text(c.sysName + ' · ' + c.sysDate + (c.sysLocation !== '' ? ' · ' + c.sysLocation : ''))
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_secondary'))
+            .layoutWeight(1)
+            .maxLines(2)
+        }
+        .width('100%')
+
+        if (c.reason !== '') {
+          Text(c.reason)
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .width('100%')
+        }
+
+        Row({ space: 8 }) {
+          Blank()
+          Row() {
+            Text('保留 GNX（覆盖系统日历）')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.resolveCalKeep(c.scheduleId))
+          if (c.kind !== 'unsupported') {
+            Row() {
+              Text('采用系统日历修改')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(14)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.resolveCalTake(c.scheduleId))
+          }
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
   // ---------- PR #16：Agent 提案区（待审批） ----------
 
   @Builder
@@ -1861,7 +1955,7 @@ export struct SchedulePage {
   }
 
   @Builder
-  proposalCard(item: Schedule) {
+  proposalCard(pv: Schedule) {
     GlassCard() {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
@@ -1871,47 +1965,47 @@ export struct SchedulePage {
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          Text(item.name === '' ? '（未命名日程）' : item.name)
+          Text(pv.name === '' ? '（未命名日程）' : pv.name)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.gnx_text_primary'))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text('v' + item.revision)
+          Text('v' + pv.revision)
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
         .width('100%')
 
-        if (this.proposalEditId === item.id) {
-          this.proposalEditForm(item)
+        if (this.proposalEditId === pv.id) {
+          this.proposalEditForm(pv)
         } else {
-          if (item.desc !== '') {
-            Text(item.desc)
+          if (pv.desc !== '') {
+            Text(pv.desc)
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
               .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(this.dateLine(item))
+          Text(this.dateLine(pv))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
             .width('100%')
-          if (item.location !== '') {
+          if (pv.location !== '') {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(10)
                 .fontColor([$r('app.color.gnx_accent')])
-              Text(item.location)
+              Text(pv.location)
                 .fontSize(11)
                 .fontColor($r('app.color.gnx_accent'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .width('100%')
-            .onClick(() => this.openMap(item.location))
+            .onClick(() => this.openMap(pv.location))
           }
           Row({ space: 8 }) {
             Row() {
@@ -1924,7 +2018,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.beginProposalEdit(item))
+            .onClick(() => this.beginProposalEdit(pv))
             Blank()
             Row() {
               Text('拒绝')
@@ -1936,7 +2030,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.rejectProposal(item.id))
+            .onClick(() => this.rejectProposal(pv.id))
             Row() {
               Text('批准并加入日程')
                 .fontSize(11)
@@ -1948,7 +2042,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.approveProposal(item))
+            .onClick(() => this.approveProposal(pv))
           }
           .width('100%')
         }
@@ -2396,10 +2490,33 @@ export struct SchedulePage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // ---------- PR #20：系统日历双向同步冲突 ----------
+
+  private calConflicts(): CalendarConflict[] {
+    return CalendarConflictStore.load();
+  }
+
+  private resolveCalKeep(id: string): void {
+    CalendarSync.resolveKeepGnx(id).then((ok: boolean) => {
+      this.calConflictMsg = ok ? '' : '裁决失败：无法写入系统日历';
+      this.refresh();
+    });
+  }
+
+  private resolveCalTake(id: string): void {
+    CalendarSync.resolveTakeSystem(id).then((ok: boolean) => {
+      this.calConflictMsg = ok ? '' : '该冲突无法采用系统版本';
+      this.refresh();
+    });
+  }
+
   // ---------- PR #19：地点地图跳转 ----------
 
   private openMap(location: string): void {
-    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    // PR #19 收尾：getHostContext() 可能为 undefined——交给 MapLauncher 安全降级
+    const host: Context | undefined = this.getUIContext().getHostContext();
+    const ctx: common.UIAbilityContext | null =
+      host !== undefined ? host as common.UIAbilityContext : null;
     MapLauncher.open(location, ctx).then((r: MapLaunchResult) => {
       this.mapMsg = MapLauncher.messageOf(r);
       if (r.ok) {
@@ -2995,6 +3112,41 @@ export struct SchedulePage {
           .fontSize(11)
           .fontColor($r('app.color.gnx_text_tertiary'))
           .width('100%')
+      }
+
+      if (this.calConflicts().length > 0) {
+        GlassCard() {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(15)
+              .fontColor([$r('app.color.gnx_accent')])
+            Text(this.calConflicts().length + ' 条系统日历同步冲突待裁决')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .layoutWeight(1)
+            Text(this.calConflictOpen ? '收起' : '处理')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .width('100%')
+          .onClick(() => {
+            this.calConflictOpen = !this.calConflictOpen;
+          })
+        }
+      }
+
+      if (this.calConflictOpen) {
+        if (this.calConflictMsg !== '') {
+          Text(this.calConflictMsg)
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_error'))
+            .width('100%')
+        }
+        ForEach(this.calConflicts(), (c: CalendarConflict) => {
+          this.calendarConflictCard(c)
+        }, (c: CalendarConflict) => c.scheduleId + '-' + c.kind + '-' + c.gnxName + '-' + c.sysName + '-' +
+          c.gnxDate + '-' + c.sysDate + '-' + c.createdAt)
       }
 
       if (this.showForm) {

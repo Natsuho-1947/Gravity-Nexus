@@ -64,8 +64,8 @@ This roadmap is staged by risk reduction. Dates are intentionally omitted until 
   用户批准后，事件才写入 GNX。（2026-12-12，PR #16：`approveProposal` 落库正式日程并入队同步。）
 - [x] Verify HarmonyOS Calendar Kit permissions and synchronization behavior. (2026-12-12, PR #18: O-003 verified on Fold S API 26; dedicated `gravity-nexus` local calendar one-way sync.)  
   验证 HarmonyOS Calendar Kit 的权限和同步行为。（2026-12-12，PR #18：Fold S API 26 实测 O-003，`gravity-nexus` 专属本地账户单向同步。）
-- [ ] Implement event mapping and conflict handling. (`gnx_calendar_map` one-way link mapping done in PR #18; Slice 2 two-way calendar sync & calendar-level conflict handling pending.)  
-  实现事件映射和冲突处理。（PR #18 已完成单向映射 `gnx_calendar_map`；Slice 2 系统日历双向回写与日历级冲突处理待完成。）
+- [x] Implement event mapping and conflict handling. (`gnx_calendar_map` link mapping with baseline snapshot, two-way sync and calendar-level conflict resolution done in PR #18 + PR #20.)  
+  实现事件映射和冲突处理。（PR #18 + PR #20 已完成 `gnx_calendar_map` 映射与基线快照、双向同步及日历级冲突裁决。）
 - [x] Add location details and map-app handoff. (2026-12-12, PR #19: `Schedule.location`, CalendarKit `Event.location`, and `MapLauncher` `geo:` Want with non-blocking fallback.)  
   增加地点详情和地图应用跳转能力。（2026-12-12，PR #19：`Schedule.location`、CalendarKit 地点透传与 `MapLauncher` 跳转及安全降级。）
 - [x] Work projects (「项目」 page, 2026-11-28 demo slice): custom name/content/color/date range, stored client-side (AppStorage), rendered as calendar roadmap bars plus a collapsible game-style quest panel on the calendar's right side; shared data model across ProjectsPage, roadmap bars, and quest panel.  
