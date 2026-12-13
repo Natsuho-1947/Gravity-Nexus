@@ -1,11 +1,12 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
-import { FilePickerBridge, PickedFile } from '../net/FilePickerBridge';
+import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
+import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 
 /**
- * PR #23（Phase 4 Slice 1）：文件库——Storage Node 原型（上传/下载/删除 + SHA-256 校验）。
- * 后端离线、哈希不一致、用户取消选文件等场景均降级提示，不崩溃、不阻塞其他页面。
+ * PR #23/#26（Phase 4）：文件库——分块上传、断点续传、更新冲突裁决、版本历史。
+ * 大文件按 512KB 分片流式读取（不整文件进内存）；离线/哈希失败/取消选择均优雅降级。
  */
 @Component
 export struct FilesPage {
@@ -13,7 +14,12 @@ export struct FilesPage {
   @State loading: boolean = false;
   @State message: string = '';
   @State messageIsError: boolean = false;
-  @State uploading: boolean = false;
+  @State busy: boolean = false;
+  @State busyLabel: string = '';
+  @State versionsForId: string = '';
+  @State versions: VersionMeta[] = [];
+  @State conflictFileName: string = '';
+  @State conflictBaseRev: number = 0;
 
   aboutToAppear(): void {
     this.refresh();
@@ -29,11 +35,9 @@ export struct FilesPage {
   }
 
   private refresh(): void {
-    this.loading = true;
     StorageClient.list().then((list: FileMeta[]) => {
       this.files = list;
       this.loading = false;
-      // 恢复联网后清除旧错误横幅（不依赖任何占位文案）
       if (this.messageIsError) {
         this.message = '';
         this.messageIsError = false;
@@ -45,28 +49,90 @@ export struct FilesPage {
     });
   }
 
-  private pickAndUpload(): void {
-    if (this.uploading) {
+  // 小/大文件统一走分块流式上传；fileId/baseRev 非空表示更新已有文件
+  private uploadStreamFromPicker(fileId: string, baseRev: number): void {
+    if (this.busy) {
       return;
     }
-    this.uploading = true;
-    FilePickerBridge.pickFile(this.ctx()).then((picked: PickedFile | null) => {
-      if (picked === null) {
-        this.uploading = false;
+    this.busy = true;
+    this.busyLabel = '选择文件…';
+    FilePickerBridge.pickStream(this.ctx()).then((stream: FileStream | null) => {
+      if (stream === null) {
+        this.busy = false;
+        this.busyLabel = '';
         this.showMessage('已取消选择文件', false);
         return;
       }
-      StorageClient.upload(picked.name, picked.mimeType, picked.bytes).then(() => {
-        this.uploading = false;
-        this.showMessage('已上传：' + picked.name, false);
+      this.busyLabel = '上传中（分块' + (fileId === '' ? '新建' : '更新') + '）…';
+      StorageClientChunked.uploadStream(stream, 512 * 1024, fileId, baseRev).then(() => {
+        stream.close();
+        this.busy = false;
+        this.busyLabel = '';
+        this.showMessage((fileId === '' ? '已上传：' : '已更新：') + stream.name, false);
+        this.versionsForId = '';
         this.refresh();
       }).catch((err: Error) => {
-        this.uploading = false;
+        stream.close();
+        this.busy = false;
+        this.busyLabel = '';
+        if (err instanceof UploadConflictError && fileId !== '') {
+          // 版本冲突：禁止静默覆盖，等待用户裁决
+          this.conflictFileName = stream.name;
+          this.conflictBaseRev = baseRev;
+          this.askConflictResolution(fileId);
+          return;
+        }
         this.showMessage('上传失败：' + err.message, true);
       });
     }).catch((err: Error) => {
-      this.uploading = false;
+      this.busy = false;
+      this.busyLabel = '';
       this.showMessage('选择文件失败：' + err.message, true);
+    });
+  }
+
+  private askConflictResolution(fileId: string): void {
+    this.getUIContext().showAlertDialog({
+      title: '版本冲突',
+      message: '「' + this.conflictFileName + '」已被其他设备修改。请选择处理方式：',
+      autoCancel: false,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '放弃并刷新',
+        action: () => {
+          this.showMessage('已放弃本次更新，列表已刷新为服务端最新版本', false);
+          this.refresh();
+        }
+      },
+      secondaryButton: {
+        value: '强制覆盖新版',
+        fontColor: $r('app.color.gnx_error'),
+        action: () => {
+          this.forceOverwrite(fileId);
+        }
+      }
+    });
+  }
+
+  // 强制覆盖：必须先拉取服务端最新列表拿到真实最新 rev，不能使用本地旧 this.files
+  private forceOverwrite(fileId: string): void {
+    this.showMessage('正在获取服务端最新版本…', false);
+    StorageClient.list().then((list: FileMeta[]) => {
+      this.files = list;
+      let latestRev: number = 0;
+      for (const f of list) {
+        if (f.id === fileId) {
+          latestRev = f.rev;
+        }
+      }
+      if (latestRev <= 0) {
+        this.showMessage('文件已被其他端删除，已中止强制覆盖', true);
+        return;
+      }
+      this.showMessage('正在以最新版本（v' + latestRev + '）强制覆盖…', false);
+      this.uploadStreamFromPicker(fileId, latestRev);
+    }).catch((err: Error) => {
+      this.showMessage('获取服务端最新版本失败：' + err.message, true);
     });
   }
 
@@ -82,10 +148,38 @@ export struct FilesPage {
     });
   }
 
+  private downloadVersion(meta: FileMeta, rev: number): void {
+    StorageClientChunked.downloadVersion(meta.id, rev).then((out: DownloadResult) => {
+      const name: string = meta.name + '-v' + rev;
+      FilePickerBridge.saveBytes(this.ctx(), name, out.bytes).then((path: string) => {
+        this.showMessage('历史版本 v' + rev + ' 已下载并校验通过：' + path, false);
+      }).catch((err: Error) => {
+        this.showMessage('保存历史版本失败：' + err.message, true);
+      });
+    }).catch((err: Error) => {
+      this.showMessage('下载历史版本失败：' + err.message, true);
+    });
+  }
+
+  private toggleVersions(meta: FileMeta): void {
+    if (this.versionsForId === meta.id) {
+      this.versionsForId = '';
+      this.versions = [];
+      return;
+    }
+    this.versionsForId = meta.id;
+    this.versions = [];
+    StorageClientChunked.listVersions(meta.id).then((list: VersionMeta[]) => {
+      this.versions = list;
+    }).catch((err: Error) => {
+      this.showMessage('获取版本历史失败：' + err.message, true);
+    });
+  }
+
   private confirmDelete(meta: FileMeta): void {
     this.getUIContext().showAlertDialog({
       title: '删除文件',
-      message: '确定删除「' + meta.name + '」吗？该操作不可恢复。',
+      message: '确定删除「' + meta.name + '」吗？历史版本也会一并清除，该操作不可恢复。',
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
@@ -99,6 +193,7 @@ export struct FilesPage {
         action: () => {
           StorageClient.remove(meta.id).then(() => {
             this.showMessage('已删除：' + meta.name, false);
+            this.versionsForId = '';
             this.refresh();
           }).catch((err: Error) => {
             this.showMessage('删除失败：' + err.message, true);
@@ -130,54 +225,94 @@ export struct FilesPage {
   }
 
   @Builder
+  chip(label: string, color: Resource, onTap: () => void) {
+    Row() {
+      Text(label)
+        .fontSize(11)
+        .fontColor(color)
+    }
+    .padding({ left: 10, right: 10 })
+    .height(26)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(13)
+    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .onClick(onTap)
+  }
+
+  @Builder
   fileRow(meta: FileMeta) {
     GlassCard() {
-      Row({ space: 12 }) {
-        SymbolGlyph($r('sys.symbol.doc_plaintext'))
-          .fontSize(20)
-          .fontColor([$r('app.color.gnx_accent')])
-        Column({ space: 4 }) {
-          Text(meta.name)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Text(this.sizeLabel(meta.size) + ' · v' + meta.rev + ' · ' + this.shortTime(meta.updatedAt) +
-            ' · SHA ' + this.shaShort(meta.sha256))
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+      Column({ space: 10 }) {
+        Row({ space: 12 }) {
+          SymbolGlyph($r('sys.symbol.doc_plaintext'))
+            .fontSize(20)
+            .fontColor([$r('app.color.gnx_accent')])
+          Column({ space: 4 }) {
+            Text(meta.name)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            Text(this.sizeLabel(meta.size) + ' · v' + meta.rev + ' · ' + this.shortTime(meta.updatedAt) +
+              ' · SHA ' + this.shaShort(meta.sha256))
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        Row() {
-          Text('下载')
-            .fontSize(11)
-            .fontColor($r('app.color.gnx_accent'))
+        .width('100%')
+
+        Row({ space: 8 }) {
+          Blank()
+          this.chip('更新', $r('app.color.gnx_accent'), () => this.uploadStreamFromPicker(meta.id, meta.rev))
+          this.chip(this.versionsForId === meta.id ? '收起版本' : '版本', $r('app.color.gnx_text_secondary'),
+            () => this.toggleVersions(meta))
+          this.chip('下载', $r('app.color.gnx_accent'), () => this.download(meta))
+          this.chip('删除', $r('app.color.gnx_text_tertiary'), () => this.confirmDelete(meta))
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.download(meta))
-        Row() {
-          Text('删除')
-            .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+        .width('100%')
+
+        if (this.versionsForId === meta.id) {
+          Column({ space: 6 }) {
+            if (this.versions.length === 0) {
+              Text('暂无历史版本（首次覆盖更新后才会产生）')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .width('100%')
+            } else {
+              ForEach(this.versions, (v: VersionMeta) => {
+                Row({ space: 8 }) {
+                  Text('v' + v.rev)
+                    .fontSize(10)
+                    .fontColor($r('app.color.gnx_text_primary'))
+                    .width(32)
+                  Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
+                    .fontSize(10)
+                    .fontColor($r('app.color.gnx_text_tertiary'))
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  this.chip('下载', $r('app.color.gnx_accent'), () => this.downloadVersion(meta, v.rev))
+                }
+                .width('100%')
+                .constraintSize({ minHeight: 28 })
+                .padding({ left: 8, right: 6 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              }, (v: VersionMeta) => meta.id + '-' + v.rev + '-' + v.sha256)
+            }
+          }
+          .width('100%')
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.confirmDelete(meta))
       }
       .width('100%')
+      .alignItems(HorizontalAlign.Start)
     }
   }
 
@@ -190,7 +325,7 @@ export struct FilesPage {
           .fontColor($r('app.color.gnx_text_primary'))
           .layoutWeight(1)
         Row() {
-          Text(this.uploading ? '上传中…' : '上传文件')
+          Text(this.busy ? this.busyLabel : '上传文件')
             .fontSize(12)
             .fontColor($r('app.color.gnx_accent'))
         }
@@ -199,7 +334,7 @@ export struct FilesPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(15)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.pickAndUpload())
+        .onClick(() => this.uploadStreamFromPicker('', -1))
         Row() {
           Text('刷新')
             .fontSize(12)
@@ -238,7 +373,7 @@ export struct FilesPage {
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.gnx_text_primary'))
-              Text('点击右上角「上传文件」将文件同步到 Storage Node（原型）')
+              Text('点击右上角「上传文件」将文件分块同步到 Storage Node（原型）')
                 .fontSize(11)
                 .fontColor($r('app.color.gnx_text_tertiary'))
                 .textAlign(TextAlign.Center)
@@ -253,7 +388,8 @@ export struct FilesPage {
       } else {
         ForEach(this.files, (meta: FileMeta) => {
           this.fileRow(meta)
-        }, (meta: FileMeta) => meta.id + '-' + meta.rev + '-' + meta.sha256 + '-' + meta.updatedAt)
+        }, (meta: FileMeta) => meta.id + '-' + meta.rev + '-' + meta.sha256 + '-' + meta.updatedAt +
+          '-' + (this.versionsForId === meta.id))
       }
     }
     .width('100%')

@@ -197,3 +197,21 @@ Headers: `X-Base-Rev`（必填，等于当前 `rev`）、`X-File-Sha256`（可�
 `200 { "ok": true, "id": "..." }`；`404 NOT_FOUND`。
 
 **Path safety / 路径安全**：`id` 必须匹配 `^[A-Za-z0-9_-]{1,64}$`，`..`、`/` 等非法 id（含 URL 编码后解码出的结果）一律 `400 INVALID_ID`；落盘路径只使用服务端生成的 id。
+
+## Phase 4 Slice 2 — Chunked upload, resume, versions / 分块上传、断点续传与版本
+
+### 分块上传会话 / Chunked upload sessions（`<STORAGE_DIR>/uploads/<uploadId>/`，重启可恢复）
+
+- `POST /files/uploads`（JSON）：`{ name, mimeType, totalSize, chunkSize, expectedSha256?, fileId?, baseRev? }`
+  → `201 { uploadId, chunkSize, totalChunks, uploadedIndices: [] }`；`totalSize` 上限由 `GNX_STORAGE_CHUNK_MAX_BYTES`（默认 64MB）控制，`chunkSize` ≤ 8MB；`fileId + baseRev` 表示更新已有文件（`baseRev` 的最终校验发生在 complete）。
+- `GET /files/uploads/:uploadId` → `{ uploadId, chunkSize, totalChunks, uploadedIndices, totalSize }`（断点续传查询）。
+- `PUT /files/uploads/:uploadId/chunks/:index`（raw bytes；可选 `X-Chunk-Sha256`）→ `200 { uploadedIndices }`；重复上传同一分片幂等；分片长度/索引/哈希不合法分别返回 `400 INVALID_CHUNK` / `400 HASH_MISMATCH` / `413 BODY_TOO_LARGE`。
+- `POST /files/uploads/:uploadId/complete` → 校验齐备（否则 `400 INCOMPLETE_UPLOAD`）→ 流式拼装 + 全量 SHA-256 校验（不符 `400 HASH_MISMATCH`，不污染正式文件）→ `baseRev` 冲突 `409 REV_CONFLICT` → 原子落库并清理会话目录；成功 `201` 返回文件元数据。
+- `DELETE /files/uploads/:uploadId` → `200 { ok: true }` 取消并清理未完成会话。
+
+### 版本历史 / Version history
+
+- 更新（`PUT /files/:id/content` 或分块 complete 且 rev 递增）时，旧字节归档到 `<STORAGE_DIR>/versions/<id>/v<rev>.bin`，索引保留最近 **10** 个版本。
+- `GET /files/:id/versions` → `{ versions: [ { rev, size, sha256, updatedAt } ] }`（新→旧）。
+- `GET /files/:id/versions/:rev/content` → 原始字节 + `Content-Length` / `X-File-Sha256` / `X-File-Rev` / `X-File-Id`。
+- `DELETE /files/:id` 同时清理该文件的全部历史版本目录。

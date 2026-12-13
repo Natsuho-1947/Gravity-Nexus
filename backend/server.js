@@ -713,7 +713,10 @@ loadTasksFromDisk();
 const STORAGE_DIR = process.env.GNX_STORAGE_DIR && process.env.GNX_STORAGE_DIR !== ''
   ? process.env.GNX_STORAGE_DIR
   : path.join(DATA_DIR, 'files-root');
-const storageStore = new FileStore({ dataDir: STORAGE_DIR });
+const STORAGE_UPLOAD_MAX_BYTES = Number(process.env.GNX_STORAGE_CHUNK_MAX_BYTES) > 0
+  ? Number(process.env.GNX_STORAGE_CHUNK_MAX_BYTES)
+  : 64 * 1024 * 1024;
+const storageStore = new FileStore({ dataDir: STORAGE_DIR, uploadMaxBytes: STORAGE_UPLOAD_MAX_BYTES });
 const STORAGE_MAX_BYTES = Number(process.env.GNX_STORAGE_MAX_BYTES) > 0
   ? Number(process.env.GNX_STORAGE_MAX_BYTES)
   : 16 * 1024 * 1024;
