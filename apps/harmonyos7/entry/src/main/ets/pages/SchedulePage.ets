@@ -1422,7 +1422,7 @@ export struct SchedulePage {
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
           if (s.location !== '') {
-            Row({ space: 4 }) {
+            Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(10)
                 .fontColor([$r('app.color.gnx_accent')])
@@ -1431,6 +1431,21 @@ export struct SchedulePage {
                 .fontColor($r('app.color.gnx_accent'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Row({ space: 3 }) {
+                SymbolGlyph($r('sys.symbol.map'))
+                  .fontSize(9)
+                  .fontColor([$r('app.color.gnx_accent')])
+                Text('地图')
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_accent'))
+              }
+              .padding({ left: 8, right: 8 })
+              .height(22)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(11)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+              .onClick(() => this.openMap(s.location))
             }
             .width('100%')
             .onClick(() => this.openMap(s.location))
@@ -1536,6 +1551,7 @@ export struct SchedulePage {
 
       TextInput({ text: s.name, placeholder: '日程名称' })
         .fontSize(13)
+        .placeholderFont({ size: 12 })
         .height(38)
         .padding({ left: 12, right: 12 })
         .fontColor($r('app.color.gnx_text_primary'))
@@ -1547,6 +1563,7 @@ export struct SchedulePage {
 
       TextArea({ text: s.desc, placeholder: '备注（可选）' })
         .fontSize(13)
+        .placeholderFont({ size: 12 })
         .constraintSize({ minHeight: 38, maxHeight: 160 })
         .padding({ left: 12, right: 12 })
         .fontColor($r('app.color.gnx_text_primary'))
@@ -1569,19 +1586,20 @@ export struct SchedulePage {
           .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
             t.location = v;
           }))
-        if (s.location !== '') {
-          Row() {
-            Text('地图查看')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_accent'))
-          }
-          .padding({ left: 12, right: 12 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.openMap(s.location))
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.map'))
+            .fontSize(12)
+            .fontColor([$r('app.color.gnx_accent')])
+          Text('地图导航')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_accent'))
         }
+        .padding({ left: 12, right: 12 })
+        .height(32)
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(16)
+        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .onClick(() => this.openMap(s.location))
       }
       .width('100%')
 
@@ -1758,7 +1776,7 @@ export struct SchedulePage {
             SymbolGlyph($r('sys.symbol.checkmark_circle'))
               .fontSize(13)
               .fontColor([$r('app.color.gnx_success')])
-            Text('完成')
+            Text('日程完成')
               .fontSize(12)
               .fontColor($r('app.color.gnx_success'))
           }
@@ -1955,7 +1973,7 @@ export struct SchedulePage {
   }
 
   @Builder
-  proposalCard(pv: Schedule) {
+  proposalCard(prop: Schedule) {
     GlassCard() {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
@@ -1965,47 +1983,47 @@ export struct SchedulePage {
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          Text(pv.name === '' ? '（未命名日程）' : pv.name)
+          Text(prop.name === '' ? '（未命名日程）' : prop.name)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.gnx_text_primary'))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text('v' + pv.revision)
+          Text('v' + prop.revision)
             .fontSize(10)
             .fontColor($r('app.color.gnx_text_tertiary'))
         }
         .width('100%')
 
-        if (this.proposalEditId === pv.id) {
-          this.proposalEditForm(pv)
+        if (this.proposalEditId === prop.id) {
+          this.proposalEditForm(prop)
         } else {
-          if (pv.desc !== '') {
-            Text(pv.desc)
+          if (prop.desc !== '') {
+            Text(prop.desc)
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
               .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-          Text(this.dateLine(pv))
+          Text(this.dateLine(prop))
             .fontSize(11)
             .fontColor($r('app.color.gnx_text_tertiary'))
             .width('100%')
-          if (pv.location !== '') {
+          if (prop.location !== '') {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(10)
                 .fontColor([$r('app.color.gnx_accent')])
-              Text(pv.location)
+              Text(prop.location)
                 .fontSize(11)
                 .fontColor($r('app.color.gnx_accent'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .width('100%')
-            .onClick(() => this.openMap(pv.location))
+            .onClick(() => this.openMap(prop.location))
           }
           Row({ space: 8 }) {
             Row() {
@@ -2018,7 +2036,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.beginProposalEdit(pv))
+            .onClick(() => this.beginProposalEdit(prop))
             Blank()
             Row() {
               Text('拒绝')
@@ -2030,7 +2048,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.rejectProposal(pv.id))
+            .onClick(() => this.rejectProposal(prop.id))
             Row() {
               Text('批准并加入日程')
                 .fontSize(11)
@@ -2042,7 +2060,7 @@ export struct SchedulePage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.approveProposal(pv))
+            .onClick(() => this.approveProposal(prop))
           }
           .width('100%')
         }
@@ -2057,6 +2075,7 @@ export struct SchedulePage {
     Column({ space: 8 }) {
       TextInput({ text: this.proposalDraftName, placeholder: '日程名称' })
         .fontSize(13)
+        .placeholderFont({ size: 12 })
         .height(34)
         .onChange((v: string) => {
           this.proposalDraftName = v;
@@ -2069,6 +2088,7 @@ export struct SchedulePage {
         })
       TextInput({ text: this.proposalDraftDesc, placeholder: '备注' })
         .fontSize(13)
+        .placeholderFont({ size: 12 })
         .height(34)
         .onChange((v: string) => {
           this.proposalDraftDesc = v;
@@ -2630,6 +2650,7 @@ export struct SchedulePage {
 
         TextInput({ placeholder: '日程名称', text: this.newName })
           .fontSize(13)
+          .placeholderFont({ size: 12 })
           .height(38)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .borderRadius(10)
@@ -2640,6 +2661,7 @@ export struct SchedulePage {
 
         TextInput({ placeholder: '备注（可选）', text: this.newDesc })
           .fontSize(13)
+          .placeholderFont({ size: 12 })
           .height(38)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .borderRadius(10)
