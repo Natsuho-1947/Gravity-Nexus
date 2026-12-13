@@ -80,16 +80,16 @@ This roadmap is staged by risk reduction. Dates are intentionally omitted until 
 
 ## Phase 4 — File storage and synchronization / 阶段 4 — 文件存储与同步
 
-- [ ] Define Storage Node API and object/version layout.  
+- [x] Define Storage Node API and object/version layout.  
   定义 Storage Node API，以及对象和版本的存储结构。
-- [ ] Implement upload/download, chunking, resume, and hash verification.  
+- [x] Implement upload/download, chunking, resume, and hash verification.  
   实现上传/下载、分块传输、断点续传和哈希校验。
 - [ ] Implement sync-folder configuration and offline queue.  
   实现同步文件夹配置和离线队列。
-- [ ] Implement conflict handling and version history.  
-  实现冲突处理和版本历史。
-- [ ] Prototype HarmonyOS client integration.  
-  制作 HarmonyOS 客户端集成原型。
+- [ ] Implement conflict handling and version history. *(version history archive `MAX_VERSIONS=10` & `baseRev` `409` handling done in PR #24; sync-folder conflict handling pending)*  
+  实现冲突处理和版本历史。*（PR #24 已完成版本归档 `MAX_VERSIONS=10` 与 `baseRev` `409` 冲突处理；同步目录级冲突处理待完成）*
+- [ ] Prototype HarmonyOS client integration. *(single-file, chunked resume & conflict UI done in PR #23–#24; folder sync pending)*  
+  制作 HarmonyOS 客户端集成原型。*（PR #23–#24 已完成单文件上传下载、分块续传与冲突 UI；目录同步待完成）*
 - [ ] Implement or select macOS and Windows sync clients.  
   实现或选择 macOS 和 Windows 同步客户端。
 
