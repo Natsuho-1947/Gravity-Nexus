@@ -261,3 +261,157 @@ test('storage: invalid URI-encoded name is rejected', async () => {
   assert.equal(res.status, 400);
   assert.equal(res.json.error.code, 'INVALID_NAME');
 });
+
+// ---------------- Phase 4 Slice 2: chunked upload + resume + versions ----------------
+
+function chunkBuffer(total) {
+  const words = [];
+  for (let i = 0; i < total; i += 4) {
+    words.push(Buffer.from([i % 251, (i + 1) % 251, (i + 2) % 251, (i + 3) % 251]));
+  }
+  return Buffer.concat(words).subarray(0, total);
+}
+
+async function initUpload(payload) {
+  return request('POST', '/files/uploads', {
+    body: Buffer.from(JSON.stringify(payload)),
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+test('chunked: init, resume query, idempotent chunk, complete with hash check', async () => {
+  const total = 2500;
+  const chunkSize = 1024;
+  const body = chunkBuffer(total);
+  const hash = sha256(body);
+  const init = await initUpload({
+    name: 'chunked.bin', mimeType: 'application/octet-stream', totalSize: total,
+    chunkSize, expectedSha256: hash,
+  });
+  assert.equal(init.status, 201);
+  const uploadId = init.json.uploadId;
+  assert.equal(init.json.totalChunks, 3);
+
+  const c0 = body.subarray(0, 1024);
+  const r0 = await request('PUT', '/files/uploads/' + uploadId + '/chunks/0', {
+    body: c0, headers: { 'X-Chunk-Sha256': sha256(c0) },
+  });
+  assert.equal(r0.status, 200);
+  assert.deepEqual(r0.json.uploadedIndices, [0]);
+  // 幂等重传同一分片
+  const r0b = await request('PUT', '/files/uploads/' + uploadId + '/chunks/0', { body: c0 });
+  assert.equal(r0b.status, 200);
+  assert.deepEqual(r0b.json.uploadedIndices, [0]);
+
+  // 断点查询：只剩 1、2 未传
+  const status = await request('GET', '/files/uploads/' + uploadId);
+  assert.deepEqual(status.json.uploadedIndices, [0]);
+
+  const incomplete = await request('POST', '/files/uploads/' + uploadId + '/complete', { body: Buffer.alloc(0) });
+  assert.equal(incomplete.status, 400);
+  assert.equal(incomplete.json.error.code, 'INCOMPLETE_UPLOAD');
+
+  const c1 = body.subarray(1024, 2048);
+  const c2 = body.subarray(2048, 2500);
+  await request('PUT', '/files/uploads/' + uploadId + '/chunks/1', { body: c1 });
+  await request('PUT', '/files/uploads/' + uploadId + '/chunks/2', { body: c2 });
+  const done = await request('POST', '/files/uploads/' + uploadId + '/complete', { body: Buffer.alloc(0) });
+  assert.equal(done.status, 201);
+  assert.equal(done.json.sha256, hash);
+  assert.equal(done.json.size, total);
+
+  const down = await request('GET', '/files/' + done.json.id + '/content');
+  assert.equal(down.buffer.equals(body), true);
+  // 会话目录已清理
+  assert.equal(fs.existsSync(path.join(TEST_STORAGE_DIR, 'uploads', uploadId)), false);
+});
+
+test('chunked: chunk hash mismatch rejected', async () => {
+  const init = await initUpload({ name: 'badchunk.bin', totalSize: 10, chunkSize: 10 });
+  const uploadId = init.json.uploadId;
+  const res = await request('PUT', '/files/uploads/' + uploadId + '/chunks/0', {
+    body: Buffer.from('0123456789'), headers: { 'X-Chunk-Sha256': sha256(Buffer.from('other')) },
+  });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.error.code, 'HASH_MISMATCH');
+});
+
+test('chunked: full hash mismatch at completion rejected without polluting store', async () => {
+  const body = Buffer.from('final-hash-bad');
+  const init = await initUpload({
+    name: 'fullbad.bin', totalSize: body.length, chunkSize: body.length,
+    expectedSha256: sha256(Buffer.from('other')),
+  });
+  const uploadId = init.json.uploadId;
+  await request('PUT', '/files/uploads/' + uploadId + '/chunks/0', { body });
+  const res = await request('POST', '/files/uploads/' + uploadId + '/complete', { body: Buffer.alloc(0) });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.error.code, 'HASH_MISMATCH');
+  const list = await request('GET', '/files');
+  assert.equal(list.json.files.some((f) => f.name === 'fullbad.bin'), false);
+});
+
+test('chunked: update existing file enforces baseRev and returns 409', async () => {
+  const baseBody = Buffer.from('v1-content');
+  const up = await request('POST', '/files', { body: baseBody, headers: { 'X-File-Name': 'chunkrev.txt' } });
+  const id = up.json.id;
+  const next = Buffer.from('v2-via-chunks');
+  const init = await initUpload({
+    name: 'chunkrev.txt', totalSize: next.length, chunkSize: next.length,
+    expectedSha256: sha256(next), fileId: id, baseRev: 999,
+  });
+  assert.equal(init.status, 201);
+  const uploadId = init.json.uploadId;
+  await request('PUT', '/files/uploads/' + uploadId + '/chunks/0', { body: next });
+  const complete = await request('POST', '/files/uploads/' + uploadId + '/complete', { body: Buffer.alloc(0) });
+  assert.equal(complete.status, 409);
+  assert.equal(complete.json.error.code, 'REV_CONFLICT');
+});
+
+test('versions: update archives old bytes, list and download version', async () => {
+  const v1 = Buffer.from('version-one');
+  const v2 = Buffer.from('version-two');
+  const up = await request('POST', '/files', { body: v1, headers: { 'X-File-Name': 'hist.txt' } });
+  const id = up.json.id;
+  const upd = await request('PUT', '/files/' + id + '/content', {
+    body: v2, headers: { 'X-Base-Rev': String(up.json.rev) },
+  });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.json.rev, 2);
+
+  const list = await request('GET', '/files/' + id + '/versions');
+  assert.equal(list.status, 200);
+  assert.equal(list.json.versions.length, 1);
+  assert.equal(list.json.versions[0].rev, 1);
+  assert.equal(list.json.versions[0].sha256, sha256(v1));
+
+  const dl = await request('GET', '/files/' + id + '/versions/1/content');
+  assert.equal(dl.status, 200);
+  assert.equal(dl.buffer.equals(v1), true);
+  assert.equal(dl.headers['x-file-sha256'], sha256(v1));
+});
+
+test('versions: delete removes file and archived versions', async () => {
+  const up = await request('POST', '/files', { body: Buffer.from('a'), headers: { 'X-File-Name': 'hist-del.txt' } });
+  const id = up.json.id;
+  await request('PUT', '/files/' + id + '/content', { body: Buffer.from('b'), headers: { 'X-Base-Rev': '1' } });
+  const dir = path.join(TEST_STORAGE_DIR, 'versions', id);
+  assert.equal(fs.existsSync(dir), true);
+  const del = await request('DELETE', '/files/' + id);
+  assert.equal(del.status, 200);
+  assert.equal(fs.existsSync(dir), false);
+  const v = await request('GET', '/files/' + id + '/versions');
+  assert.equal(v.status, 404);
+});
+
+test('chunked: cancel removes upload session', async () => {
+  const init = await initUpload({ name: 'cancel.bin', totalSize: 100, chunkSize: 50 });
+  const uploadId = init.json.uploadId;
+  const dir = path.join(TEST_STORAGE_DIR, 'uploads', uploadId);
+  assert.equal(fs.existsSync(dir), true);
+  const del = await request('DELETE', '/files/uploads/' + uploadId);
+  assert.equal(del.status, 200);
+  assert.equal(fs.existsSync(dir), false);
+  const after = await request('GET', '/files/uploads/' + uploadId);
+  assert.equal(after.status, 404);
+});

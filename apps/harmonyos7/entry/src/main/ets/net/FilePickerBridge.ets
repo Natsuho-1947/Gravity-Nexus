@@ -18,10 +18,52 @@ export class PickedFile {
   }
 }
 
+// 流式文件句柄：按偏移分片读取，避免整文件进内存（D-009）
+export class FileStream {
+  name: string = '';
+  mimeType: string = '';
+  size: number = 0;
+  private fd: number = -1;
+
+  constructor(fd: number, name: string, size: number) {
+    this.fd = fd;
+    this.name = name;
+    this.size = size;
+  }
+
+  async read(offset: number, length: number): Promise<Uint8Array> {
+    if (this.fd < 0) {
+      throw new Error('文件已关闭');
+    }
+    const len: number = Math.max(0, Math.min(length, this.size - offset));
+    const buffer: ArrayBuffer = new ArrayBuffer(len);
+    try {
+      fileIo.readSync(this.fd, buffer, { offset: offset, length: len });
+    } catch (err) {
+      throw new Error('读取文件分片失败');
+    }
+    return new Uint8Array(buffer);
+  }
+
+  async close(): Promise<void> {
+    if (this.fd < 0) {
+      return;
+    }
+    const fd: number = this.fd;
+    this.fd = -1;
+    try {
+      fileIo.closeSync(fd);
+    } catch (e) {
+      // 已关闭/异常都视为关闭完成
+    }
+  }
+}
+
 export class FilePickerHook {
   // 返回 null 表示用户取消
   static pickImpl: ((context: common.Context | undefined) => Promise<PickedFile | null>) | null = null;
   static saveImpl: ((context: common.Context | undefined, name: string, bytes: Uint8Array) => Promise<string>) | null = null;
+  static streamImpl: ((context: common.Context | undefined) => Promise<FileStream | null>) | null = null;
 }
 
 export class FilePickerBridge {
@@ -74,6 +116,57 @@ export class FilePickerBridge {
           // 关闭失败不覆盖原始异常
         }
       }
+    }
+  }
+
+  // 选取文件并返回流式句柄（大文件分块上传用；用户取消返回 null）
+  static async pickStream(context: common.Context | undefined): Promise<FileStream | null> {
+    if (FilePickerHook.streamImpl !== null) {
+      return await FilePickerHook.streamImpl(context);
+    }
+    if (context === undefined) {
+      return null;
+    }
+    const viewPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+    const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    const uris: string[] = await viewPicker.select(options);
+    if (uris.length === 0) {
+      return null;
+    }
+    const uri: string = uris[0];
+    let fd: number = -1;
+    try {
+      const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      fd = file.fd;
+      const stat: fileIo.Stat = fileIo.statSync(fd);
+      if (stat.size > FilePickerBridge.MAX_PICK_BYTES) {
+        try {
+          fileIo.closeSync(fd);
+        } catch (e) {
+          // 关闭失败忽略
+        }
+        throw new Error('文件超过 ' + Math.floor(FilePickerBridge.MAX_PICK_BYTES / (1024 * 1024)) +
+          'MB 上限，已取消读取');
+      }
+      const raw: string = uri.substring(uri.lastIndexOf('/') + 1);
+      let name: string = raw;
+      try {
+        name = decodeURIComponent(raw);
+      } catch (e) {
+        name = raw;
+      }
+      return new FileStream(fd, name, stat.size);
+    } catch (err) {
+      if (fd >= 0) {
+        try {
+          fileIo.closeSync(fd);
+        } catch (e) {
+          // 关闭失败忽略
+        }
+      }
+      throw new Error((err as Error).message !== undefined && (err as Error).message !== ''
+        ? (err as Error).message : '打开所选文件失败');
     }
   }
 

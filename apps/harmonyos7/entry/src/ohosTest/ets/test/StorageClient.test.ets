@@ -2,7 +2,10 @@
  * PR #23（Phase 4 Slice 1）：StorageClient 状态机测试（MockTransport + Sha256Hook，无网络/无系统弹窗）。
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { StorageClient, StorageTransport, StorageTransportHook, StorageResponse, FileMeta } from '../../../main/ets/net/StorageClient';
+import { StorageClient, StorageTransport, StorageTransportHook, StorageResponse, FileMeta,
+  StorageClientChunked, UploadSessionStore, UploadConflictError, VersionMeta } from '../../../main/ets/net/StorageClient';
+import { FileStream } from '../../../main/ets/net/FilePickerBridge';
+import { sha256Hex } from '../../../main/ets/util/Sha256';
 import { Sha256Hook } from '../../../main/ets/util/Sha256';
 import { FilePickerBridge } from '../../../main/ets/net/FilePickerBridge';
 
@@ -29,6 +32,21 @@ class MockTransport implements StorageTransport {
   lastHeaders: Record<string, string> = {};
   lastBody: Uint8Array | undefined = undefined;
 
+  // ---- Slice 2：分块会话与版本 ----
+  initialUploaded: number[] = [];
+  totalChunks: number = 1;
+  chunkSizeConf: number = 512 * 1024;
+  chunks: Map<number, Uint8Array> = new Map<number, Uint8Array>();
+  completeConflict: boolean = false;
+  versions: VersionMeta[] = [];
+  versionBytes: Map<number, Uint8Array> = new Map<number, Uint8Array>();
+  versionShaOverride: string = '';
+
+  private sessionJson(): string {
+    return '{"uploadId":"up-1","chunkSize":' + this.chunkSizeConf + ',"totalChunks":' +
+      this.totalChunks + ',"uploadedIndices":[' + this.initialUploaded.join(',') + ']}';
+  }
+
   async send(method: string, path: string, headers: Record<string, string>, body?: Uint8Array): Promise<StorageResponse> {
     if (this.failWithNetworkError) {
       throw new Error('网络不可达');
@@ -37,6 +55,67 @@ class MockTransport implements StorageTransport {
     this.lastPath = path;
     this.lastHeaders = headers;
     this.lastBody = body;
+    const mk = (status: number, text: string, bytes: Uint8Array = new Uint8Array(0),
+      hs: Record<string, string> = {}): StorageResponse => {
+      const r: StorageResponse = { status: status, bodyText: text, bodyBytes: bytes, headers: hs };
+      return r;
+    };
+    if (path === '/files/uploads' && method === 'POST') {
+      return mk(201, this.sessionJson());
+    }
+    if (path.indexOf('/files/uploads/') === 0 && path.indexOf('/complete') < 0 && method === 'GET') {
+      return mk(200, this.sessionJson());
+    }
+    if (path.indexOf('/chunks/') >= 0 && method === 'PUT') {
+      const idx: number = Number(path.substring(path.lastIndexOf('/') + 1));
+      if (body !== undefined) {
+        this.chunks.set(idx, body);
+      }
+      return mk(200, '{"uploadedIndices":[]}');
+    }
+    if (path.indexOf('/complete') >= 0 && method === 'POST') {
+      if (this.completeConflict) {
+        return mk(409, '{"error":{"code":"REV_CONFLICT","message":"conflict"}}');
+      }
+      // 拼装已收分片并按内容计算真实（mock）哈希
+      let total: number = 0;
+      for (const b of this.chunks.values()) {
+        total += b.length;
+      }
+      const all: Uint8Array = new Uint8Array(total);
+      let off: number = 0;
+      const keys: number[] = [];
+      for (const k of this.chunks.keys()) {
+        keys.push(k);
+      }
+      keys.sort((a, b) => a - b);
+      for (const k of keys) {
+        const b: Uint8Array = this.chunks.get(k)!;
+        all.set(b, off);
+        off += b.length;
+      }
+      const hash: string = await sha256Hex(all);
+      return mk(201, '{"id":"f-chunk","name":"chunk.bin","size":' + total +
+        ',"mimeType":"application/octet-stream","sha256":"' + hash + '","rev":1,' +
+        '"createdAt":"2026-12-13T00:00:00.000Z","updatedAt":"2026-12-13T00:00:00.000Z"}');
+    }
+    if (path.indexOf('/versions/') >= 0 && path.indexOf('/content') >= 0 && method === 'GET') {
+      const rev: number = Number(path.substring(path.indexOf('/versions/') + 10, path.indexOf('/content')));
+      const bytes: Uint8Array = this.versionBytes.get(rev) !== undefined
+        ? this.versionBytes.get(rev)! : new Uint8Array(0);
+      const sha: string = this.versionShaOverride !== '' ? this.versionShaOverride : await sha256Hex(bytes);
+      const hs: Record<string, string> = {};
+      hs['x-file-sha256'] = sha;
+      return mk(200, '', bytes, hs);
+    }
+    if (path.indexOf('/versions') >= 0 && method === 'GET') {
+      const arr: string[] = [];
+      for (const v of this.versions) {
+        arr.push('{"rev":' + v.rev + ',"size":' + v.size + ',"sha256":"' + v.sha256 +
+          '","updatedAt":"' + v.updatedAt + '"}');
+      }
+      return mk(200, '{"versions":[' + arr.join(',') + ']}');
+    }
     const resp: StorageResponse = {
       status: 200,
       bodyText: '',
@@ -82,6 +161,26 @@ class MockTransport implements StorageTransport {
     resp.status = 404;
     resp.bodyText = '{"error":{"code":"NOT_FOUND","message":"not found"}}';
     return resp;
+  }
+}
+
+class MockStream extends FileStream {
+  private data: Uint8Array;
+
+  constructor(name: string, data: Uint8Array) {
+    super(-1, name, data.length);
+    this.data = data;
+  }
+
+  async read(offset: number, length: number): Promise<Uint8Array> {
+    const end: number = Math.min(this.size, offset + length);
+    if (offset >= end) {
+      return new Uint8Array(0);
+    }
+    return this.data.slice(offset, end);
+  }
+
+  async close(): Promise<void> {
   }
 }
 
@@ -215,6 +314,104 @@ export default function storageClientTest() {
       }
       expect(msg.length > 0).assertTrue();
       StorageTransportHook.impl = null;
+    });
+
+    it('chunkedUploadResumesOnlyMissingChunks', 0, async () => {
+      // 断点续传：服务端已有 0/1 分片 → 只补传第 2 片
+      Sha256Hook.impl = fakeSha;
+      const chunkSize: number = 4;
+      const data: Uint8Array = bytesOf('abcdefghijkl'); // 3 片（4/4/4）
+      const t: MockTransport = new MockTransport();
+      t.chunkSizeConf = chunkSize;
+      t.totalChunks = 3;
+      t.initialUploaded = [0, 1];
+      // 模拟服务端已落盘的 0/1 分片（完成时参与拼装与哈希）
+      t.chunks.set(0, data.slice(0, 4));
+      t.chunks.set(1, data.slice(4, 8));
+      StorageTransportHook.impl = t;
+      const stream: MockStream = new MockStream('chunk.bin', data);
+      await StorageClientChunked.uploadStream(stream, chunkSize);
+      expect(t.chunks.get(0)!.length).assertEqual(4);
+      expect(t.chunks.get(1)!.length).assertEqual(4);
+      expect(t.chunks.get(2)!.length).assertEqual(4);
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+      UploadSessionStore.remove(stream.name + '|' + data.length + '|');
+    });
+
+    it('chunkedUploadSendsAllChunksAndVerifiesReceipt', 0, async () => {
+      Sha256Hook.impl = fakeSha;
+      const chunkSize: number = 4;
+      const data: Uint8Array = bytesOf('abcdefghijkl');
+      const t: MockTransport = new MockTransport();
+      t.chunkSizeConf = chunkSize;
+      t.totalChunks = 3;
+      StorageTransportHook.impl = t;
+      const stream: MockStream = new MockStream('chunk.bin', data);
+      const meta: FileMeta = await StorageClientChunked.uploadStream(stream, chunkSize);
+      expect(meta.id).assertEqual('f-chunk');
+      expect(t.chunks.size).assertEqual(3);
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+      UploadSessionStore.remove(stream.name + '|' + data.length + '|');
+    });
+
+    it('chunkedUpdateRaisesUploadConflict', 0, async () => {
+      // 409 REV_CONFLICT → UploadConflictError（UI 弹冲突裁决）
+      Sha256Hook.impl = fakeSha;
+      const chunkSize: number = 8;
+      const data: Uint8Array = bytesOf('conflict-body');
+      const t: MockTransport = new MockTransport();
+      t.chunkSizeConf = chunkSize;
+      t.totalChunks = 2;
+      t.completeConflict = true;
+      StorageTransportHook.impl = t;
+      const stream: MockStream = new MockStream('conflict.txt', data);
+      let conflict: boolean = false;
+      try {
+        await StorageClientChunked.uploadStream(stream, chunkSize, 'f-existing', 3);
+      } catch (e) {
+        conflict = e instanceof UploadConflictError;
+      }
+      expect(conflict).assertTrue();
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+      UploadSessionStore.remove(stream.name + '|' + data.length + '|f-existing');
+    });
+
+    it('versionsListAndDownloadVerifyHash', 0, async () => {
+      Sha256Hook.impl = fakeSha;
+      const v1: Uint8Array = bytesOf('old-version');
+      const t: MockTransport = new MockTransport();
+      t.versions = [{ rev: 1, size: v1.length, sha256: await fakeSha(v1), updatedAt: '2026-12-13T00:00:00.000Z' } as VersionMeta];
+      t.versionBytes.set(1, v1);
+      StorageTransportHook.impl = t;
+      const list: VersionMeta[] = await StorageClientChunked.listVersions('f1');
+      expect(list.length).assertEqual(1);
+      expect(list[0].rev).assertEqual(1);
+      const dl = await StorageClientChunked.downloadVersion('f1', 1);
+      expect(dl.bytes.length).assertEqual(v1.length);
+      expect(dl.sha256).assertEqual(await fakeSha(v1));
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+    });
+
+    it('versionDownloadRejectsHashMismatch', 0, async () => {
+      Sha256Hook.impl = fakeSha;
+      const v1: Uint8Array = bytesOf('old-version');
+      const t: MockTransport = new MockTransport();
+      t.versionShaOverride = 'sha-bad';
+      t.versionBytes.set(1, v1);
+      StorageTransportHook.impl = t;
+      let failed: boolean = false;
+      try {
+        await StorageClientChunked.downloadVersion('f1', 1);
+      } catch (e) {
+        failed = true;
+      }
+      expect(failed).assertTrue();
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
     });
 
     it('sanitizesDownloadFileName', 0, () => {

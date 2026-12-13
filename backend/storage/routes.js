@@ -46,6 +46,41 @@ function readRawBody(req, res, maxBytes, onDone) {
   });
 }
 
+function readJsonBody(req, res, onDone) {
+  const chunks = [];
+  let size = 0;
+  let aborted = false;
+  req.on('data', (chunk) => {
+    if (aborted) {
+      return;
+    }
+    size += chunk.length;
+    if (size > 1024 * 1024) {
+      aborted = true;
+      onDone(new StorageError(413, 'BODY_TOO_LARGE', 'JSON body exceeds 1MB.'), null);
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (aborted) {
+      return;
+    }
+    try {
+      const text = Buffer.concat(chunks).toString('utf8');
+      onDone(null, text === '' ? {} : JSON.parse(text));
+    } catch (e) {
+      onDone(new StorageError(400, 'BAD_REQUEST', 'Malformed JSON body.'), null);
+    }
+  });
+  req.on('error', () => {
+    if (!aborted) {
+      aborted = true;
+      onDone(new StorageError(400, 'BAD_REQUEST', 'Failed to read request body.'), null);
+    }
+  });
+}
+
 function headerString(req, name) {
   const v = req.headers[name.toLowerCase()];
   return typeof v === 'string' ? v : '';
@@ -81,6 +116,97 @@ function handleStorageRoutes(req, res, url, deps) {
   const send = deps.send;
   const sendError = deps.sendError;
   const method = req.method;
+
+  // ---------------- 分块上传会话 / chunked upload sessions ----------------
+  if (url.pathname === '/files/uploads') {
+    if (method === 'POST') {
+      readJsonBody(req, res, (err, body) => {
+        if (err) {
+          return sendError(res, err.status, err.code, err.message);
+        }
+        try {
+          return send(res, 201, store.createUpload(body));
+        } catch (e) {
+          const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+          return sendError(res, se.status, se.code, se.message);
+        }
+      });
+      return true;
+    }
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use POST.'), true;
+  }
+
+  const uploadMatch = url.pathname.match(/^\/files\/uploads\/([^/]+)$/);
+  if (uploadMatch) {
+    let uploadId;
+    try {
+      uploadId = decodeURIComponent(uploadMatch[1]);
+    } catch (e) {
+      return sendError(res, 400, 'INVALID_UPLOAD_ID', 'Invalid upload id.'), true;
+    }
+    if (method === 'GET') {
+      try {
+        return send(res, 200, store.getUpload(uploadId)), true;
+      } catch (e) {
+        const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+        return sendError(res, se.status, se.code, se.message), true;
+      }
+    }
+    if (method === 'DELETE') {
+      try {
+        return send(res, 200, store.cancelUpload(uploadId)), true;
+      } catch (e) {
+        const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+        return sendError(res, se.status, se.code, se.message), true;
+      }
+    }
+    return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or DELETE.'), true;
+  }
+
+  const chunkMatch = url.pathname.match(/^\/files\/uploads\/([^/]+)\/chunks\/(\d+)$/);
+  if (chunkMatch) {
+    if (method !== 'PUT') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use PUT.'), true;
+    }
+    let uploadId;
+    try {
+      uploadId = decodeURIComponent(chunkMatch[1]);
+    } catch (e) {
+      return sendError(res, 400, 'INVALID_UPLOAD_ID', 'Invalid upload id.'), true;
+    }
+    const index = Number(chunkMatch[2]);
+    readRawBody(req, res, 8 * 1024 * 1024, (err, buf) => {
+      if (err) {
+        return sendError(res, err.status, err.code, err.message);
+      }
+      try {
+        return send(res, 200, store.putChunk(uploadId, index, buf, headerString(req, 'x-chunk-sha256')));
+      } catch (e) {
+        const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+        return sendError(res, se.status, se.code, se.message);
+      }
+    });
+    return true;
+  }
+
+  const completeMatch = url.pathname.match(/^\/files\/uploads\/([^/]+)\/complete$/);
+  if (completeMatch) {
+    if (method !== 'POST') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use POST.'), true;
+    }
+    let uploadId;
+    try {
+      uploadId = decodeURIComponent(completeMatch[1]);
+    } catch (e) {
+      return sendError(res, 400, 'INVALID_UPLOAD_ID', 'Invalid upload id.'), true;
+    }
+    try {
+      return send(res, 201, store.completeUpload(uploadId)), true;
+    } catch (e) {
+      const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+      return sendError(res, se.status, se.code, se.message), true;
+    }
+  }
 
   if (url.pathname === FILES_PATH) {
     if (method === 'GET') {
@@ -181,6 +307,59 @@ function handleStorageRoutes(req, res, url, deps) {
       return true;
     }
     return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or PUT.'), true;
+  }
+
+  const versionContentMatch = url.pathname.match(/^\/files\/([^/]+)\/versions\/(\d+)\/content$/);
+  if (versionContentMatch) {
+    if (method !== 'GET') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.'), true;
+    }
+    let vid;
+    try {
+      vid = decodeURIComponent(versionContentMatch[1]);
+    } catch (e) {
+      return sendError(res, 400, 'INVALID_ID', 'Invalid file id.'), true;
+    }
+    if (!ID_RE.test(vid)) {
+      return sendError(res, 400, 'INVALID_ID', 'Invalid file id.'), true;
+    }
+    try {
+      const out = store.readVersion(vid, Number(versionContentMatch[2]));
+      res.writeHead(200, {
+        'Content-Type': out.meta.mimeType !== undefined ? out.meta.mimeType : 'application/octet-stream',
+        'Content-Length': String(out.buffer.length),
+        'X-File-Sha256': out.meta.sha256,
+        'X-File-Rev': String(out.meta.rev),
+        'X-File-Id': out.meta.id,
+      });
+      res.end(out.buffer);
+      return true;
+    } catch (e) {
+      const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+      return sendError(res, se.status, se.code, se.message), true;
+    }
+  }
+
+  const versionsMatch = url.pathname.match(/^\/files\/([^/]+)\/versions$/);
+  if (versionsMatch) {
+    if (method !== 'GET') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.'), true;
+    }
+    let vid;
+    try {
+      vid = decodeURIComponent(versionsMatch[1]);
+    } catch (e) {
+      return sendError(res, 400, 'INVALID_ID', 'Invalid file id.'), true;
+    }
+    if (!ID_RE.test(vid)) {
+      return sendError(res, 400, 'INVALID_ID', 'Invalid file id.'), true;
+    }
+    try {
+      return send(res, 200, { versions: store.listVersions(vid) }), true;
+    } catch (e) {
+      const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
+      return sendError(res, se.status, se.code, se.message), true;
+    }
   }
 
   const itemMatch = url.pathname.match(/^\/files\/([^/]+)$/);
