@@ -121,7 +121,7 @@ function remoteScheduleWithActor(id: string, name: string, date: string, revisio
   return JSON.parse(json) as RemoteTaskRecord;
 }
 
-function remoteProjectRecord(id: string, revision: number): RemoteTaskRecord {
+function remoteProjectRecord(id: string, revision: number, byAgent: boolean = false): RemoteTaskRecord {
   return {
     id: id,
     entityType: 'project',
@@ -130,7 +130,7 @@ function remoteProjectRecord(id: string, revision: number): RemoteTaskRecord {
     color: '#B8860B',
     startDate: '2026-11-01',
     endDate: '2026-12-30',
-    byAgent: false,
+    byAgent: byAgent,
     cc: [],
     ccSent: [],
     hidden: false,
@@ -349,6 +349,65 @@ export default function scheduleSyncTest() {
       };
       await SyncCoordinator.downSync();
       expect(ScheduleStore.scheduleById('s-ds-same')).assertNull();
+    });
+
+    it('downSyncImportsAgentAssignedProjectAuthoritatively', 0, async () => {
+      // D-022：Agent 分配的项目（byAgent）经 downSync 直接权威入库，无需提案草稿；
+      // 用户本地改颜色/备注后 revision+1，同版本远端不覆盖
+      resetScheduleSyncState();
+      resumeSync();
+      DownSyncRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteProjectRecord('p-agent-1', 3, true)], 100));
+      };
+      await SyncCoordinator.downSync();
+      let imported: Project | undefined = undefined;
+      for (const p of ProjectStore.load()) {
+        if (p.id === 'p-agent-1') {
+          imported = p;
+        }
+      }
+      expect(imported !== undefined).assertTrue();
+      if (imported !== undefined) {
+        expect(imported.byAgent).assertTrue();
+        expect(imported.revision).assertEqual(3);
+        expect(imported.color).assertEqual('#B8860B');
+      }
+      // 用户本地编辑颜色与备注（暂停同步：只验证本地修订，不触发真实网络投递，
+      // 避免在途 drain 影响后续用例）
+      AppStorage.setOrCreate<boolean>('gnx_sync_suspended', true);
+      ProjectStore.updateOne('p-agent-1', 'user', (t: Project) => {
+        t.color = '#FF9500';
+        t.desc = '用户本地备注';
+      });
+      let edited: Project | undefined = undefined;
+      for (const p of ProjectStore.load()) {
+        if (p.id === 'p-agent-1') {
+          edited = p;
+        }
+      }
+      expect(edited !== undefined).assertTrue();
+      if (edited !== undefined) {
+        expect(edited.revision).assertEqual(4);
+        expect(edited.color).assertEqual('#FF9500');
+      }
+      // 同版本（rev 3）远端再次下发：不得覆盖本地修订
+      resumeSync();
+      DownSyncRegistryHook.impl = (): Promise<TaskRegistryPayload> => {
+        return Promise.resolve(registryOf([remoteProjectRecord('p-agent-1', 3, true)], 101));
+      };
+      await SyncCoordinator.downSync();
+      let after: Project | undefined = undefined;
+      for (const p of ProjectStore.load()) {
+        if (p.id === 'p-agent-1') {
+          after = p;
+        }
+      }
+      expect(after !== undefined).assertTrue();
+      if (after !== undefined) {
+        expect(after.revision).assertEqual(4);
+        expect(after.color).assertEqual('#FF9500');
+        expect(after.desc).assertEqual('用户本地备注');
+      }
     });
 
     it('downSyncStillMergesProjectRecords', 0, async () => {
