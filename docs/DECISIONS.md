@@ -30,6 +30,8 @@ This log separates confirmed user decisions from working directions and unresolv
 
 
 | D-021 | Offline-first operation, explicit sync conflict resolution, and user-visible audit history / 离线优先运行、显式同步冲突解决与用户可见操作审计 | Confirmed 2026-11-29: local edits remain available offline and queue for reconnect; conflicting local/remote changes must be reviewable with Keep local / Use incoming / Manual merge / Decide later choices; a dedicated Activity History records user/Agent/device/sync actions; filtered logs can be exported for AI analysis only after user review and explicit sharing. See `docs/SYNC_AND_AUDIT_SPEC.md`. / 2026-11-29 确认：离线时可继续本地编辑并排队等待重连；本地/远端冲突必须可查看，并提供保留本地、采用远端、手动合并、稍后处理；独立操作历史记录用户/Agent/设备/同步操作；日志可筛选导出供 AI 分析，但必须经用户预览并明确分享。详见 `docs/SYNC_AND_AUDIT_SPEC.md`。 |
+| D-022 | Agent-assigned projects commit directly as client-canonical records (unlike Schedule proposals) / Agent 分配的项目默认直接权威入库（不同于日程提案审批流） | Confirmed 2026-12-13: `ProjectStore.mergeProjectRecords` already imports agent-assigned projects (`byAgent: true`) directly into `gnx_projects` with user-editable content/colors and conflict handling, so no separate project-proposal inbox is added. / 2026-12-13 确认：`ProjectStore.mergeProjectRecords` 已将 Agent 分配项目（`byAgent: true`）直接纳入客户端权威存储，用户可自由改色改内容并参与同步冲突处理，无需另建项目提案审批箱。 |
+| D-023 | Phase 4 Slice 1 starts with an HTTP REST + SHA-256 single-file workspace prototype in `backend/` / Phase 4 切片 1 先以 `backend/` 内解耦 HTTP REST + SHA-256 单文件读写原型起步 | Confirmed 2026-12-13: keep Storage Node logic in a decoupled module inside `backend/` (pluggable per D-007), validating HTTP upload/download + SHA-256 verification on Fold S before adding chunked resume and designated-folder bidirectional sync. / 2026-12-13 确认：在 `backend/` 内以独立解耦模块实现 Storage Node 原型（遵循 D-007 可插拔边界），先在 Fold S 跑通 HTTP 单文件上传下载与 SHA-256 校验，再叠加分块断点续传与指定目录双向同步。 |
 
 ## Working technical direction (not final deployment commitments)
 ## 当前技术方向（尚非最终部署承诺）
@@ -65,14 +67,14 @@ This log separates confirmed user decisions from working directions and unresolv
   O-004：HarmonyOS 应用能够可靠使用哪些后台执行和文件传输能力？
 - O-005: Is remote access LAN-only, LAN + Tailscale, or another design?  
   O-005：远程访问采用仅局域网、局域网 + Tailscale，还是其他方案？
-- O-006: Is file sync selective, full, or hybrid beyond the confirmed designated-folder requirement?  
-  O-006：在已确认指定文件夹同步的基础上，文件同步采用选择性、全量还是混合模式？
+- O-006: Is file sync selective, full, or hybrid beyond the confirmed designated-folder requirement? Partially scoped 2026-12-13 (D-023): Slice 1 validates workspace file upload/download + SHA-256 first; selective vs full folder policy remains to be finalized in Slice 2.  
+  O-006：在已确认指定文件夹同步的基础上，文件同步采用选择性、全量还是混合模式？2026-12-13 部分明确（D-023）：Slice 1 先跑通工作区文件上传/下载 + SHA-256 校验，文件夹选择性/全量策略待 Slice 2 进一步确定。
 - O-007: What official Xiaoyi Work / Huawei Agent / A2A APIs are available to third-party apps?  
   O-007：第三方应用能够使用哪些小艺 Work / Huawei Agent / A2A 官方 API？
 - O-008: ~~Where should the initial Workspace API and database run?~~ Resolved 2026-11-28 by D-017: on-device during prototype, then Mac mini over SSH.  
   O-008：~~初期 Workspace API 和数据库应部署在哪里？~~ 2026-11-28 由 D-017 解决：原型期跑本机，之后 SSH 迁移 Mac mini。
-- O-009: Which storage protocol and desktop sync clients best fit the separate Storage Node?  
-  O-009：哪种存储协议和桌面同步客户端最适合独立 Storage Node？
+- O-009: Which storage protocol and desktop sync clients best fit the separate Storage Node? Partially scoped 2026-12-13 (D-023): HTTP REST + SHA-256 is chosen for the initial HarmonyOS ↔ backend Storage Node prototype; desktop sync clients and final protocol remain open for Slice 2+.  
+  O-009：哪种存储协议和桌面同步客户端最适合独立 Storage Node？2026-12-13 部分明确（D-023）：首期鸿蒙 ↔ 后端 Storage Node 原型采用 HTTP REST + SHA-256；桌面客户端选型与终版协议待 Slice 2+ 确定。
 
 ## Change policy / 变更规则
 
