@@ -16,6 +16,10 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+// Phase 4 Slice 1: pluggable Storage Node prototype (isolated from the task registry).
+// Phase 4 Slice 1：可插拔 Storage Node 原型（与任务登记表隔离）。
+const { FileStore } = require('./storage/store');
+const { handleStorageRoutes } = require('./storage/routes');
 
 // PR #11 review fix: GNX_PORT / GNX_DATA_DIR allow the test suite to spawn an
 // isolated instance on a private port + temp dir so real data is never touched.
@@ -704,6 +708,17 @@ function handleTaskRoutes(req, res, url) {
 // 服务开始受理请求前恢复镜像登记表。
 loadTasksFromDisk();
 
+// Storage Node prototype: its own data dir (files + index), never mixed with tasks.json.
+// Storage Node 原型：独立数据目录（文件 + 索引），绝不与 tasks.json 混用。
+const STORAGE_DIR = process.env.GNX_STORAGE_DIR && process.env.GNX_STORAGE_DIR !== ''
+  ? process.env.GNX_STORAGE_DIR
+  : path.join(DATA_DIR, 'files-root');
+const storageStore = new FileStore({ dataDir: STORAGE_DIR });
+const STORAGE_MAX_BYTES = Number(process.env.GNX_STORAGE_MAX_BYTES) > 0
+  ? Number(process.env.GNX_STORAGE_MAX_BYTES)
+  : 16 * 1024 * 1024;
+storageStore.maxBytes = STORAGE_MAX_BYTES;
+
 const server = http.createServer((req, res) => {
   let url;
   try {
@@ -732,6 +747,14 @@ const server = http.createServer((req, res) => {
   }
 
   if (handleTaskRoutes(req, res, url)) {
+    return;
+  }
+
+  if (handleStorageRoutes(req, res, url, {
+    store: storageStore,
+    send: send,
+    sendError: sendError,
+  })) {
     return;
   }
 

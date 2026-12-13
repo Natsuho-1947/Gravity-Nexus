@@ -4,6 +4,7 @@ import migrationTest from './Migration.test'
 import scheduleSyncTest from './ScheduleSync.test'
 import calendarSyncTest from './CalendarSync.test'
 import mapLauncherTest from './MapLauncher.test'
+import storageClientTest from './StorageClient.test'
 
 export default function testsuite() {
   abilityTest()
@@ -12,4 +13,5 @@ export default function testsuite() {
   scheduleSyncTest()
   calendarSyncTest()
   mapLauncherTest()
+  storageClientTest()
 }

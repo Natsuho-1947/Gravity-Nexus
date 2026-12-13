@@ -164,3 +164,36 @@ Response `200`:
 
 `syncedAt` is `null` if nothing has ever been synced (the persisted file also carries it across restarts).
 `syncedAt` 若从未同步过则为 `null`（落盘文件会带着它跨重启保留）。
+
+## Phase 4 Slice 1 — Storage Node prototype (`/files`) / Storage Node 原型（`/files`）
+
+Mounted from `backend/storage/` (deliberately decoupled from the task registry so it can later move to a standalone Storage Node). All endpoints require `Authorization: Bearer <token>` and use the shared error envelope `{ "error": { "code", "message" } }`.
+由 `backend/storage/` 挂载（与任务登记表刻意解耦，后续可整体拆成独立 Storage Node）。全部接口需 `Authorization: Bearer <token>`，错误统一 `{ "error": { "code", "message" } }`。
+
+Layout / 存储布局：`<dataDir>/files/<id>.bin`（临时文件 + atomic rename）与 `<dataDir>/files-index.json`。默认上限 16MB（`GNX_STORAGE_MAX_BYTES` 可覆盖）。
+
+### `GET /files` — list metadata / 文件元数据列表
+
+`200 { "files": [ { "id", "name", "size", "mimeType", "sha256", "rev", "createdAt", "updatedAt" } ] }`（按 `updatedAt` 倒序）。
+
+### `POST /files` — upload a new file / 新建文件
+
+Headers: `Content-Type`（MIME）、`X-File-Name`（展示名）、`X-File-Sha256`（可选，客户端算好的 SHA-256，必须与服务端一致）。
+非 ASCII 文件名推荐同时发送 `X-File-Name-Encoding: uri`，此时 `X-File-Name` 为 `encodeURIComponent` 结果，服务端解码后落库；解码失败返回 `400 INVALID_NAME`。不带该头时按原样使用（兼容直接 `curl`）。
+Body: raw bytes. 原始字节。
+- `201` 返回元数据；`413 BODY_TOO_LARGE` 超限；`400 HASH_MISMATCH` 哈希不一致（不落盘）；`400 INVALID_NAME`。
+
+### `PUT /files/:id/content` — update content / 更新内容
+
+Headers: `X-Base-Rev`（必填，等于当前 `rev`）、`X-File-Sha256`（可选）、`X-File-Name` / `Content-Type`（可选，缺省保留原值）。
+- `200` 返回新元数据（`rev + 1`）；`409 REV_CONFLICT` 版本不匹配；`404 NOT_FOUND`；`413 BODY_TOO_LARGE`；`400 HASH_MISMATCH`。
+
+### `GET /files/:id/content` — download raw bytes / 下载原始字节
+
+`200` raw bytes；响应头 `Content-Length`、`X-File-Sha256`、`X-File-Rev`、`X-File-Id`。`404 NOT_FOUND`。
+
+### `DELETE /files/:id` — delete file + metadata / 删除文件与元数据
+
+`200 { "ok": true, "id": "..." }`；`404 NOT_FOUND`。
+
+**Path safety / 路径安全**：`id` 必须匹配 `^[A-Za-z0-9_-]{1,64}$`，`..`、`/` 等非法 id（含 URL 编码后解码出的结果）一律 `400 INVALID_ID`；落盘路径只使用服务端生成的 id。
