@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { picker } from '@kit.CoreFileKit';
 import { GlassCard } from '../components/GlassCard';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
@@ -449,6 +450,38 @@ export struct FilesPage {
     });
   }
 
+  // 通过系统文件管理器选择同步目录（避免手输路径）
+  private pickFolder(): void {
+    const ctx: common.Context | undefined = this.ctx();
+    if (ctx === undefined) {
+      this.showMessage('缺少上下文，无法选择目录', true);
+      return;
+    }
+    const viewPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(ctx);
+    const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    options.selectMode = picker.DocumentSelectMode.FOLDER;
+    viewPicker.select(options).then((uris: string[]) => {
+      if (uris.length === 0) {
+        this.showMessage('已取消选择目录', false);
+        return;
+      }
+      let path: string = uris[0];
+      if (path.indexOf('file://') === 0) {
+        path = path.substring('file://'.length);
+      }
+      try {
+        path = decodeURIComponent(path);
+      } catch (e) {
+        // 保留原样
+      }
+      this.folderInput = path;
+      this.applyFolderPath(path, '自定义同步目录');
+    }).catch((err: Error) => {
+      this.showMessage('选择目录失败：' + err.message, true);
+    });
+  }
+
   private applyFolderPath(pathText: string, label: string): void {
     if (this.syncBusy) {
       return;
@@ -560,6 +593,7 @@ export struct FilesPage {
                 this.folderInput = val;
               })
             Row({ space: 8 }) {
+              this.chip('选择目录', $r('app.color.gnx_accent'), () => this.pickFolder())
               this.chip('保存路径', $r('app.color.gnx_accent'),
                 () => this.applyFolderPath(this.folderInput, '自定义同步目录'))
               this.chip('恢复默认', $r('app.color.gnx_text_secondary'),
