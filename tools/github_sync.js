@@ -121,13 +121,15 @@ async function main() {
   // 轮换，推远端只会产生签名噪音（PR #6/#8 连续三次人工回退）；真实签名密文不应进仓库，
   // 也不提供参数同步真实密文。远端版本停留为最后一次人工确认版；普通构建配置变更
   // 后续通过脱敏模板共享（待办）。oh-package.json5 / hvigorfile.ts 继续正常同步。
-  const harmonyRootFiles = ['oh-package.json5', 'hvigorfile.ts'];
+  const harmonyRootFiles = ['oh-package.json5', 'hvigorfile.ts', 'hvigor/hvigor-config.json5'];
   for (const f of harmonyRootFiles) {
     const p = path.join(PROJECT_ROOT, f);
     if (fs.existsSync(p)) files.push({ local: p, repoPath: HARMONY_PREFIX + f });
   }
-  // 后端 + 客户端源码 + 同步脚本（backend/tools 留仓库根共享；entry 在 harmonyos7/ 下）
+  // 后端 + 客户端源码 + AppScope + 同步脚本（backend/tools 留仓库根共享；entry/AppScope 在 harmonyos7/ 下）
   walk(path.join(PROJECT_ROOT, 'backend'), 'backend', files);
+  const appScopeDir = path.join(PROJECT_ROOT, 'AppScope');
+  if (fs.existsSync(appScopeDir)) walk(appScopeDir, HARMONY_PREFIX + 'AppScope', files);
   walk(path.join(PROJECT_ROOT, 'entry'), HARMONY_PREFIX + 'entry', files);
   walk(path.join(PROJECT_ROOT, 'tools'), 'tools', files);
   // 去重：同一 repoPath 可能同时来自 DOCS_ROOT 快照与本项目（如 checkout 里残留 apps/harmonyos7）。

@@ -1,27 +1,40 @@
 # GNX 会话交接 / Session Handoff
 
-## 0. 最新交接快照（2026-12-12，PR #14 已合并 / PR #14 Merged）
+## 0. Latest Handoff Snapshot (2026-12-14, PR #24 Merged · Scheme B Workflow)
+## 0. 最新交接快照（2026-12-14，PR #24 已合并 · 协作流程切换为方案 B）
 
-> 本快照只记录已实测核实的状态；旧章节中的日期与 PR 编号仅作历史参考，**以本快照 + GitHub 实际状态为准**。
-> This snapshot records only verified state. Older sections are historical; trust this snapshot + live GitHub state.
+> This snapshot records verified mainline state and the updated Mac CLI ↔ Fold S DevEco collaboration workflow. Trust this snapshot + live GitHub `main` state over older sections below.  
+> 本快照记录已核实的主干状态与更新后的「Mac CLI ↔ Fold S 真机」协作工作流；旧章节仅作历史参考，请以本快照与 GitHub 实际状态为准。
 
-- **仓库 / Repo**: `Natsuho-1947/Gravity-Nexus`（monorepo，鸿蒙客户端在 `apps/harmonyos7/`，本地工程根即该目录内容）
-- **main HEAD**: **`853a86c`**（PR #14 merge commit）；**PR #14 已由用户合并并关闭**（branch `fix/schedule-sync-and-calendar` @ `cd01ed8`，含 docs `382b3c3`），Gemini 审查通过（结论见 PR #14 评论，记录见 `docs/REVIEW_HISTORY.md`）。
-- **已进入 main 的修复范围**（P1-1 / P1-2 / P1-3 / P2-1 / P2-2 全部完成并合并）:
-  - P1-1 日历任务栏按真实存储归属分流（`isStandaloneSchedule`/`questUpdate`/`questMarkDone`/`questDelete`），独立 Schedule 不再套用 ccSent 字符串模型。
-  - P1-2 新增 `model/SyncCoordinator.ets`（`downSync`/`drainOutbox`/`mergeScheduleRecords`），`Project.mergeProjectRecords` 重构，Schedule 三写操作 drain+overdue+tick，`gnx_data_tick` 跨页刷新；**未变更 `SYNC_SCHEMA_VERSION`**。
-  - P1-3 `ScheduleStore.checkOverdue()` + 启动/回前台/写操作/导入/采纳接入；ActivityPage 实体类型徽标/筛选/字段映射/JSONL `entityTypeFilter`。
-  - P2-1 backend 测试改 `os.tmpdir()` + `GNX_TEST_DATA_DIR`/`GNX_TEST_PORT`。
-  - P2-2 Index/HomePage/CalendarPage 冷启动 `dataTick` 刷新。
-- **实测验证结果 / Verified results**: `check_ets_files` 0 诊断；`devecocli build`（entry default + entry@ohosTest）BUILD SUCCESSFUL；backend `node --test test/server.test.js` **12/12**（Fold S 与 Gemini macOS 双方实测）；Fold S 真机 `aa test` ohosTest **78/78**（含新增 `ScheduleSync.test.ets` 17 条）。
-- **Gemini 审查非阻塞 P3 三项 ✅ 已实现并实测（2026-12-12，本地工作区，尚未推送）**:
-  1. `bumpDataTick()` 已改单调递增计数（`dataTickSeq`，`Project.ets:168-173`）；`Index.ets` 迁移完成后触发 `bumpDataTick()` + 重载搜索结果。新增测试 `writeOpsBumpDataTick` / `bumpDataTickIsMonotonic`。
-  2. `CalendarPage.collapseCard` 已用 `isStandaloneSchedule(p.id)` 守卫，独立日程跳过 `cc -> ccSent` 空转写。
-  3. `SyncCoordinator.mergeScheduleRecords` 采纳远端时使用 `scheduleDiffFields(before, local)` 记录字段级变更，并对 `lastModifiedBy`/`origin` 做非空字符串类型防御后回落 `'agent'`。
-- **实测验证结果（P3 后 / after P3）**: `check_ets_files` 0 诊断；`devecocli build --modules entry entry@ohosTest` BUILD SUCCESSFUL；backend `node --test test/server.test.js` **12/12**；Fold S 真机 ohosTest **81/81**（新增 3 条 P3 测试）。
-- **下一步 / Next steps**: ① 将上述 P3 改动推送到新分支（当前环境无 `GNX_GITHUB_TOKEN`，需用户提供 PAT 后 `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"`，再开 PR）；② 或按 Issue/路线图推进下一功能（开发前先与 GPT/Gemini 确认优先级，Issues 目前仅 #2 开启）。**不要重复审查 PR #11/#12/#13/#14 已验收范围**（见 `docs/REVIEW_HISTORY.md`）。
-- **接管须知 / Takeover notes**: 无阻塞项；新工作请从 `main @ 853a86c` 开新分支，推送用 `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"`；后端测试须在 `backend/` 目录下 `node --test test/server.test.js`（`node --test <目录>` 在 Node 24 会报 MODULE_NOT_FOUND）；真机 `127.0.0.1:46149`，ohosTest 流程 = `devecocli build --modules entry@ohosTest` + 安装两个 HAP + `hdc shell "aa test -b com.gravity.nexus -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 15000"`。
-- **模型切换注意 / Model note**: Gemini 思考模型要求历史 `functionCall` 携带 `thoughtSignature`，**跨模型续接同一会话必然 400 INVALID_ARGUMENT**；接手时必须新开会话并先选 Gemini 再发首条消息。
+- **Mainline State / 主干状态**:
+  - `main` includes PR #15–#22 (Phase 3 closed cleanly), PR #23 (`df65edb`, Phase 4 Slice 1: decoupled `backend/storage/` Storage Node + `FilesPage`), PR #24 (`ba80fae`, Phase 4 Slice 2: chunked upload/resume `512KB`, `versions/<id>/v<rev>.bin` up to 10 revisions, `409 REV_CONFLICT` handling), and `docs/ROADMAP.md` progress update (`347f4a2`).
+  - `main` 已合入 PR #15–#22（Phase 3 完整收口）、PR #23（`df65edb`，Phase 4 Slice 1 独立 Storage Node 与文件库）、PR #24（`ba80fae`，Phase 4 Slice 2 分块续传/历史版本/更新冲突），以及路线图进度更新（`347f4a2`）。
+  - Backend regression `node --test test/server.test.js test/storage.test.js` verified **29/29 pass** on `ba80fae`/`347f4a2`; Fold S `ohosTest` verified **136/136 pass** on PR #24 (`fe88adb`/`05e0efb`, reported in PR #24).
+  - 后端回归 `node --test test/server.test.js test/storage.test.js` 已在主干实测 **29/29 pass**；PR #24 阶段 Fold S `ohosTest` 报告为 **136/136 pass**。
+
+- **Updated Workflow (Scheme B) / 新协作分工（方案 B）**:
+  - **Root cause confirmed on DevEco Gemini error / DevEco 侧 Gemini 报错根因已定位**: New sessions in DevEco Code also hit `400 INVALID_ARGUMENT` once repo reading triggers multi-turn tool use, because the IDE/adapter drops `thoughtSignature` from `functionCall` history.  
+    已确认 DevEco Code 即使新开会话，在读取项目库触发工具调用循环后同样必报 `400 INVALID_ARGUMENT`（客户端/适配层在多轮 tool-use 历史中丢失了 Gemini `functionCall` 的 `thoughtSignature`），非仓库或新旧会话操作问题。
+  - **Mac CLI (`Gemini / Hakimi` + `GPT`)**: Owns primary coding (`backend/`, `apps/macos/`, `packages/`, HarmonyOS core sync/business logic & unit tests), pre-validates builds locally via Mac `Command Line Tools 26.0.1` + `@deveco/deveco-cli` + backend `node --test`, pushes to feature branches, and reviews/merges after user approval.  
+    **Mac 端（Gemini 哈基米 + GPT）**：承担主力代码编写（`backend/`、`apps/macos/`、`packages/` 及鸿蒙端核心业务/同步逻辑与单测），在 Mac 本地用 `Command Line Tools 26.0.1` + `@deveco/deveco-cli` 与 `node --test` 预验证构建与测试后推至特性分支。
+  - **Fold S (`DevEco Code / GLM`)**: Pulls the target feature branch via `GNX_BRANCH=<branch> sh tools/pull_code.sh --force`, runs `check_ets_files`, `devecocli build`, Fold S `aa test` (`ohosTest`), and real-device verification; handles local UI fine-tuning, layout polish, or simple button/interaction additions on Fold S; pushes verified updates back to the same PR branch via `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"`.  
+    **Fold S 端（DevEco Code / GLM）**：通过 `GNX_BRANCH=<branch> sh tools/pull_code.sh --force` 从 GitHub 拉取最新分支代码到本地工程，负责 `check_ets_files`、`devecocli build`、Fold S 真机实测、UI 排版微调与简单交互/按键增补；实机确认无误后用 `GNX_BRANCH=<branch> sh tools/sync_github.sh "<msg>"` 推回同一 PR 分支待审。
+  - **Pull Safety / 拉取安全注意**: `tools/pull_docs.sh` only updates `DOCS_ROOT` (`docs/`, `knowledge/`, `packages/`). Use `tools/pull_code.sh` (`tools/github_pull_code.js`) to sync `apps/harmonyos7/` (`entry/`, `AppScope/`, `oh-package.json5`, `hvigorfile.ts`, `hvigor/hvigor-config.json5`), `backend/`, `tools/`, and `SESSION_HANDOFF.md` into `PROJECT_ROOT` without overwriting `build-profile.json5`, signing files, or `backend/data/`. Pass `--prune` only when confirming removal of files deleted on remote.  
+    旧脚本 `pull_docs.sh` 仅同步文档目录；拉取代码请使用 `tools/pull_code.sh`（同步 `entry/`、`AppScope/`、根目录配置及 `backend/`、`tools/`，并自动跳过 `build-profile.json5` 签名密文、`backend/data/`、`build/`、`.hvigor/`、`oh_modules/`），仅在确认清理远端已删文件时再传 `--prune`。
+  - **Mac CLI Build Note / Mac 端编译预检说明**: Mac mini already passes `devecocli check arkts` across all 44 `.ets` files (`0 errors`). To unlock full `devecocli build` on Mac as well, Fold S should push `AppScope/` and `hvigor/hvigor-config.json5` once via the updated `tools/github_sync.js` (still excludes `build-profile.json5` secrets).  
+    Mac mini 端已完成全量 44 个 `.ets` 文件的 `devecocli check arkts` 静态检查（0 错误）；待 Fold S 用新版 `tools/github_sync.js` 补传一次 `AppScope/` 与 `hvigor/hvigor-config.json5`（仍绝不上传 `build-profile.json5` 签名密文），Mac 端即可解锁完整 `devecocli build`。
+
+- **Active Next Milestone — Phase 4 · Slice 3 (`feat/phase4-sync-folder-offline`) / 下一里程碑 — Phase 4 · Slice 3**:
+  1. **PR #24 P3 fix**: In `StorageClient.ets`, `StorageClient.errorMessage()` returns `error.message` (`'SHA-256 mismatch; upload rejected.'`) rather than `error.code`, so `StorageClientChunked.uploadStream` checking `msg.indexOf('HASH_MISMATCH') >= 0` misses `cancel(info.uploadId)` cleanup. Preserve/check status/code or `'SHA-256 mismatch'` as well.
+     修复 PR #24 P3 小问题：`StorageClientChunked.uploadStream` 捕获校验不符时准确触发 `cancel(info.uploadId)` 清理会话。
+  2. **Sync-folder config & scanner**: Persist config in `ReliableStore` (register all new keys in `ReliableStore.STRING_KEYS`), default to `context.filesDir/gnx-sync` + verify Fold S scoped directory access (`O-004` / `O-006`), scan normalized relative paths + sizes + SHA-256.
+     同步文件夹配置与目录扫描器：所有新持久化键注册到 `ReliableStore.STRING_KEYS`，默认沙盒目录并实测 Fold S 授权目录能力（更新 `O-004`/`O-006`）。
+  3. **Offline file-sync queue (`gnx_file_outbox`)**: Queue offline create/update/delete ops, coalesce repeated edits per path with `baseRev` + `sha256`, drain via `StorageClientChunked` / `DELETE /files/:id` on reconnect / foreground / manual sync.
+     离线文件队列（`gnx_file_outbox`）：离线入队、同文件多次修改合并去重，恢复联网/回前台/手动同步时按序排空。
+  4. **4-way folder diff & explicit conflict UI (`gnx_file_sync_state`)**: Handle local-only change, remote-only change, dual-edit conflict (`409 REV_CONFLICT` / diverged baseline → keep local & push new rev / take remote / save conflict copy without silent overwrite), and remote-delete vs local-edit conflict; update `FilesPage.ets` (`Column + ForEach`, never nest `List`/`Scroll` inside `Index.ets`'s `Scroll`).
+     目录级四向对比与显式冲突处理（绝不静默覆盖），在 `FilesPage.ets` 提供清晰 UI 与操作；遵守 `Index.ets` 外层 `Scroll` 不嵌套约束。
+  5. **Verification**: `backend` `node --test test/server.test.js test/storage.test.js` + `ohosTest` unit coverage + Fold S real-device E2E verification.  
+     验收：后端测试 + `ohosTest` 单测覆盖 + Fold S 真机端到端实测。
 
 ---
 
