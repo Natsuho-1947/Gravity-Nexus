@@ -7,14 +7,17 @@ import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { FileStream } from '../../../main/ets/net/FilePickerBridge';
-import { StorageResponse, StorageTransport, StorageTransportHook } from '../../../main/ets/net/StorageClient';
+import { FileMeta, StorageClient, StorageResponse, StorageTransport,
+  StorageTransportHook } from '../../../main/ets/net/StorageClient';
 import { Sha256Hook, sha256Hex } from '../../../main/ets/util/Sha256';
 import { ReliableStore } from '../../../main/ets/model/ReliableStore';
 import { conflictCopyRelPath, folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath,
-  resolveSyncRootPath, SyncFolderFs, SyncFolderFsHook } from '../../../main/ets/model/SyncFolderFs';
+  resolveSyncRootPath, SyncFolderFs, SyncFolderFsHook, uniqueCopyRelPath } from '../../../main/ets/model/SyncFolderFs';
 import { FILE_CONFLICTS_KEY, FILE_OUTBOX_KEY, FILE_SYNC_STATE_KEY, FileBaselineStore, FileConflictRecord,
   FileConflictStore, FileOutboxOp, FileOutboxStore, FolderSyncConfig, FolderSyncConfigStore, FolderSyncEngine,
-  FolderSyncSummary, SYNC_FOLDER_CONFIG_KEY } from '../../../main/ets/model/FolderSync';
+  FolderSyncSummary, LocalWorkspaceSnapshot, SYNC_FOLDER_CONFIG_KEY } from '../../../main/ets/model/FolderSync';
+import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, detectFileKind,
+  WorkspaceItem } from '../../../main/ets/model/FileWorkspace';
 
 function textBytes(text: string): Uint8Array {
   const encoder = new util.TextEncoder();
@@ -57,9 +60,42 @@ class MemoryStream extends FileStream {
 
 class MockSyncFolderFs implements SyncFolderFs {
   files: Map<string, Uint8Array> = new Map<string, Uint8Array>();
+  dirs: Set<string> = new Set<string>();
+
+  private recordParentDirs(normPath: string): void {
+    const slash: number = normPath.lastIndexOf('/');
+    if (slash <= 0) {
+      return;
+    }
+    const parts: string[] = normPath.substring(0, slash).split('/');
+    let cur: string = '';
+    for (const p of parts) {
+      if (p !== '') {
+        cur = cur === '' ? p : cur + '/' + p;
+        this.dirs.add(cur);
+      }
+    }
+  }
 
   async ensureDir(_rootDir: string): Promise<void> {
     return;
+  }
+
+  async listDirs(_rootDir: string): Promise<string[]> {
+    const out: string[] = [];
+    this.dirs.forEach((d: string) => {
+      out.push(d);
+    });
+    out.sort();
+    return out;
+  }
+
+  async createDir(_rootDir: string, relDir: string): Promise<void> {
+    const norm: string = normalizeRelPath(relDir);
+    if (norm !== '') {
+      this.recordParentDirs(norm + '/_');
+      this.dirs.add(norm);
+    }
   }
 
   async listFiles(_rootDir: string): Promise<LocalFileEntry[]> {
@@ -97,14 +133,27 @@ class MockSyncFolderFs implements SyncFolderFs {
     if (norm === '') {
       throw new Error('路径非法');
     }
+    this.recordParentDirs(norm);
     this.files.set(norm, bytes.slice(0));
   }
 
   async writeFromStreamAtomic(_rootDir: string, relPath: string, stream: FileStream): Promise<number> {
     const norm: string = normalizeRelPath(relPath);
+    this.recordParentDirs(norm);
     const all: Uint8Array = await stream.read(0, stream.size);
     this.files.set(norm, all.slice(0));
     return all.length;
+  }
+
+  async copyFile(_rootDir: string, srcRelPath: string, destRelPath: string): Promise<void> {
+    const srcNorm: string = normalizeRelPath(srcRelPath);
+    const destNorm: string = normalizeRelPath(destRelPath);
+    const bytes: Uint8Array | undefined = this.files.get(srcNorm);
+    if (bytes === undefined) {
+      throw new Error('文件不存在：' + srcNorm);
+    }
+    this.recordParentDirs(destNorm);
+    this.files.set(destNorm, bytes.slice(0));
   }
 
   async deleteFile(_rootDir: string, relPath: string): Promise<void> {
@@ -494,6 +543,158 @@ export default function folderSyncTest(): void {
       await FolderSyncEngine.resolveConflict(undefined, conf.id, 'keep_local');
       expect(FileConflictStore.load().length).assertEqual(0);
       expect(srv.files.size).assertEqual(1);
+
+      SyncFolderFsHook.impl = null;
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+    });
+
+    it('fileWorkspaceStatusesKindsAndBreadcrumbs', 0, async () => {
+      Sha256Hook.impl = fakeSha;
+      const fsMock: MockSyncFolderFs = new MockSyncFolderFs();
+      const srv: MockStorageServer = new MockStorageServer();
+      SyncFolderFsHook.impl = fsMock;
+      StorageTransportHook.impl = srv;
+      resetFolderSyncState();
+
+      expect(detectFileKind('photo.png')).assertEqual('image');
+      expect(detectFileKind('clip.mp4')).assertEqual('video');
+      expect(detectFileKind('voice.mp3')).assertEqual('audio');
+      expect(detectFileKind('spec.pdf')).assertEqual('pdf');
+      expect(detectFileKind('notes.md')).assertEqual('doc');
+      expect(detectFileKind('budget.xlsx')).assertEqual('sheet');
+      expect(detectFileKind('Main.ets')).assertEqual('code');
+      expect(detectFileKind('backup.zip')).assertEqual('archive');
+      expect(detectFileKind('blob.bin')).assertEqual('other');
+
+      const crumbs: BreadcrumbSegment[] = breadcrumbsOf('docs/2026/specs');
+      expect(crumbs.length).assertEqual(4);
+      expect(crumbs[0].label).assertEqual('根目录');
+      expect(crumbs[1].relPath).assertEqual('docs');
+      expect(crumbs[3].relPath).assertEqual('docs/2026/specs');
+
+      // 构造 4 种同步状态：synced（已同步）、pending（待同步）、remote_only（仅云端）、conflict（冲突）
+      await srv.seed('rf-s1', 'docs/synced.md', 'same', 1);
+      await srv.seed('rf-c1', 'docs/conflict.txt', 'v1', 1);
+      await FolderSyncEngine.syncNow(undefined);
+
+      await fsMock.writeBytesAtomic('/mock/gnx-sync', 'local-new.png', textBytes('png-data'));
+      // 制造双端冲突
+      await fsMock.writeBytesAtomic('/mock/gnx-sync', 'docs/conflict.txt', textBytes('local-edit'));
+      srv.files.get('rf-c1')!.rev = 2;
+      srv.files.get('rf-c1')!.bytes = textBytes('remote-edit');
+      await FolderSyncEngine.syncNow(undefined);
+      // 同步后再构造：一个仅远端文件(remote_only) + 一个仅本地待上传文件(pending)
+      await srv.seed('rf-r1', 'remote.pdf', 'pdf-bytes', 1);
+      await fsMock.writeBytesAtomic('/mock/gnx-sync', 'draft.ets', textBytes('console.info(1)'));
+
+      const snap: LocalWorkspaceSnapshot = await FolderSyncEngine.readLocalSnapshot(undefined);
+      const remotes: FileMeta[] = await StorageClient.list();
+      const rootItems: WorkspaceItem[] = buildWorkspaceItems(
+        '',
+        snap.files,
+        snap.dirs,
+        remotes,
+        FileBaselineStore.load(),
+        FileOutboxStore.load(),
+        FileConflictStore.load(),
+        '',
+        'all',
+        'name'
+      );
+      // 根目录应包含 docs 文件夹、draft.ets(pending)、local-new.png(synced)、remote.pdf(remote_only)
+      expect(rootItems[0].isFolder).assertTrue();
+      expect(rootItems[0].name).assertEqual('docs');
+      expect(rootItems[0].syncedCount).assertEqual(1);
+      expect(rootItems[0].conflictCount).assertEqual(1);
+
+      let foundPending: boolean = false;
+      let foundRemoteOnly: boolean = false;
+      let foundSynced: boolean = false;
+      for (const it of rootItems) {
+        if (it.relPath === 'draft.ets') {
+          foundPending = it.syncStatus === 'pending' && it.kind === 'code';
+        }
+        if (it.relPath === 'remote.pdf') {
+          foundRemoteOnly = it.syncStatus === 'remote_only' && it.kind === 'pdf';
+        }
+        if (it.relPath === 'local-new.png') {
+          foundSynced = it.syncStatus === 'synced' && it.kind === 'image';
+        }
+      }
+      expect(foundPending).assertTrue();
+      expect(foundRemoteOnly).assertTrue();
+      expect(foundSynced).assertTrue();
+
+      // 筛选「冲突」仅返回 docs 子目录内容或进入 docs 后见 conflict 状态
+      const docItems: WorkspaceItem[] = buildWorkspaceItems(
+        'docs',
+        snap.files,
+        snap.dirs,
+        remotes,
+        FileBaselineStore.load(),
+        FileOutboxStore.load(),
+        FileConflictStore.load(),
+        '',
+        'conflict',
+        'name'
+      );
+      expect(docItems.length).assertEqual(1);
+      expect(docItems[0].syncStatus).assertEqual('conflict');
+
+      SyncFolderFsHook.impl = null;
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
+    });
+
+    it('createFolderCopyPasteToAnotherFolderAndDelete', 0, async () => {
+      Sha256Hook.impl = fakeSha;
+      const fsMock: MockSyncFolderFs = new MockSyncFolderFs();
+      const srv: MockStorageServer = new MockStorageServer();
+      SyncFolderFsHook.impl = fsMock;
+      StorageTransportHook.impl = srv;
+      resetFolderSyncState();
+
+      // 命名去重辅助函数断言
+      const existing: Set<string> = new Set<string>(['archive/notes.md', 'archive/notes (副本).md']);
+      expect(uniqueCopyRelPath('archive/notes.md', existing)).assertEqual('archive/notes (副本 2).md');
+
+      // 新建空目录
+      const createdDir: string = await FolderSyncEngine.createFolder(undefined, 'projects/target');
+      expect(createdDir).assertEqual('projects/target');
+      const snap1: LocalWorkspaceSnapshot = await FolderSyncEngine.readLocalSnapshot(undefined);
+      expect(snap1.dirs.indexOf('projects/target') >= 0).assertTrue();
+
+      // 准备一个本地文件 + 一个仅云端文件，分别复制粘贴到 projects/target
+      await fsMock.writeBytesAtomic('/mock/gnx-sync', 'inbox/memo.txt', textBytes('hello-local-copy'));
+      await srv.seed('rf-remote-cp', 'cloud/spec.pdf', 'hello-remote-copy', 1);
+
+      const known: Set<string> = new Set<string>(['inbox/memo.txt', 'cloud/spec.pdf']);
+      const destLocal: string = await FolderSyncEngine.copyAndPasteFile(
+        undefined, 'inbox/memo.txt', '', 'projects/target', 'memo.txt', false, known
+      );
+      expect(destLocal).assertEqual('projects/target/memo.txt');
+      expect(bytesText(await fsMock.readBytes('/mock/gnx-sync', 'projects/target/memo.txt'))).assertEqual('hello-local-copy');
+
+      // 再粘贴一次同名文件应自动生成副本后缀
+      known.add(destLocal);
+      const destDup: string = await FolderSyncEngine.copyAndPasteFile(
+        undefined, 'inbox/memo.txt', '', 'projects/target', 'memo.txt', false, known
+      );
+      expect(destDup).assertEqual('projects/target/memo (副本).txt');
+
+      // 粘贴云端文件到本地目标目录
+      const destRemote: string = await FolderSyncEngine.copyAndPasteFile(
+        undefined, 'cloud/spec.pdf', 'rf-remote-cp', 'projects/target', 'spec.pdf', true, known
+      );
+      expect(destRemote).assertEqual('projects/target/spec.pdf');
+      expect(bytesText(await fsMock.readBytes('/mock/gnx-sync', 'projects/target/spec.pdf'))).assertEqual('hello-remote-copy');
+
+      // 删除工作区中的云端+本地文件
+      await FolderSyncEngine.deleteWorkspaceFile(undefined, 'cloud/spec.pdf', 'rf-remote-cp');
+      expect(srv.files.has('rf-remote-cp')).assertFalse();
+      await FolderSyncEngine.deleteWorkspaceFile(undefined, 'projects/target/memo.txt', '');
+      expect(fsMock.files.has('projects/target/memo.txt')).assertFalse();
 
       SyncFolderFsHook.impl = null;
       StorageTransportHook.impl = null;

@@ -158,9 +158,39 @@ export async function tryActivateFolderUri(uri: string): Promise<void> {
   }
 }
 
+/**
+ * 为复制粘贴生成不与现有文件碰撞的相对路径（例：docs/note.md → docs/note (副本).md / 副本 2）。
+ */
+export function uniqueCopyRelPath(destRelPath: string, existingPaths: Set<string>): string {
+  const norm: string = normalizeRelPath(destRelPath);
+  if (norm === '') {
+    return '';
+  }
+  if (!existingPaths.has(norm)) {
+    return norm;
+  }
+  const slash: number = norm.lastIndexOf('/');
+  const dir: string = slash >= 0 ? norm.substring(0, slash + 1) : '';
+  const base: string = slash >= 0 ? norm.substring(slash + 1) : norm;
+  const dot: number = base.lastIndexOf('.');
+  const stem: string = dot > 0 ? base.substring(0, dot) : base;
+  const ext: string = dot > 0 ? base.substring(dot) : '';
+  for (let i = 1; i <= 999; i++) {
+    const suffix: string = i === 1 ? ' (副本)' : ' (副本 ' + i + ')';
+    const candidate: string = dir + stem + suffix + ext;
+    if (!existingPaths.has(candidate)) {
+      return candidate;
+    }
+  }
+  return dir + stem + ' (' + Date.now() + ')' + ext;
+}
+
 export interface SyncFolderFs {
   ensureDir(rootDir: string): Promise<void>;
   listFiles(rootDir: string): Promise<LocalFileEntry[]>;
+  listDirs(rootDir: string): Promise<string[]>;
+  createDir(rootDir: string, relDir: string): Promise<void>;
+  copyFile(rootDir: string, srcRelPath: string, destRelPath: string): Promise<void>;
   openStream(rootDir: string, relPath: string): Promise<FileStream>;
   readBytes(rootDir: string, relPath: string): Promise<Uint8Array>;
   writeBytesAtomic(rootDir: string, relPath: string, bytes: Uint8Array): Promise<void>;
@@ -287,11 +317,47 @@ export class RealSyncFolderFs implements SyncFolderFs {
     await this.ensureDir(rootDir);
     const activeBase: string = this.resolveActiveBase(rootDir);
     const out: LocalFileEntry[] = [];
-    await this.walk(activeBase, '', out);
+    await this.walk(activeBase, '', out, null);
     return out;
   }
 
-  private async walk(absDir: string, relPrefix: string, out: LocalFileEntry[]): Promise<void> {
+  async listDirs(rootDir: string): Promise<string[]> {
+    await this.ensureDir(rootDir);
+    const activeBase: string = this.resolveActiveBase(rootDir);
+    const outFiles: LocalFileEntry[] = [];
+    const outDirs: string[] = [];
+    await this.walkDirsOnly(activeBase, '', outDirs);
+    if (outFiles.length < 0) {
+      return outDirs;
+    }
+    return outDirs;
+  }
+
+  async createDir(rootDir: string, relDir: string): Promise<void> {
+    await this.ensureDir(rootDir);
+    const norm: string = normalizeRelPath(relDir);
+    if (norm === '') {
+      throw new Error('文件夹名称非法');
+    }
+    const base: string = this.resolveActiveBase(rootDir);
+    const targetPath: string = base.indexOf('file://') === 0
+      ? resolveSyncRootPath(base) + '/' + norm : base + '/' + norm;
+    if (this.tryListReadableDir(targetPath)) {
+      return;
+    }
+    fileIo.mkdirSync(targetPath, true);
+  }
+
+  async copyFile(rootDir: string, srcRelPath: string, destRelPath: string): Promise<void> {
+    const stream: FileStream = await this.openStream(rootDir, srcRelPath);
+    try {
+      await this.writeFromStreamAtomic(rootDir, destRelPath, stream);
+    } finally {
+      await stream.close();
+    }
+  }
+
+  private async walkDirsOnly(absDir: string, relPrefix: string, outDirs: string[]): Promise<void> {
     const cleanAbs: string = absDir.endsWith('/') ? absDir.substring(0, absDir.length - 1) : absDir;
     const entries: string[] = fileIo.listFileSync(cleanAbs);
     entries.sort();
@@ -304,7 +370,35 @@ export class RealSyncFolderFs implements SyncFolderFs {
       const rel: string = relPrefix === '' ? name : relPrefix + '/' + name;
       const stat: fileIo.Stat = fileIo.statSync(full);
       if (stat.isDirectory()) {
-        await this.walk(full, rel, out);
+        const norm: string = normalizeRelPath(rel);
+        if (norm !== '') {
+          outDirs.push(norm);
+        }
+        await this.walkDirsOnly(full, rel, outDirs);
+      }
+    }
+  }
+
+  private async walk(absDir: string, relPrefix: string, out: LocalFileEntry[], outDirs: string[] | null): Promise<void> {
+    const cleanAbs: string = absDir.endsWith('/') ? absDir.substring(0, absDir.length - 1) : absDir;
+    const entries: string[] = fileIo.listFileSync(cleanAbs);
+    entries.sort();
+    for (const name of entries) {
+      if (name === '.' || name === '..' || name.endsWith(TMP_SUFFIX)) {
+        continue;
+      }
+      const childPart: string = cleanAbs.indexOf('file://') === 0 ? encodeURIComponent(name) : name;
+      const full: string = cleanAbs + '/' + childPart;
+      const rel: string = relPrefix === '' ? name : relPrefix + '/' + name;
+      const stat: fileIo.Stat = fileIo.statSync(full);
+      if (stat.isDirectory()) {
+        if (outDirs !== null) {
+          const dn: string = normalizeRelPath(rel);
+          if (dn !== '') {
+            outDirs.push(dn);
+          }
+        }
+        await this.walk(full, rel, out, outDirs);
       } else {
         const norm: string = normalizeRelPath(rel);
         if (norm === '') {

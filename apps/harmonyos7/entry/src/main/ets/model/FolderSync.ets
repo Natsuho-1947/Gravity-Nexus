@@ -11,7 +11,8 @@ import { FileStream } from '../net/FilePickerBridge';
 import { FileMeta, DownloadResult, StorageApiError, StorageClient, StorageClientChunked,
   UploadConflictError } from '../net/StorageClient';
 import { ReliableStore } from './ReliableStore';
-import { conflictCopyRelPath, getSyncFolderFs, LocalFileEntry, normalizeRelPath, SyncFolderFs } from './SyncFolderFs';
+import { conflictCopyRelPath, getSyncFolderFs, LocalFileEntry, normalizeRelPath,
+  SyncFolderFs, uniqueCopyRelPath } from './SyncFolderFs';
 
 export const SYNC_FOLDER_CONFIG_KEY: string = 'gnx_sync_folder_config';
 export const FILE_SYNC_STATE_KEY: string = 'gnx_file_sync_state';
@@ -63,6 +64,32 @@ export class FileConflictRecord {
   remoteSize: number = 0;
   remoteUpdatedAt: string = '';
   detectedAt: string = '';
+}
+
+export class LocalWorkspaceSnapshot {
+  files: LocalFileEntry[] = [];
+  dirs: string[] = [];
+}
+
+class MemoryBytesStream extends FileStream {
+  private buf: Uint8Array;
+
+  constructor(name: string, buf: Uint8Array) {
+    super(1, name, buf.length);
+    this.buf = buf;
+  }
+
+  async read(offset: number, length: number): Promise<Uint8Array> {
+    const end: number = Math.min(this.buf.length, offset + length);
+    if (offset >= end) {
+      return new Uint8Array(0);
+    }
+    return this.buf.slice(offset, end);
+  }
+
+  async close(): Promise<void> {
+    return;
+  }
 }
 
 export class FolderSyncSummary {
@@ -945,21 +972,150 @@ export class FolderSyncEngine {
   }
 
   /**
-   * 从系统文件选择器选取的流式句柄导入到同步目录并触发入队。
+   * 从系统文件选择器选取的流式句柄导入到同步目录（支持放入当前子目录）并触发入队。
    */
-  static async importStreamToSyncFolder(context: common.Context | undefined, stream: FileStream): Promise<string> {
+  static async importStreamToSyncFolder(context: common.Context | undefined, stream: FileStream,
+    targetDir: string = ''): Promise<string> {
     const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(context);
     if (cfg.rootDir === '') {
       throw new Error('同步目录未配置');
     }
-    const norm: string = normalizeRelPath(stream.name);
-    if (norm === '') {
+    const baseName: string = normalizeRelPath(stream.name);
+    if (baseName === '') {
       throw new Error('文件名非法，无法导入同步目录');
     }
-    await getSyncFolderFs().writeFromStreamAtomic(cfg.rootDir, norm, stream);
+    const cleanDir: string = normalizeRelPath(targetDir);
+    const relTarget: string = cleanDir !== '' ? cleanDir + '/' + baseName : baseName;
+    await getSyncFolderFs().writeFromStreamAtomic(cfg.rootDir, relTarget, stream);
     await FolderSyncEngine.scanAndEnqueue(cfg.rootDir);
     FolderSyncEngine.bumpTick();
+    return relTarget;
+  }
+
+  /**
+   * 供文件管理器界面合并本地文件与目录列表（读取失败时降级为空快照，不崩溃）。
+   */
+  static async readLocalSnapshot(context: common.Context | undefined): Promise<LocalWorkspaceSnapshot> {
+    const out: LocalWorkspaceSnapshot = new LocalWorkspaceSnapshot();
+    const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(context);
+    if (cfg.rootDir === '') {
+      return out;
+    }
+    try {
+      const fsBridge: SyncFolderFs = getSyncFolderFs();
+      out.files = await fsBridge.listFiles(cfg.rootDir);
+      out.dirs = await fsBridge.listDirs(cfg.rootDir);
+    } catch (e) {
+      // 未配置可访问外部目录或授权过期时保留空本地快照
+    }
+    return out;
+  }
+
+  static async createFolder(context: common.Context | undefined, relDir: string): Promise<string> {
+    const norm: string = normalizeRelPath(relDir);
+    if (norm === '') {
+      throw new Error('文件夹名称非法');
+    }
+    const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(context);
+    if (cfg.rootDir === '') {
+      throw new Error('同步目录未配置');
+    }
+    await getSyncFolderFs().createDir(cfg.rootDir, norm);
+    FolderSyncEngine.bumpTick();
     return norm;
+  }
+
+  /**
+   * 复制文件并粘贴到目标文件夹（自动去重命名避免覆盖；支持本地文件与仅云端文件）。
+   */
+  static async copyAndPasteFile(
+    context: common.Context | undefined,
+    srcRelPath: string,
+    srcFileId: string,
+    destDir: string,
+    sourceName: string,
+    isRemoteOnly: boolean,
+    knownPaths: Set<string>
+  ): Promise<string> {
+    const cleanDestDir: string = normalizeRelPath(destDir);
+    const cleanName: string = normalizeRelPath(sourceName);
+    if (cleanName === '') {
+      throw new Error('源文件名为空');
+    }
+    const rawDest: string = cleanDestDir !== '' ? cleanDestDir + '/' + cleanName : cleanName;
+    const finalDest: string = uniqueCopyRelPath(rawDest, knownPaths);
+    if (finalDest === '') {
+      throw new Error('目标路径非法');
+    }
+
+    const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(context);
+    const fsBridge: SyncFolderFs = getSyncFolderFs();
+    if (cfg.rootDir !== '') {
+      if (!isRemoteOnly) {
+        await fsBridge.copyFile(cfg.rootDir, srcRelPath, finalDest);
+      } else {
+        if (srcFileId === '') {
+          throw new Error('缺少源文件标识，无法下载复制');
+        }
+        const dl: DownloadResult = await StorageClient.download(srcFileId);
+        await fsBridge.writeBytesAtomic(cfg.rootDir, finalDest, dl.bytes);
+      }
+      await FolderSyncEngine.scanAndEnqueue(cfg.rootDir);
+      FolderSyncEngine.bumpTick();
+      if (cfg.enabled) {
+        await FolderSyncEngine.syncNow(context);
+      }
+      return finalDest;
+    }
+
+    // 未配置本地目录时的纯云端复制兜底
+    if (srcFileId === '') {
+      throw new Error('请先开启本地同步目录或选择云端文件');
+    }
+    const dl: DownloadResult = await StorageClient.download(srcFileId);
+    const memStream: MemoryBytesStream = new MemoryBytesStream(finalDest, dl.bytes);
+    await StorageClientChunked.uploadStream(memStream, CHUNK_SIZE_BYTES);
+    FolderSyncEngine.bumpTick();
+    return finalDest;
+  }
+
+  /**
+   * 从工作区删除文件：若启用同步目录则同时删本地文件并入队/清理远端；仅云端时直接删远端。
+   */
+  static async deleteWorkspaceFile(context: common.Context | undefined, relPath: string,
+    fileId: string): Promise<void> {
+    const norm: string = normalizeRelPath(relPath);
+    const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(context);
+    let localDeleted: boolean = false;
+    if (cfg.rootDir !== '' && norm !== '') {
+      try {
+        await getSyncFolderFs().deleteFile(cfg.rootDir, norm);
+        localDeleted = true;
+      } catch (e) {
+        // 本地不存在或目录不可写时忽略
+      }
+    }
+    if (fileId !== '') {
+      try {
+        await StorageClient.remove(fileId);
+        const baselineMap: Map<string, FileSyncBaseline> = FileBaselineStore.toMap(FileBaselineStore.load());
+        if (norm !== '') {
+          baselineMap.delete(norm);
+          FileBaselineStore.saveMap(baselineMap);
+        }
+      } catch (e) {
+        const err: Error = e as Error;
+        if (localDeleted && cfg.enabled && isNetworkFailure(err)) {
+          await FolderSyncEngine.scanAndEnqueue(cfg.rootDir);
+          FolderSyncEngine.bumpTick();
+          return;
+        }
+        throw err;
+      }
+    } else if (cfg.rootDir !== '') {
+      await FolderSyncEngine.scanAndEnqueue(cfg.rootDir);
+    }
+    FolderSyncEngine.bumpTick();
   }
 
   static triggerBackground(context: common.Context | undefined): void {
