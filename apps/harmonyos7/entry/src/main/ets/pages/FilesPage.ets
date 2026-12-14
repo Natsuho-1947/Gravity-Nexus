@@ -4,7 +4,7 @@ import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 import { FileBaselineStore, FileConflictRecord, FileConflictStore, FileOutboxOp, FileOutboxStore,
-  FolderSyncConfig, FolderSyncConfigStore, FolderSyncEngine, FolderSyncSummary } from '../model/FolderSync';
+  FolderSyncConfig, FolderSyncEngine, FolderSyncSummary } from '../model/FolderSync';
 
 /**
  * PR #23/#24/Slice 3（Phase 4）：文件库——指定同步文件夹、离线队列、冲突裁决、分块续传与版本历史。
