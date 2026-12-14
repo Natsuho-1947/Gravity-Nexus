@@ -39,6 +39,8 @@ class MockTransport implements StorageTransport {
   initCalls: number = 0;
   chunks: Map<number, Uint8Array> = new Map<number, Uint8Array>();
   completeConflict: boolean = false;
+  completeHashMismatch: boolean = false;
+  cancelCalls: number = 0;
   versions: VersionMeta[] = [];
   versionBytes: Map<number, Uint8Array> = new Map<number, Uint8Array>();
   versionShaOverride: string = '';
@@ -78,6 +80,9 @@ class MockTransport implements StorageTransport {
     if (path.indexOf('/complete') >= 0 && method === 'POST') {
       if (this.completeConflict) {
         return mk(409, '{"error":{"code":"REV_CONFLICT","message":"conflict"}}');
+      }
+      if (this.completeHashMismatch) {
+        return mk(400, '{"error":{"code":"HASH_MISMATCH","message":"SHA-256 mismatch; upload rejected."}}');
       }
       // 拼装已收分片并按内容计算真实（mock）哈希
       let total: number = 0;
@@ -156,6 +161,9 @@ class MockTransport implements StorageTransport {
       return resp;
     }
     if (method === 'DELETE') {
+      if (path.indexOf('/files/uploads/') === 0) {
+        this.cancelCalls++;
+      }
       resp.status = this.deleteStatus;
       resp.bodyText = '{"ok":true}';
       return resp;
@@ -480,6 +488,32 @@ export default function storageClientTest() {
       expect(FilePickerBridge.sanitizeName('../../etc/passwd')).assertEqual('passwd');
       expect(FilePickerBridge.sanitizeName('a\\b\\c.txt')).assertEqual('c.txt');
       expect(FilePickerBridge.sanitizeName('..')).assertEqual('download.bin');
+    });
+
+    it('hashMismatchAtCompleteCancelsRemoteUploadSession', 0, async () => {
+      // PR #24 P3：即使服务端返回可读 message 而非 code 字串，仍准确识别 HASH_MISMATCH 并清理会话
+      Sha256Hook.impl = fakeSha;
+      const chunkSize: number = 8;
+      const data: Uint8Array = bytesOf('hash-mismatch-body');
+      const sha: string = await fakeSha(data);
+      const key: string = StorageClientChunked.sessionKeyFor('mismatch.txt', data.length, sha, '', -1);
+      const t: MockTransport = new MockTransport();
+      t.chunkSizeConf = chunkSize;
+      t.totalChunks = 3;
+      t.completeHashMismatch = true;
+      StorageTransportHook.impl = t;
+      const stream: MockStream = new MockStream('mismatch.txt', data);
+      let threw: boolean = false;
+      try {
+        await StorageClientChunked.uploadStream(stream, chunkSize);
+      } catch (e) {
+        threw = (e as Error).message.indexOf('SHA-256 mismatch') >= 0;
+      }
+      expect(threw).assertTrue();
+      expect(t.cancelCalls).assertEqual(1);
+      expect(UploadSessionStore.get(key)).assertEqual('');
+      StorageTransportHook.impl = null;
+      Sha256Hook.impl = null;
     });
   });
 }

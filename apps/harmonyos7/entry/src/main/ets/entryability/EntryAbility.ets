@@ -9,6 +9,7 @@ import { ReliableStore } from '../model/ReliableStore';
 import { CalendarSync } from '../model/CalendarSync';
 import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
+import { FolderSyncEngine } from '../model/FolderSync';
 
 const DOMAIN = 0x0000;
 
@@ -40,6 +41,8 @@ export default class EntryAbility extends UIAbility {
       CalendarSync.triggerBackground(ScheduleStore.load());
     };
     CalendarSync.triggerBackground(ScheduleStore.load());
+    // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    FolderSyncEngine.triggerBackground(this.context);
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
@@ -80,6 +83,8 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate<number>('gnx_foreground_tick', Date.now());
     // PR #18：回前台补一轮系统日历单向同步（外部删除的事件在此重建）
     CalendarSync.triggerBackground(ScheduleStore.load());
+    // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    FolderSyncEngine.triggerBackground(this.context);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 

@@ -3,13 +3,16 @@ import { GlassCard } from '../components/GlassCard';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
+import { FileBaselineStore, FileConflictRecord, FileConflictStore, FileOutboxOp, FileOutboxStore,
+  FolderSyncConfig, FolderSyncConfigStore, FolderSyncEngine, FolderSyncSummary } from '../model/FolderSync';
 
 /**
- * PR #23/#26（Phase 4）：文件库——分块上传、断点续传、更新冲突裁决、版本历史。
+ * PR #23/#24/Slice 3（Phase 4）：文件库——指定同步文件夹、离线队列、冲突裁决、分块续传与版本历史。
  * 大文件按 512KB 分片流式读取（不整文件进内存）；离线/哈希失败/取消选择均优雅降级。
  */
 @Component
 export struct FilesPage {
+  @StorageLink('gnx_files_tick') @Watch('onFilesTick') filesTick: number = 0;
   @State files: FileMeta[] = [];
   @State loading: boolean = false;
   @State message: string = '';
@@ -20,9 +23,31 @@ export struct FilesPage {
   @State versions: VersionMeta[] = [];
   @State conflictFileName: string = '';
   @State conflictBaseRev: number = 0;
+  @State syncConfig: FolderSyncConfig = new FolderSyncConfig();
+  @State syncBaselineCount: number = 0;
+  @State syncOutbox: FileOutboxOp[] = [];
+  @State syncConflicts: FileConflictRecord[] = [];
+  @State syncBusy: boolean = false;
+  @State editingFolder: boolean = false;
+  @State folderInput: string = '';
 
   aboutToAppear(): void {
+    this.syncConfig = FolderSyncEngine.ensureConfig(this.ctx());
+    this.folderInput = this.syncConfig.rootDir;
+    this.reloadSyncState();
     this.refresh();
+  }
+
+  private onFilesTick(): void {
+    this.reloadSyncState();
+    this.refresh();
+  }
+
+  private reloadSyncState(): void {
+    this.syncConfig = FolderSyncEngine.ensureConfig(this.ctx());
+    this.syncBaselineCount = FileBaselineStore.load().length;
+    this.syncOutbox = FileOutboxStore.load();
+    this.syncConflicts = FileConflictStore.load();
   }
 
   private ctx(): common.Context | undefined {
@@ -316,6 +341,342 @@ export struct FilesPage {
     }
   }
 
+  private toggleSyncEnabled(enabled: boolean): void {
+    if (this.syncBusy || enabled === this.syncConfig.enabled) {
+      return;
+    }
+    this.syncBusy = true;
+    FolderSyncEngine.setEnabled(this.ctx(), enabled).then((cfg: FolderSyncConfig) => {
+      this.syncConfig = cfg;
+      this.syncBusy = false;
+      this.reloadSyncState();
+      if (enabled) {
+        this.runSyncNow();
+      } else {
+        this.showMessage('已暂停指定文件夹同步（待同步队列与本地文件保留）', false);
+      }
+    }).catch((err: Error) => {
+      this.syncBusy = false;
+      this.showMessage('切换同步目录状态失败：' + err.message, true);
+    });
+  }
+
+  private scanSyncFolder(): void {
+    if (this.syncBusy) {
+      return;
+    }
+    const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(this.ctx());
+    if (cfg.rootDir === '') {
+      this.showMessage('同步目录路径为空', true);
+      return;
+    }
+    this.syncBusy = true;
+    FolderSyncEngine.scanAndEnqueue(cfg.rootDir).then((res: number[]) => {
+      this.syncBusy = false;
+      this.reloadSyncState();
+      const emptyNote: string = res[1] > 0 ? '（跳过 ' + res[1] + ' 个空文件）' : '';
+      this.showMessage('目录扫描完成，离线队列待同步 ' + res[0] + ' 项' + emptyNote, false);
+    }).catch((err: Error) => {
+      this.syncBusy = false;
+      this.showMessage('扫描同步目录失败：' + err.message, true);
+    });
+  }
+
+  private runSyncNow(): void {
+    if (this.syncBusy) {
+      return;
+    }
+    this.syncBusy = true;
+    FolderSyncEngine.syncNow(this.ctx()).then((res: FolderSyncSummary) => {
+      this.syncBusy = false;
+      this.reloadSyncState();
+      if (!res.enabled) {
+        this.showMessage('请先开启「指定同步文件夹」开关', false);
+        return;
+      }
+      if (res.offline) {
+        this.showMessage('当前离线：已保留 ' + res.queued + ' 项在离线队列，恢复后自动排空', true);
+        return;
+      }
+      const parts: string[] = [
+        '上传 ' + res.uploaded,
+        '下载 ' + res.downloaded,
+        '删远端 ' + res.deletedRemote,
+        '清本地 ' + res.deletedLocal
+      ];
+      if (res.conflicts > 0) {
+        parts.push('待裁决冲突 ' + res.conflicts);
+      }
+      if (res.queued > 0) {
+        parts.push('队列剩余 ' + res.queued);
+      }
+      this.showMessage('目录同步完成：' + parts.join(' · '), res.conflicts > 0);
+      this.refresh();
+    }).catch((err: Error) => {
+      this.syncBusy = false;
+      this.reloadSyncState();
+      this.showMessage('目录同步失败：' + err.message, true);
+    });
+  }
+
+  private importToSyncFolder(): void {
+    if (this.syncBusy || this.busy) {
+      return;
+    }
+    this.syncBusy = true;
+    FilePickerBridge.pickStream(this.ctx()).then((stream: FileStream | null) => {
+      if (stream === null) {
+        this.syncBusy = false;
+        this.showMessage('已取消导入', false);
+        return;
+      }
+      FolderSyncEngine.importStreamToSyncFolder(this.ctx(), stream).then((relPath: string) => {
+        stream.close();
+        this.syncBusy = false;
+        this.reloadSyncState();
+        this.showMessage('已导入同步目录并入队：' + relPath, false);
+        if (this.syncConfig.enabled) {
+          this.runSyncNow();
+        }
+      }).catch((err: Error) => {
+        stream.close();
+        this.syncBusy = false;
+        this.showMessage('导入同步目录失败：' + err.message, true);
+      });
+    }).catch((err: Error) => {
+      this.syncBusy = false;
+      this.showMessage('选择文件失败：' + err.message, true);
+    });
+  }
+
+  private applyFolderPath(pathText: string, label: string): void {
+    if (this.syncBusy) {
+      return;
+    }
+    this.syncBusy = true;
+    FolderSyncEngine.setRootDir(this.ctx(), pathText, label).then((cfg: FolderSyncConfig) => {
+      this.syncConfig = cfg;
+      this.folderInput = cfg.rootDir;
+      this.editingFolder = false;
+      this.syncBusy = false;
+      this.reloadSyncState();
+      this.showMessage('已更新同步目录：' + cfg.rootDir, false);
+    }).catch((err: Error) => {
+      this.syncBusy = false;
+      this.showMessage('设置同步目录失败：' + err.message, true);
+    });
+  }
+
+  private resolveSyncConflict(c: FileConflictRecord, action: string): void {
+    if (this.syncBusy) {
+      return;
+    }
+    this.syncBusy = true;
+    FolderSyncEngine.resolveConflict(this.ctx(), c.id, action).then(() => {
+      this.syncBusy = false;
+      this.reloadSyncState();
+      this.showMessage('冲突已处理：' + c.relPath, false);
+      this.refresh();
+    }).catch((err: Error) => {
+      this.syncBusy = false;
+      this.showMessage('处理冲突失败：' + err.message, true);
+    });
+  }
+
+  private conflictTypeLabel(kind: string): string {
+    if (kind === 'remote_deleted') {
+      return '远端已删除（本地有修改）';
+    }
+    if (kind === 'delete_conflict') {
+      return '本地已删除（远端有更新）';
+    }
+    return '双端同时变更';
+  }
+
+  @Builder
+  syncFolderSection() {
+    GlassCard() {
+      Column({ space: 10 }) {
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.folder_fill'))
+            .fontSize(20)
+            .fontColor([$r('app.color.gnx_accent')])
+          Column({ space: 2 }) {
+            Text('指定同步文件夹 · ' + this.syncConfig.folderLabel)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            Text(this.syncConfig.rootDir === '' ? '默认沙盒路径（gnx-sync）' : this.syncConfig.rootDir)
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.syncConfig.enabled })
+            .selectedColor($r('app.color.gnx_accent'))
+            .onChange((isOn: boolean) => this.toggleSyncEnabled(isOn))
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          Text('基线 ' + this.syncBaselineCount + ' 个')
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_secondary'))
+          Text('离线队列 ' + this.syncOutbox.length + ' 项')
+            .fontSize(10)
+            .fontColor(this.syncOutbox.length > 0 ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
+          Text('冲突 ' + this.syncConflicts.length + ' 项')
+            .fontSize(10)
+            .fontColor(this.syncConflicts.length > 0 ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
+          Blank()
+          Text(this.syncConfig.lastSyncAt === '' ? '尚未同步' : '上次 ' + this.shortTime(this.syncConfig.lastSyncAt))
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .width('100%')
+
+        if (this.syncConfig.lastError !== '') {
+          Text(this.syncConfig.lastError)
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_error'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+
+        if (this.editingFolder) {
+          Column({ space: 8 }) {
+            TextInput({ text: this.folderInput, placeholder: '输入可读写同步目录路径' })
+              .fontSize(11)
+              .height(34)
+              .onChange((val: string) => {
+                this.folderInput = val;
+              })
+            Row({ space: 8 }) {
+              this.chip('保存路径', $r('app.color.gnx_accent'),
+                () => this.applyFolderPath(this.folderInput, '自定义同步目录'))
+              this.chip('恢复默认', $r('app.color.gnx_text_secondary'),
+                () => this.applyFolderPath(FolderSyncEngine.defaultRootDir(this.ctx()), '沙盒同步目录 (gnx-sync)'))
+              this.chip('取消', $r('app.color.gnx_text_tertiary'), () => {
+                this.editingFolder = false;
+                this.folderInput = this.syncConfig.rootDir;
+              })
+            }
+          }
+          .width('100%')
+        }
+
+        Row({ space: 8 }) {
+          this.chip(this.syncBusy ? '同步中…' : '立即同步', $r('app.color.gnx_accent'), () => this.runSyncNow())
+          this.chip('扫描目录', $r('app.color.gnx_text_secondary'), () => this.scanSyncFolder())
+          this.chip('导入文件', $r('app.color.gnx_accent'), () => this.importToSyncFolder())
+          this.chip(this.editingFolder ? '收起路径' : '配置目录', $r('app.color.gnx_text_tertiary'), () => {
+            this.folderInput = this.syncConfig.rootDir;
+            this.editingFolder = !this.editingFolder;
+          })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
+  syncConflictsSection() {
+    if (this.syncConflicts.length > 0) {
+      GlassCard() {
+        Column({ space: 8 }) {
+          Text('目录同步冲突（' + this.syncConflicts.length + ' 项待裁决）')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_error'))
+            .width('100%')
+          ForEach(this.syncConflicts, (c: FileConflictRecord) => {
+            Column({ space: 6 }) {
+              Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Text('本地 ' + this.sizeLabel(c.localSize) + ' (' + this.shaShort(c.localSha256) +
+                ') · 远端 v' + c.remoteRev + ' ' + this.sizeLabel(c.remoteSize) + ' (' + this.shaShort(c.remoteSha256) + ')')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Row({ space: 6 }) {
+                if (c.kind === 'remote_deleted') {
+                  this.chip('重新上传本地', $r('app.color.gnx_accent'), () => this.resolveSyncConflict(c, 'keep_local'))
+                  this.chip('放弃本地删除', $r('app.color.gnx_error'), () => this.resolveSyncConflict(c, 'take_remote'))
+                } else if (c.kind === 'delete_conflict') {
+                  this.chip('删除远端', $r('app.color.gnx_error'), () => this.resolveSyncConflict(c, 'keep_local'))
+                  this.chip('恢复远端到本地', $r('app.color.gnx_accent'), () => this.resolveSyncConflict(c, 'take_remote'))
+                } else {
+                  this.chip('保留本地覆推', $r('app.color.gnx_accent'), () => this.resolveSyncConflict(c, 'keep_local'))
+                  this.chip('采用远端', $r('app.color.gnx_text_secondary'), () => this.resolveSyncConflict(c, 'take_remote'))
+                  this.chip('保留副本+拉远端', $r('app.color.gnx_accent'), () => this.resolveSyncConflict(c, 'save_copy'))
+                }
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(8)
+            .borderRadius(8)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          }, (c: FileConflictRecord) => c.id + '-' + c.kind + '-' + c.remoteRev + '-' + c.localSha256)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+  }
+
+  @Builder
+  syncOutboxSection() {
+    if (this.syncOutbox.length > 0) {
+      GlassCard() {
+        Column({ space: 6 }) {
+          Text('离线待同步队列（' + this.syncOutbox.length + ' 项）')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.gnx_accent'))
+            .width('100%')
+          ForEach(this.syncOutbox, (op: FileOutboxOp) => {
+            Row({ space: 8 }) {
+              Text(op.kind === 'delete' ? '删除' : '上传')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_accent'))
+                .width(30)
+              Text(op.relPath)
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(op.attempts > 0 ? '重试 ' + op.attempts : '待同步')
+                .fontSize(10)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            .width('100%')
+          }, (op: FileOutboxOp) => op.opId + '-' + op.kind + '-' + op.attempts + '-' + op.localSha256)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+  }
+
   build() {
     Column({ space: 12 }) {
       Row({ space: 12 }) {
@@ -356,6 +717,10 @@ export struct FilesPage {
           .fontColor(this.messageIsError ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
           .width('100%')
       }
+
+      this.syncFolderSection()
+      this.syncConflictsSection()
+      this.syncOutboxSection()
 
       if (this.loading) {
         Text('正在加载文件…')
