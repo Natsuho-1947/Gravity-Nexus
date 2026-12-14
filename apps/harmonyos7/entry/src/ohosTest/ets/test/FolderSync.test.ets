@@ -10,8 +10,8 @@ import { FileStream } from '../../../main/ets/net/FilePickerBridge';
 import { StorageResponse, StorageTransport, StorageTransportHook } from '../../../main/ets/net/StorageClient';
 import { Sha256Hook, sha256Hex } from '../../../main/ets/util/Sha256';
 import { ReliableStore } from '../../../main/ets/model/ReliableStore';
-import { conflictCopyRelPath, LocalFileEntry, normalizeRelPath, SyncFolderFs,
-  SyncFolderFsHook } from '../../../main/ets/model/SyncFolderFs';
+import { conflictCopyRelPath, folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath,
+  resolveSyncRootPath, SyncFolderFs, SyncFolderFsHook } from '../../../main/ets/model/SyncFolderFs';
 import { FILE_CONFLICTS_KEY, FILE_OUTBOX_KEY, FILE_SYNC_STATE_KEY, FileBaselineStore, FileConflictRecord,
   FileConflictStore, FileOutboxOp, FileOutboxStore, FolderSyncConfig, FolderSyncConfigStore, FolderSyncEngine,
   FolderSyncSummary, SYNC_FOLDER_CONFIG_KEY } from '../../../main/ets/model/FolderSync';
@@ -295,6 +295,14 @@ export default function folderSyncTest(): void {
         .assertEqual('docs/note (conflict 20261214-2030).md');
       expect(conflictCopyRelPath('README', '20261214-2030'))
         .assertEqual('README (conflict 20261214-2030)');
+      expect(resolveSyncRootPath('file://docs/storage/Users/currentUser/Documents/Downloads/'))
+        .assertEqual('/storage/Users/currentUser/Documents/Downloads');
+      expect(resolveSyncRootPath('file://docs/storage/Users/currentUser/Documents/%E4%B8%8B%E8%BD%BD'))
+        .assertEqual('/storage/Users/currentUser/Documents/下载');
+      expect(resolveSyncRootPath('file:///data/storage/el2/base/files/gnx-sync'))
+        .assertEqual('/data/storage/el2/base/files/gnx-sync');
+      expect(folderDisplayNameFromUri('file://docs/storage/Users/currentUser/Documents/Downloads'))
+        .assertEqual('Downloads');
     });
 
     it('reliableStorePersistsAllSlice3KeysAcrossReload', 0, () => {

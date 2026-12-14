@@ -3,7 +3,7 @@
  * RealSyncFolderFs 底层使用 @kit.CoreFileKit (fileIo)，流式计算 SHA-256 与原子落盘；
  * ohosTest 通过 SyncFolderFsHook 注入内存替身，无真机磁盘依赖即可覆盖全部扫描/同步分支。
  */
-import { fileIo } from '@kit.CoreFileKit';
+import { fileIo, fileShare, fileUri } from '@kit.CoreFileKit';
 import { FileStream } from '../net/FilePickerBridge';
 import { Sha256Stream } from '../util/Sha256';
 
@@ -69,6 +69,95 @@ export function conflictCopyRelPath(relPath: string, tag: string): string {
   return dir + base + ' (conflict ' + safeTag + ')';
 }
 
+/**
+ * 将本地路径或 HarmonyOS file:// URI 解析为合法文件系统路径（如 file://docs/storage/... → /storage/...）。
+ * 绝不返回去掉 'file://' 后缺失前导 '/' 的残缺相对路径（如 'docs/storage/...'）。
+ */
+export function resolveSyncRootPath(rootOrUri: string): string {
+  let clean: string = rootOrUri.trim();
+  while (clean.length > 1 && clean.endsWith('/')) {
+    clean = clean.substring(0, clean.length - 1);
+  }
+  if (clean === '') {
+    return '';
+  }
+  if (clean.indexOf('file://') === 0) {
+    try {
+      const parsed: fileUri.FileUri = new fileUri.FileUri(clean);
+      if (typeof parsed.path === 'string' && parsed.path !== '') {
+        let p: string = parsed.path;
+        while (p.length > 1 && p.endsWith('/')) {
+          p = p.substring(0, p.length - 1);
+        }
+        return p;
+      }
+    } catch (e) {
+      // 回退纯字符串 URI 路径解析
+    }
+    const rest: string = clean.substring('file://'.length);
+    let rawPath: string = '';
+    if (rest.indexOf('/') === 0) {
+      rawPath = rest;
+    } else {
+      const slash: number = rest.indexOf('/');
+      rawPath = slash >= 0 ? rest.substring(slash) : '';
+    }
+    if (rawPath === '') {
+      return '';
+    }
+    try {
+      rawPath = decodeURIComponent(rawPath);
+    } catch (e) {
+      // 保留原文
+    }
+    while (rawPath.length > 1 && rawPath.endsWith('/')) {
+      rawPath = rawPath.substring(0, rawPath.length - 1);
+    }
+    return rawPath;
+  }
+  return clean;
+}
+
+export function folderDisplayNameFromUri(rootOrUri: string): string {
+  const pathStr: string = resolveSyncRootPath(rootOrUri);
+  const slash: number = pathStr.lastIndexOf('/');
+  const base: string = slash >= 0 ? pathStr.substring(slash + 1) : pathStr;
+  return base !== '' ? base : '外部目录';
+}
+
+export async function tryPersistFolderUri(uri: string): Promise<boolean> {
+  if (uri.indexOf('file://') !== 0) {
+    return false;
+  }
+  try {
+    if (!canIUse('SystemCapability.FileManagement.AppFileService.FolderAuthorization')) {
+      return false;
+    }
+    const mode: number = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE;
+    const policy: fileShare.PolicyInfo = { uri: uri, operationMode: mode };
+    await fileShare.persistPermission([policy]);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+export async function tryActivateFolderUri(uri: string): Promise<void> {
+  if (uri.indexOf('file://') !== 0) {
+    return;
+  }
+  try {
+    if (!canIUse('SystemCapability.FileManagement.AppFileService.FolderAuthorization')) {
+      return;
+    }
+    const mode: number = fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE;
+    const policy: fileShare.PolicyInfo = { uri: uri, operationMode: mode };
+    await fileShare.activatePermission([policy]);
+  } catch (e) {
+    // 非持久化或设备无 ACL 权限时静默回退会话临时授权
+  }
+}
+
 export interface SyncFolderFs {
   ensureDir(rootDir: string): Promise<void>;
   listFiles(rootDir: string): Promise<LocalFileEntry[]>;
@@ -88,21 +177,73 @@ export function getSyncFolderFs(): SyncFolderFs {
 }
 
 export class RealSyncFolderFs implements SyncFolderFs {
-  private resolveFull(rootDir: string, relPath: string): string {
-    const cleanRoot: string = rootDir.endsWith('/') ? rootDir.substring(0, rootDir.length - 1) : rootDir;
-    const norm: string = normalizeRelPath(relPath);
-    if (cleanRoot === '' || norm === '') {
-      throw new Error('同步路径非法：' + relPath);
+  private encodeUriSegments(relPath: string): string {
+    const parts: string[] = relPath.split('/');
+    const encoded: string[] = [];
+    for (const part of parts) {
+      encoded.push(encodeURIComponent(part));
     }
-    return cleanRoot + '/' + norm;
+    return encoded.join('/');
   }
 
-  private mkdirParents(fullPath: string): void {
+  private joinTarget(base: string, relPath: string): string {
+    const cleanBase: string = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    const norm: string = normalizeRelPath(relPath);
+    if (cleanBase === '' || norm === '') {
+      throw new Error('同步路径非法：' + relPath);
+    }
+    if (cleanBase.indexOf('file://') === 0) {
+      return cleanBase + '/' + this.encodeUriSegments(norm);
+    }
+    return cleanBase + '/' + norm;
+  }
+
+  private tryListReadableDir(candidate: string): boolean {
+    if (candidate === '') {
+      return false;
+    }
+    try {
+      const stat: fileIo.Stat = fileIo.statSync(candidate);
+      if (!stat.isDirectory()) {
+        return false;
+      }
+      fileIo.listFileSync(candidate);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  private resolveActiveBase(rootDir: string): string {
+    const fsPath: string = resolveSyncRootPath(rootDir);
+    if (rootDir.indexOf('file://') === 0) {
+      if (this.tryListReadableDir(fsPath)) {
+        return fsPath;
+      }
+      if (this.tryListReadableDir(rootDir)) {
+        return rootDir;
+      }
+      throw new Error('外部目录无读写权限或授权已过期，请点击「选择目录」重新授权，或点「恢复默认」使用沙盒目录');
+    }
+    if (fsPath === '') {
+      throw new Error('同步目录路径非法');
+    }
+    return fsPath;
+  }
+
+  private resolveFull(rootDir: string, relPath: string): string {
+    return this.joinTarget(this.resolveActiveBase(rootDir), relPath);
+  }
+
+  private mkdirParents(baseDir: string, fullPath: string): void {
     const slash: number = fullPath.lastIndexOf('/');
     if (slash <= 0) {
       return;
     }
     const parent: string = fullPath.substring(0, slash);
+    if (parent === baseDir || this.tryListReadableDir(parent)) {
+      return;
+    }
     try {
       if (!fileIo.accessSync(parent)) {
         fileIo.mkdirSync(parent, true);
@@ -116,30 +257,50 @@ export class RealSyncFolderFs implements SyncFolderFs {
     if (rootDir.trim() === '') {
       throw new Error('同步目录路径为空');
     }
+    await tryActivateFolderUri(rootDir);
+    if (rootDir.indexOf('file://') === 0) {
+      this.resolveActiveBase(rootDir);
+      return;
+    }
+    const fsPath: string = resolveSyncRootPath(rootDir);
+    if (fsPath === '') {
+      throw new Error('同步目录路径非法');
+    }
+    if (this.tryListReadableDir(fsPath)) {
+      return;
+    }
     try {
-      if (!fileIo.accessSync(rootDir)) {
-        fileIo.mkdirSync(rootDir, true);
+      if (!fileIo.accessSync(fsPath)) {
+        fileIo.mkdirSync(fsPath, true);
       }
     } catch (e) {
-      fileIo.mkdirSync(rootDir, true);
+      try {
+        fileIo.mkdirSync(fsPath, true);
+      } catch (mkErr) {
+        const msg: string = (mkErr as Error).message !== undefined ? (mkErr as Error).message : '';
+        throw new Error('无法访问或创建目录（' + msg + '）；若为外部目录请通过「选择目录」授权，或点「恢复默认」使用沙盒目录');
+      }
     }
   }
 
   async listFiles(rootDir: string): Promise<LocalFileEntry[]> {
     await this.ensureDir(rootDir);
+    const activeBase: string = this.resolveActiveBase(rootDir);
     const out: LocalFileEntry[] = [];
-    await this.walk(rootDir, '', out);
+    await this.walk(activeBase, '', out);
     return out;
   }
 
   private async walk(absDir: string, relPrefix: string, out: LocalFileEntry[]): Promise<void> {
-    const entries: string[] = fileIo.listFileSync(absDir);
+    const cleanAbs: string = absDir.endsWith('/') ? absDir.substring(0, absDir.length - 1) : absDir;
+    const entries: string[] = fileIo.listFileSync(cleanAbs);
     entries.sort();
     for (const name of entries) {
       if (name === '.' || name === '..' || name.endsWith(TMP_SUFFIX)) {
         continue;
       }
-      const full: string = absDir + '/' + name;
+      const childPart: string = cleanAbs.indexOf('file://') === 0 ? encodeURIComponent(name) : name;
+      const full: string = cleanAbs + '/' + childPart;
       const rel: string = relPrefix === '' ? name : relPrefix + '/' + name;
       const stat: fileIo.Stat = fileIo.statSync(full);
       if (stat.isDirectory()) {
@@ -212,10 +373,12 @@ export class RealSyncFolderFs implements SyncFolderFs {
   }
 
   async writeBytesAtomic(rootDir: string, relPath: string, bytes: Uint8Array): Promise<void> {
-    const full: string = this.resolveFull(rootDir, relPath);
-    this.mkdirParents(full);
-    const tmp: string = full + TMP_SUFFIX;
-    const f: fileIo.File = fileIo.openSync(tmp,
+    const base: string = this.resolveActiveBase(rootDir);
+    const full: string = this.joinTarget(base, relPath);
+    this.mkdirParents(base, full);
+    const useDirectUri: boolean = full.indexOf('file://') === 0;
+    const writeTarget: string = useDirectUri ? full : full + TMP_SUFFIX;
+    const f: fileIo.File = fileIo.openSync(writeTarget,
       fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
     try {
       fileIo.writeSync(f.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
@@ -227,14 +390,18 @@ export class RealSyncFolderFs implements SyncFolderFs {
         // 忽略
       }
     }
-    fileIo.renameSync(tmp, full);
+    if (!useDirectUri) {
+      fileIo.renameSync(writeTarget, full);
+    }
   }
 
   async writeFromStreamAtomic(rootDir: string, relPath: string, stream: FileStream): Promise<number> {
-    const full: string = this.resolveFull(rootDir, relPath);
-    this.mkdirParents(full);
-    const tmp: string = full + TMP_SUFFIX;
-    const f: fileIo.File = fileIo.openSync(tmp,
+    const base: string = this.resolveActiveBase(rootDir);
+    const full: string = this.joinTarget(base, relPath);
+    this.mkdirParents(base, full);
+    const useDirectUri: boolean = full.indexOf('file://') === 0;
+    const writeTarget: string = useDirectUri ? full : full + TMP_SUFFIX;
+    const f: fileIo.File = fileIo.openSync(writeTarget,
       fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
     let written: number = 0;
     try {
@@ -256,18 +423,18 @@ export class RealSyncFolderFs implements SyncFolderFs {
         // 忽略
       }
     }
-    fileIo.renameSync(tmp, full);
+    if (!useDirectUri) {
+      fileIo.renameSync(writeTarget, full);
+    }
     return written;
   }
 
   async deleteFile(rootDir: string, relPath: string): Promise<void> {
     const full: string = this.resolveFull(rootDir, relPath);
     try {
-      if (fileIo.accessSync(full)) {
-        fileIo.unlinkSync(full);
-      }
+      fileIo.unlinkSync(full);
     } catch (e) {
-      // 已不存在则视为清理完成
+      // 已不存在或受限时由上层处理
     }
   }
 }

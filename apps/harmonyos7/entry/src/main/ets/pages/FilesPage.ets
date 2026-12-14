@@ -6,6 +6,7 @@ import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/S
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 import { FileBaselineStore, FileConflictRecord, FileConflictStore, FileOutboxOp, FileOutboxStore,
   FolderSyncConfig, FolderSyncEngine, FolderSyncSummary } from '../model/FolderSync';
+import { folderDisplayNameFromUri, tryPersistFolderUri } from '../model/SyncFolderFs';
 
 /**
  * PR #23/#24/Slice 3（Phase 4）：文件库——指定同步文件夹、离线队列、冲突裁决、分块续传与版本历史。
@@ -450,7 +451,7 @@ export struct FilesPage {
     });
   }
 
-  // 通过系统文件管理器选择同步目录（避免手输路径）
+  // 通过系统文件管理器选择同步目录：保留完整 file:// URI，并尝试 fileShare 持久化授权
   private pickFolder(): void {
     const ctx: common.Context | undefined = this.ctx();
     if (ctx === undefined) {
@@ -466,19 +467,17 @@ export struct FilesPage {
         this.showMessage('已取消选择目录', false);
         return;
       }
-      let path: string = uris[0];
-      if (path.indexOf('file://') === 0) {
-        path = path.substring('file://'.length);
-      }
-      try {
-        path = decodeURIComponent(path);
-      } catch (e) {
-        // 保留原样
-      }
-      // 仅回填输入框并保持编辑面板打开；由用户点「保存路径」确认，
-      // 避免选中目录后面板自动收起、后续点击无反应
-      this.folderInput = path;
+      const selectedUri: string = uris[0];
+      // 保留完整 URI，保持编辑面板打开由用户点击「保存路径」确认
+      this.folderInput = selectedUri;
       this.editingFolder = true;
+      tryPersistFolderUri(selectedUri).then((persisted: boolean) => {
+        if (persisted) {
+          this.showMessage('已授权外部目录（持久化），请点击「保存路径」应用', false);
+        } else {
+          this.showMessage('已选择外部目录（当前会话授权），请点击「保存路径」校验可读性', false);
+        }
+      });
     }).catch((err: Error) => {
       this.showMessage('选择目录失败：' + err.message, true);
     });
@@ -494,8 +493,10 @@ export struct FilesPage {
       this.showMessage('目录路径为空，请先选择目录', true);
       return;
     }
+    const resolvedLabel: string = trimmed.indexOf('file://') === 0 && label === '自定义同步目录'
+      ? '外部目录 (' + folderDisplayNameFromUri(trimmed) + ')' : label;
     this.syncBusy = true;
-    FolderSyncEngine.setRootDir(this.ctx(), trimmed, label).then((cfg: FolderSyncConfig) => {
+    FolderSyncEngine.setRootDir(this.ctx(), trimmed, resolvedLabel).then((cfg: FolderSyncConfig) => {
       this.syncConfig = cfg;
       this.folderInput = cfg.rootDir;
       this.editingFolder = false;
