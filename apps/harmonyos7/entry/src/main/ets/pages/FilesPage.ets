@@ -475,8 +475,10 @@ export struct FilesPage {
       } catch (e) {
         // 保留原样
       }
+      // 仅回填输入框并保持编辑面板打开；由用户点「保存路径」确认，
+      // 避免选中目录后面板自动收起、后续点击无反应
       this.folderInput = path;
-      this.applyFolderPath(path, '自定义同步目录');
+      this.editingFolder = true;
     }).catch((err: Error) => {
       this.showMessage('选择目录失败：' + err.message, true);
     });
@@ -484,10 +486,16 @@ export struct FilesPage {
 
   private applyFolderPath(pathText: string, label: string): void {
     if (this.syncBusy) {
+      this.showMessage('同步进行中，请稍候再保存目录', true);
+      return;
+    }
+    const trimmed: string = pathText.trim();
+    if (trimmed === '') {
+      this.showMessage('目录路径为空，请先选择目录', true);
       return;
     }
     this.syncBusy = true;
-    FolderSyncEngine.setRootDir(this.ctx(), pathText, label).then((cfg: FolderSyncConfig) => {
+    FolderSyncEngine.setRootDir(this.ctx(), trimmed, label).then((cfg: FolderSyncConfig) => {
       this.syncConfig = cfg;
       this.folderInput = cfg.rootDir;
       this.editingFolder = false;
