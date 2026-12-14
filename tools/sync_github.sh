@@ -22,4 +22,4 @@ if [ -z "$1" ]; then
   exit 1
 fi
 
-GNX_GITHUB_TOKEN="$TOKEN" node tools/github_sync.js "$1"
+GNX_GITHUB_TOKEN="$TOKEN" node tools/github_sync.js "$@"

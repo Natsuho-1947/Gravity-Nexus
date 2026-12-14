@@ -18,27 +18,29 @@
 'use strict';
 
 const https = require('https');
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { blobSha, loadSyncState, saveSyncState, evaluatePushSafety } = require('./sync_state');
 
 const REPO = 'Natsuho-1947/Gravity-Nexus';
 const BRANCH = process.env.GNX_BRANCH || 'main';
 const TOKEN = process.env.GNX_GITHUB_TOKEN;
+const ALLOW_OVERWRITE = process.argv.includes('--force-overwrite');
 
 // 2026-11-29 Monorepo migration: the HarmonyOS client now lives under apps/harmonyos7/.
 // The local DevEco project root remains unchanged; only the remote repository prefix changes.
 const HARMONY_PREFIX = 'apps/harmonyos7/';
 
-const PROJECT_ROOT = '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
-const DOCS_ROOT = '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
+const PROJECT_ROOT = process.env.GNX_PROJECT_ROOT || '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
+const DOCS_ROOT = process.env.GNX_DOCS_ROOT || '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
+const STATE_FILE = process.env.GNX_SYNC_STATE || path.join(PROJECT_ROOT, '.gnx_pull_state.json');
 
 // 'test' 不再整体跳过（PR #11 审查修复）：backend/test（node:test 服务端回归）
 // 与 entry/src/ohosTest/ets/test（hypium 客户端回归）是必须入库的测试源码；
 // 'data' 仍跳过（backend/data/tasks.json 为真实登记表，绝不入库）
 const SKIP_DIRS = new Set(['build', '.hvigor', 'oh_modules', 'node_modules', '.cxx',
   '.deveco', '.preview', 'intermediates', '.idea', '.git', 'hvigor', 'data']);
-const SKIP_FILES = new Set(['local.properties', 'server.log']);
+const SKIP_FILES = new Set(['local.properties', 'server.log', '.gnx_pull_state.json']);
 const SKIP_EXT = new Set(['.hap', '.p12', '.p7b', '.cer', '.csr', '.log']);
 
 function fail(msg) {
@@ -100,11 +102,7 @@ function walk(dir, base, out) {
   }
 }
 
-// git blob sha = sha1('blob <size>\0' + content)
-function blobSha(buf) {
-  const header = Buffer.from('blob ' + buf.length + '\0', 'utf8');
-  return crypto.createHash('sha1').update(Buffer.concat([header, buf])).digest('hex');
-}
+// blobSha imported from ./sync_state
 
 async function main() {
   // 1. 收集本地文件 → repo 路径
@@ -159,13 +157,15 @@ async function main() {
   }
   console.log('Remote tree files: ' + remoteMap.size + ' (branch ' + BRANCH + ' @ ' + remoteCommitSha.slice(0, 7) + ')');
 
-  // 3. 找出变更
+  // 3. 找出变更并执行三路防覆盖检查
   const localPaths = new Set(files.map((f) => f.repoPath));
+  const localFilesMap = new Map();
   const changed = [];
   const orphans = [];
   for (const f of files) {
     const buf = fs.readFileSync(f.local);
     const sha = blobSha(buf);
+    localFilesMap.set(f.repoPath, sha);
     if (remoteMap.get(f.repoPath) !== sha) changed.push({ f, buf, sha });
   }
   for (const p of remoteMap.keys()) {
@@ -173,9 +173,34 @@ async function main() {
   }
   if (orphans.length) console.log('WARN remote-only files (not deleted, review manually): ' + orphans.join(', '));
   if (changed.length === 0) {
+    saveSyncState(STATE_FILE, BRANCH, remoteCommitSha, remoteMap);
     console.log('No changes. Remote already up to date.');
     return;
   }
+
+  const guard = evaluatePushSafety({
+    state: loadSyncState(STATE_FILE),
+    branch: BRANCH,
+    remoteCommitSha,
+    localFilesMap,
+    remoteMap,
+    allowOverwrite: ALLOW_OVERWRITE
+  });
+  if (!guard.ok) {
+    if (guard.reason === 'NO_BASELINE') {
+      fail('Refusing blind push: no pull baseline for branch "' + BRANCH + '" @ ' + remoteCommitSha.slice(0, 7) +
+        '. Run "GNX_BRANCH=' + BRANCH + ' sh tools/pull_code.sh" first (or pass --force-overwrite after verifying diff).');
+    }
+    for (const iss of guard.issues) {
+      console.error('  [' + iss.type + '] ' + iss.repoPath);
+    }
+    const hasDeleted = guard.issues.some((i) => i.type === 'REMOTE_DELETED');
+    fail('Refusing push: remote branch diverged on ' + guard.issues.length + ' file(s). Run "GNX_BRANCH=' + BRANCH +
+      ' sh tools/pull_code.sh --force' + (hasDeleted ? ' --prune' : '') + '" to sync before pushing.');
+  }
+  if (guard.overridden) console.log('WARN --force-overwrite enabled: bypassing 3-way overwrite guard.');
+  else if (guard.remoteAhead) console.log('INFO remote moved forward without overlapping conflicts; proceeding cleanly.');
+
   console.log('Changed/new files: ' + changed.length);
   for (const c of changed) console.log('  ' + (remoteMap.has(c.f.repoPath) ? 'M' : 'A') + ' ' + c.f.repoPath);
 
@@ -186,7 +211,7 @@ async function main() {
     treeEntries.push({ path: c.f.repoPath, mode: '100644', type: 'blob', sha: blob.sha });
   }
 
-  // 5. 建 tree → commit → 推分支
+  // 5. 建 tree → commit → 推分支，并更新本地同步基线
   const newTree = await api('POST', '/git/trees', { base_tree: remoteTreeSha, tree: treeEntries });
   const newCommit = await api('POST', '/git/commits', {
     message: MESSAGE,
@@ -194,6 +219,11 @@ async function main() {
     parents: [remoteCommitSha]
   });
   await api('PATCH', '/git/refs/heads/' + BRANCH, { sha: newCommit.sha, force: false });
+
+  const nextFilesMap = new Map(remoteMap);
+  for (const c of changed) nextFilesMap.set(c.f.repoPath, c.sha);
+  saveSyncState(STATE_FILE, BRANCH, newCommit.sha, nextFilesMap);
+
   console.log('Pushed ' + newCommit.sha.slice(0, 7) + ': ' + MESSAGE);
   console.log('https://github.com/' + REPO + '/commit/' + newCommit.sha);
 }

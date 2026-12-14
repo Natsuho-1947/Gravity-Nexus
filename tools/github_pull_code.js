@@ -17,9 +17,9 @@
 'use strict';
 
 const https = require('https');
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { blobSha, saveSyncState } = require('./sync_state');
 
 const REPO = 'Natsuho-1947/Gravity-Nexus';
 const BRANCH = process.env.GNX_BRANCH || 'main';
@@ -27,6 +27,7 @@ const TOKEN = process.env.GNX_GITHUB_TOKEN;
 
 const PROJECT_ROOT = process.env.GNX_PROJECT_ROOT || '/storage/Users/currentUser/Documents/DevEcoStudioProjects/GNX';
 const DOCS_ROOT = process.env.GNX_DOCS_ROOT || '/data/storage/el2/base/temp/deveco/gravity-nexus-repo';
+const STATE_FILE = process.env.GNX_SYNC_STATE || path.join(PROJECT_ROOT, '.gnx_pull_state.json');
 const HARMONY_PREFIX = 'apps/harmonyos7/';
 
 const FORCE = process.argv.includes('--force');
@@ -39,7 +40,7 @@ const SKIP_DIRS = new Set([
   'build', '.hvigor', 'oh_modules', 'node_modules', '.cxx',
   '.deveco', '.preview', 'intermediates', '.idea', '.git', 'hvigor', 'data'
 ]);
-const SKIP_FILES = new Set(['build-profile.json5', 'local.properties', 'server.log']);
+const SKIP_FILES = new Set(['build-profile.json5', 'local.properties', 'server.log', '.gnx_pull_state.json']);
 const SKIP_EXT = new Set(['.hap', '.p12', '.p7b', '.cer', '.csr', '.log']);
 
 function fail(msg) {
@@ -121,11 +122,6 @@ function mapToDocsLocal(repoPath) {
     return path.join(DOCS_ROOT, repoPath);
   }
   return null;
-}
-
-function blobSha(buf) {
-  const header = Buffer.from('blob ' + buf.length + '\0', 'utf8');
-  return crypto.createHash('sha1').update(Buffer.concat([header, buf])).digest('hex');
 }
 
 function walkManagedLocal(dir, base, out) {
@@ -263,6 +259,12 @@ async function main() {
   console.log('Summary: added=' + added + ' updated=' + updated + ' skipped=' + skipped + ' pruned=' + pruned);
   if (skipped > 0 && !FORCE) {
     fail('Refusing silent skip: ' + skipped + ' differing file(s) need review or --force.');
+  }
+  if (!DRY_RUN && !PROJECT_ONLY && !DOCS_ONLY) {
+    const syncedMap = new Map();
+    for (const t of targets) syncedMap.set(t.repoPath, t.sha);
+    saveSyncState(STATE_FILE, BRANCH, commitSha, syncedMap);
+    console.log('Saved pull baseline: ' + STATE_FILE + ' (' + BRANCH + ' @ ' + commitSha.slice(0, 7) + ')');
   }
 }
 

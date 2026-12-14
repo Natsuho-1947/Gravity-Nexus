@@ -1,4 +1,5 @@
 .DS_Store
+.gnx_pull_state.json
 node_modules/
 backend/data/
 apps/harmonyos7/.hvigor/
