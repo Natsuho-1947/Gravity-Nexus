@@ -214,33 +214,33 @@ export struct HomePage {
     .borderRadius({ topLeft: 8, bottomLeft: 8 })
   }
 
-  // 右侧地图边条：默认窄条（仅图标），鼠标悬停展开为「地图」
+  // 右侧地图边条：默认窄条（仅图标），鼠标悬停或首点展开为「地图」
   @Builder
-  mapEdgeBar(p: Project) {
-    // 右侧竖排边条：折叠仅 10vp（尽量不影响日期位置），悬停展开显示「地图」
+  mapEdgeBar(p: Project, rowKey: string) {
+    // 右侧竖排边条：折叠仅 18vp（尽量不影响日期位置），悬停展开显示「地图」
     Column({ space: 2 }) {
       SymbolGlyph($r('sys.symbol.map'))
         .fontSize(12)
         .fontColor([$r('app.color.gnx_accent')])
-      if (this.hoverRowId === p.id) {
+      if (this.hoverRowId === rowKey) {
         Text('地图')
           .fontSize(9)
           .fontColor($r('app.color.gnx_accent'))
       }
     }
-    .width(this.hoverRowId === p.id ? 40 : 18)
+    .width(this.hoverRowId === rowKey ? 40 : 18)
     .height(46)
     .justifyContent(FlexAlign.Center)
     .borderRadius({ topRight: 10, bottomRight: 10 })
     .offset({ x: 11 })
-    .backgroundColor(this.hoverRowId === p.id ? $r('app.color.gnx_nav_active_bg') : $r('app.color.gnx_glass_border'))
+    .backgroundColor(this.hoverRowId === rowKey ? $r('app.color.gnx_nav_active_bg') : $r('app.color.gnx_glass_border'))
     .clip(true)
     .animation({ duration: 150, curve: Curve.EaseOut })
     .onClick(() => {
       // 鼠标：悬停整行已自动展开，点击即打开地图；
       // 触屏：首次精准点击边条展开，展开后再次点击打开地图
-      if (this.hoverRowId !== p.id) {
-        this.hoverRowId = p.id;
+      if (this.hoverRowId !== rowKey) {
+        this.hoverRowId = rowKey;
         return;
       }
       this.hoverRowId = '';
@@ -248,9 +248,9 @@ export struct HomePage {
     })
   }
 
-  // 行程条目：左侧竖排边条 + 色点 + 名称 + 日期 + 右侧悬停展开的地图边条
+  // 今日行程 / 待办任务共用条目行：左侧竖排边条 + 色点 + 名称 + 日期/状态 + 右侧地图边条
   @Builder
-  scheduleRow(p: Project) {
+  taskRow(p: Project, rowKey: string, dateText: string, onRowTap: () => void) {
     Row({ space: 0 }) {
       this.sideTag(p)
       Row({ space: 10 }) {
@@ -262,11 +262,11 @@ export struct HomePage {
           .layoutWeight(1)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate))
+        Text(dateText)
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
         if (p.location !== '') {
-          this.mapEdgeBar(p)
+          this.mapEdgeBar(p, rowKey)
         }
       }
       .layoutWeight(1)
@@ -280,8 +280,15 @@ export struct HomePage {
     .backgroundColor($r('app.color.gnx_nav_active_bg'))
     .onHover((isHover: boolean) => {
       // 鼠标移入整行即展开地图侧边条
-      this.hoverRowId = isHover ? p.id : '';
+      this.hoverRowId = isHover ? rowKey : '';
     })
+    .onClick(onRowTap)
+  }
+
+  private openTodayCalendar(): void {
+    this.hoverRowId = '';
+    AppStorage.setOrCreate<string>('gnx_pending_day', formatDate(new Date()));
+    this.onOpenTab(2);
   }
 
   // 今日行程大卡：列出今天的行程，点开跳日历并打开今日详情
@@ -312,7 +319,12 @@ export struct HomePage {
             .padding({ top: 6, bottom: 6 })
         } else {
           ForEach(this.todayProjects.slice(0, 4), (p: Project) => {
-            this.scheduleRow(p)
+            this.taskRow(
+              p,
+              'today-' + p.id,
+              isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + ' ~ ' + formatShort(p.endDate),
+              () => this.openTodayCalendar()
+            )
           }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.location)
           if (this.todayProjects.length > 4) {
             Text('还有 ' + (this.todayProjects.length - 4) + ' 个行程未展示')
@@ -325,16 +337,11 @@ export struct HomePage {
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .onClick(() => {
-        // 触屏：点击卡片其他区域收起地图侧边条（本行/边条点击已自行消费）
-        this.hoverRowId = '';
-        AppStorage.setOrCreate<string>('gnx_pending_day', formatDate(new Date()));
-        this.onOpenTab(2);
-      })
+      .onClick(() => this.openTodayCalendar())
     }
   }
 
-  // 待办大卡：列出尚未结束的任务，点开跳项目页
+  // 待办大卡：列出尚未结束的任务，点开跳项目/日程页（带与今日行程一致的右侧地图边条）
   @Builder
   todoCard() {
     GlassCard() {
@@ -362,36 +369,17 @@ export struct HomePage {
             .padding({ top: 6, bottom: 6 })
         } else {
           ForEach(this.openProjects.slice(0, 4), (p: Project) => {
-            Row({ space: 0 }) {
-              this.sideTag(p)
-              Row({ space: 10 }) {
-                Circle({ width: 10, height: 10 })
-                  .fill(p.color)
-                Text(p.name)
-                  .fontSize(15)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                  .layoutWeight(1)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始')
-                  .fontSize(12)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+            this.taskRow(
+              p,
+              'todo-' + p.id,
+              p.startDate <= formatDate(new Date()) ? '进行中' : formatShort(p.startDate) + ' 开始',
+              () => {
+                // 条目级分流：日程 → 日程页，项目 → 项目页
+                this.hoverRowId = '';
+                this.onOpenTab(isSchedule(p) ? 14 : 3);
               }
-              .layoutWeight(1)
-              .padding({ left: 12, right: 12 })
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-            .constraintSize({ minHeight: 46 })
-            .padding({ left: 0, right: 12 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              // 条目级分流：日程 → 日程页，项目 → 项目页
-              this.hoverRowId = '';
-              this.onOpenTab(isSchedule(p) ? 14 : 3);
-            })
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
+            )
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.location)
           if (this.openProjects.length > 4) {
             Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
               .fontSize(11)
