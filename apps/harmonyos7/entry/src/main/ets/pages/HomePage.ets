@@ -2,7 +2,6 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
-import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
@@ -24,9 +23,6 @@ export struct HomePage {
   @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
   @State mapMsg: string = ''; // PR #21：首页地图跳转降级提示
   @State hoverRowId: string = ''; // 右侧地图边条悬停展开的行
-  @State hoveredTile: string = '';
-  @State pressedTile: string = '';
-  @State connPulse: boolean = false;
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
@@ -74,7 +70,6 @@ export struct HomePage {
 
   private refreshStatus(): void {
     this.connState = 0;
-    this.connPulse = true;
     this.statusName = '';
     this.statusPhase = '';
     this.statusTime = '';
@@ -82,7 +77,6 @@ export struct HomePage {
       .then((status: WorkspaceStatus) => {
         hilog.info(DOMAIN, TAG, 'workspace status fetched: %{public}s', status.serverTime);
         this.connState = 1;
-        this.connPulse = false;
         this.statusName = status.workspaceName + ' · ' + status.version;
         this.statusPhase = status.phase;
         this.statusTime = status.serverTime;
@@ -90,31 +84,17 @@ export struct HomePage {
       .catch((err: Error) => {
         hilog.error(DOMAIN, TAG, 'workspace status failed: %{public}s', err.message);
         this.connState = 2;
-        this.connPulse = false;
       });
   }
 
   @Builder
   statusTile() {
-    GlassCard() {
+    GlassCard({ interactive: true }) {
       Column() {
         Row({ space: 8 }) {
           Circle({ width: 8, height: 8 })
             .fill(this.connState === 1 ? $r('app.color.gnx_success') :
               (this.connState === 2 ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary')))
-            .opacity(this.connState === 0 && this.connPulse ? 0.35 : 1)
-            .scale({
-              x: this.connState === 0 && this.connPulse ? 1.25 : 1,
-              y: this.connState === 0 && this.connPulse ? 1.25 : 1
-            })
-            .animation(this.connState === 0 && this.connPulse
-              ? { duration: 700, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut }
-              : { duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-            .onAppear(() => {
-              if (this.connState === 0) {
-                this.connPulse = true;
-              }
-            })
           Text('后端状态')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
@@ -143,23 +123,6 @@ export struct HomePage {
       .alignItems(HorizontalAlign.Start)
       .width('100%')
       .height(148)
-      .scale({
-        x: this.pressedTile === 'status' ? 0.985 : (this.hoveredTile === 'status' ? 1.01 : 1),
-        y: this.pressedTile === 'status' ? 0.985 : (this.hoveredTile === 'status' ? 1.01 : 1)
-      })
-      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-      .onHover((isHover: boolean) => {
-        this.hoveredTile = isHover ? 'status' : (this.hoveredTile === 'status' ? '' : this.hoveredTile);
-      })
-      .onTouch((ev: TouchEvent) => {
-        if (ev.type === TouchType.Down) {
-          this.pressedTile = 'status';
-        } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-          if (this.pressedTile === 'status') {
-            this.pressedTile = '';
-          }
-        }
-      })
       .onClick(() => {
         this.refreshStatus();
       })
@@ -182,7 +145,7 @@ export struct HomePage {
   // 待审批卡：与信息位同构，但可点击跳转日程页（tab 14）处理提案
   @Builder
   approvalTile() {
-    GlassCard() {
+    GlassCard({ interactive: true }) {
       Column() {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.seal'))
@@ -202,23 +165,6 @@ export struct HomePage {
       }
       .alignItems(HorizontalAlign.Start)
       .width('100%')
-      .scale({
-        x: this.pressedTile === 'approval' ? 0.985 : (this.hoveredTile === 'approval' ? 1.01 : 1),
-        y: this.pressedTile === 'approval' ? 0.985 : (this.hoveredTile === 'approval' ? 1.01 : 1)
-      })
-      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-      .onHover((isHover: boolean) => {
-        this.hoveredTile = isHover ? 'approval' : (this.hoveredTile === 'approval' ? '' : this.hoveredTile);
-      })
-      .onTouch((ev: TouchEvent) => {
-        if (ev.type === TouchType.Down) {
-          this.pressedTile = 'approval';
-        } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-          if (this.pressedTile === 'approval') {
-            this.pressedTile = '';
-          }
-        }
-      })
       .onClick(() => {
         this.hoverRowId = '';
         this.onOpenTab(14);
@@ -283,13 +229,13 @@ export struct HomePage {
       }
     }
     .width(this.hoverRowId === rowKey ? 40 : 18)
+    .animation({ duration: 150, curve: Curve.EaseOut })
     .height(46)
     .justifyContent(FlexAlign.Center)
     .borderRadius({ topRight: 10, bottomRight: 10 })
     .offset({ x: 11 })
     .backgroundColor(this.hoverRowId === rowKey ? $r('app.color.gnx_nav_active_bg') : $r('app.color.gnx_glass_border'))
     .clip(true)
-    .animation({ duration: 150, curve: Curve.EaseOut })
     .onClick(() => {
       // 鼠标：悬停整行已自动展开，点击即打开地图；
       // 触屏：首次精准点击边条展开，展开后再次点击打开地图
@@ -332,23 +278,9 @@ export struct HomePage {
     .padding({ left: 0, right: 8 })
     .borderRadius(10)
     .backgroundColor($r('app.color.gnx_nav_active_bg'))
-    .scale({
-      x: this.pressedTile === rowKey ? 0.985 : 1,
-      y: this.pressedTile === rowKey ? 0.985 : 1
-    })
-    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .onHover((isHover: boolean) => {
       // 鼠标移入整行即展开地图侧边条
       this.hoverRowId = isHover ? rowKey : '';
-    })
-    .onTouch((ev: TouchEvent) => {
-      if (ev.type === TouchType.Down) {
-        this.pressedTile = rowKey;
-      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-        if (this.pressedTile === rowKey) {
-          this.pressedTile = '';
-        }
-      }
     })
     .onClick(onRowTap)
   }
@@ -514,20 +446,6 @@ export struct HomePage {
             .padding({ left: 0, right: 12 })
             .borderRadius(10)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .scale({
-              x: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1,
-              y: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1
-            })
-            .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-            .onTouch((ev: TouchEvent) => {
-              if (ev.type === TouchType.Down) {
-                this.pressedTile = 'overdue-' + p.id;
-              } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-                if (this.pressedTile === ('overdue-' + p.id)) {
-                  this.pressedTile = '';
-                }
-              }
-            })
             .onClick(() => {
               // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
               this.onOpenTab(isSchedule(p) ? 14 : 3);

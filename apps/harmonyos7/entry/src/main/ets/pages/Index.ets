@@ -18,7 +18,60 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
-import { GNX_ANIM_FAST_MS, GNX_ANIM_PAGE_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
+import { GNX_ANIM_FAST_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
+
+@Component
+struct SidebarNavItem {
+  label: string = '';
+  iconActive: Resource = $r('sys.symbol.house_fill');
+  iconNormal: Resource = $r('sys.symbol.house');
+  @Prop active: boolean = false;
+  @Prop sidebarExpanded: boolean = true;
+  onSelect: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+  @State private pressed: boolean = false;
+
+  build() {
+    Row({ space: 10 }) {
+      SymbolGlyph(this.active ? this.iconActive : this.iconNormal)
+        .fontSize(20)
+        .fontColor([this.active ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+      if (this.sidebarExpanded) {
+        Text(this.label)
+          .fontSize(14)
+          .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.active ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .translate({ y: this.pressed ? 0 : (this.hovered ? -1 : 0) })
+    .shadow(this.hovered && !this.pressed
+      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+      : { radius: 0, color: Color.Transparent, offsetY: 0 })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .width('100%')
+    .height(44)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(10)
+    .backgroundColor(this.active ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    })
+    .onClick(() => {
+      this.onSelect();
+    })
+  }
+}
 
 class SearchResult {
   label: string = '';
@@ -39,9 +92,6 @@ class SearchResult {
 struct Index {
   @State currentTab: number = 0;
   @State sidebarExpanded: boolean = true;
-  @State hoveredTab: number = -1;
-  @State pressedTab: number = -1;
-  @State tabMaskOpacity: number = 0;
   @State searchQuery: string = '';
   @State searchProjects: Project[] = [];
   @State searchContacts: Contact[] = [];
@@ -111,17 +161,6 @@ struct Index {
     return out.slice(0, 6);
   }
 
-  private switchTab(tab: number): void {
-    if (this.currentTab === tab) {
-      return;
-    }
-    this.currentTab = tab;
-    this.tabMaskOpacity = 0.55;
-    this.getUIContext().animateTo({ duration: GNX_ANIM_PAGE_MS, curve: Curve.EaseOut }, () => {
-      this.tabMaskOpacity = 0;
-    });
-  }
-
   private toggleSidebar(expand: boolean): void {
     this.getUIContext().animateTo({ duration: GNX_ANIM_SIDEBAR_MS, curve: Curve.Smooth }, () => {
       this.sidebarExpanded = expand;
@@ -132,52 +171,21 @@ struct Index {
     if (r.kind === '联系人') {
       AppStorage.setOrCreate<string>('gnx_pending_contact', r.contactId);
     }
-    this.switchTab(r.tab);
+    this.currentTab = r.tab;
     this.searchQuery = '';
   }
 
   @Builder
   navItem(label: string, iconActive: Resource, iconNormal: Resource, index: number) {
-    Row({ space: 10 }) {
-      SymbolGlyph(this.currentTab === index ? iconActive : iconNormal)
-        .fontSize(20)
-        .fontColor([this.currentTab === index ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
-      if (this.sidebarExpanded) {
-        Text(label)
-          .fontSize(14)
-          .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.currentTab === index ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+    SidebarNavItem({
+      label: label,
+      iconActive: iconActive,
+      iconNormal: iconNormal,
+      active: this.currentTab === index,
+      sidebarExpanded: this.sidebarExpanded,
+      onSelect: (): void => {
+        this.currentTab = index;
       }
-    }
-    .width('100%')
-    .height(44)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(10)
-    .backgroundColor(this.currentTab === index
-      ? $r('app.color.gnx_nav_active_bg')
-      : (this.hoveredTab === index ? $r('app.color.gnx_glass_surface') : Color.Transparent))
-    .scale({
-      x: this.pressedTab === index ? 0.97 : 1,
-      y: this.pressedTab === index ? 0.97 : 1
-    })
-    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
-    .onHover((hovered: boolean) => {
-      this.hoveredTab = hovered ? index : (this.hoveredTab === index ? -1 : this.hoveredTab);
-    })
-    .onTouch((ev: TouchEvent) => {
-      if (ev.type === TouchType.Down) {
-        this.pressedTab = index;
-      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-        if (this.pressedTab === index) {
-          this.pressedTab = -1;
-        }
-      }
-    })
-    .onClick(() => {
-      this.switchTab(index);
     })
   }
 
@@ -414,83 +422,71 @@ struct Index {
         }
         .width(this.sidebarExpanded ? 208 : 64)
         .height('100%')
-        .backgroundColor($r('app.color.gnx_sidebar_bg'))
-        .backdropBlur(30)
+        .backgroundColor($r('app.color.gnx_sidebar_solid'))
 
         Divider()
           .vertical(true)
           .height('100%')
           .color($r('app.color.gnx_separator'))
 
-        Stack() {
-          if (this.currentTab === 12) {
-            Column() {
-              FilesPage()
-            }
-            .width('100%')
-            .height('100%')
-          } else {
-            Scroll() {
-              Column() {
-                if (this.currentTab === 0) {
-                  HomePage({
-                    onOpenTab: (tab: number): void => {
-                      this.switchTab(tab);
-                    }
-                  })
-                } else if (this.currentTab === 1) {
-                  AgentPage()
-                } else if (this.currentTab === 2) {
-                  CalendarPage()
-                } else if (this.currentTab === 3) {
-                  ProjectsPage()
-                } else if (this.currentTab === 14) {
-                  // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
-                  // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
-                  SchedulePage()
-                } else if (this.currentTab === 4) {
-                  NotesPage()
-                } else if (this.currentTab === 5) {
-                  ScheduledTasksPage()
-                } else if (this.currentTab === 6) {
-                  Column() {
-                    TeamPage()
-                  }
-                  .width('100%')
-                  .height('100%')
-                } else if (this.currentTab === 7) {
-                  GroupsPage()
-                } else if (this.currentTab === 8) {
-                  ModelsPage()
-                } else if (this.currentTab === 9) {
-                  OpenClawPage()
-                } else if (this.currentTab === 10) {
-                  SkillsPage()
-                } else if (this.currentTab === 11) {
-                  TerminalPage()
-                } else {
-                  ActivityPage()
-                }
-              }
-              .width('100%')
-              .constraintSize({ minHeight: '100%' })
-              .alignItems(HorizontalAlign.Center)
-            }
-            .width('100%')
-            .height('100%')
-            .scrollBar(BarState.Off)
-            .edgeEffect(EdgeEffect.Spring)
+        if (this.currentTab === 12) {
+          Column() {
+            FilesPage()
           }
-
-          Column()
+          .layoutWeight(1)
+          .height('100%')
+        } else {
+          Scroll() {
+            Column() {
+              if (this.currentTab === 0) {
+                HomePage({
+                  onOpenTab: (tab: number): void => {
+                    this.currentTab = tab;
+                  }
+                })
+              } else if (this.currentTab === 1) {
+                AgentPage()
+              } else if (this.currentTab === 2) {
+                CalendarPage()
+              } else if (this.currentTab === 3) {
+                ProjectsPage()
+              } else if (this.currentTab === 14) {
+                // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+                // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+                SchedulePage()
+              } else if (this.currentTab === 4) {
+                NotesPage()
+              } else if (this.currentTab === 5) {
+                ScheduledTasksPage()
+              } else if (this.currentTab === 6) {
+                Column() {
+                  TeamPage()
+                }
+                .width('100%')
+                .height('100%')
+              } else if (this.currentTab === 7) {
+                GroupsPage()
+              } else if (this.currentTab === 8) {
+                ModelsPage()
+              } else if (this.currentTab === 9) {
+                OpenClawPage()
+              } else if (this.currentTab === 10) {
+                SkillsPage()
+              } else if (this.currentTab === 11) {
+                TerminalPage()
+              } else {
+                ActivityPage()
+              }
+            }
             .width('100%')
-            .height('100%')
-            .backgroundColor($r('app.color.gnx_background'))
-            .opacity(this.tabMaskOpacity)
-            .hitTestBehavior(HitTestMode.None)
+            .constraintSize({ minHeight: '100%' })
+            .alignItems(HorizontalAlign.Center)
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
-        .layoutWeight(1)
-        .height('100%')
       }
       .width('100%')
       .height('100%')

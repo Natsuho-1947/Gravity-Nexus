@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { GlassCard } from '../components/GlassCard';
-import { GNX_ANIM_FAST_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
+import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
@@ -12,6 +12,141 @@ import { folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath, resolveSync
 import { FileOpener, FileOpenResult } from '../model/FileOpener';
 import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, FileClipboardItem,
   FileClipboardStore, WorkspaceItem } from '../model/FileWorkspace';
+
+@Component
+struct FinderTileView {
+  name: string = '';
+  iconRes: Resource = $r('sys.symbol.doc');
+  iconCol: ResourceColor = Color.Gray;
+  showBadge: boolean = false;
+  badgeRes: Resource = $r('sys.symbol.checkmark');
+  badgeCol: ResourceColor = Color.Green;
+  @Prop selected: boolean = false;
+  @State private hovered: boolean = false;
+
+  build() {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        Column() {
+          SymbolGlyph(this.iconRes)
+            .fontSize(48)
+            .fontColor([this.iconCol])
+        }
+        .width(62)
+        .height(54)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+
+        if (this.showBadge) {
+          Row() {
+            SymbolGlyph(this.badgeRes)
+              .fontSize(11)
+              .fontColor([this.badgeCol])
+          }
+          .width(18)
+          .height(18)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(9)
+          .backgroundColor($r('app.color.gnx_surface'))
+          .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+        }
+      }
+      .width(64)
+      .height(56)
+
+      Text(this.name)
+        .fontSize(13)
+        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor($r('app.color.gnx_text_primary'))
+        .textAlign(TextAlign.Center)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+    }
+    .translate({ y: this.hovered ? -1 : 0 })
+    .shadow(this.hovered
+      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+      : { radius: 0, color: Color.Transparent, offsetY: 0 })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .width(112)
+    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+    .borderRadius(10)
+    .backgroundColor(this.selected ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .border({
+      width: this.selected ? 1 : 0,
+      color: this.selected ? $r('app.color.gnx_accent') : Color.Transparent
+    })
+    .alignItems(HorizontalAlign.Center)
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+  }
+}
+
+@Component
+struct FinderRowView {
+  name: string = '';
+  iconRes: Resource = $r('sys.symbol.doc');
+  iconCol: ResourceColor = Color.Gray;
+  statusText: string = '';
+  statusCol: ResourceColor = Color.Gray;
+  metaText: string = '';
+  timeText: string = '';
+  @Prop selected: boolean = false;
+  @State private hovered: boolean = false;
+
+  build() {
+    Column() {
+      Row({ space: 10 }) {
+        SymbolGlyph(this.iconRes)
+          .fontSize(20)
+          .fontColor([this.iconCol])
+        Text(this.name)
+          .fontSize(14)
+          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor($r('app.color.gnx_text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        Text(this.statusText)
+          .fontSize(12)
+          .fontColor(this.statusCol)
+          .width(72)
+          .textAlign(TextAlign.End)
+
+        Text(this.metaText)
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width(72)
+          .textAlign(TextAlign.End)
+
+        Text(this.timeText)
+          .fontSize(12)
+          .fontColor($r('app.color.gnx_text_tertiary'))
+          .width(92)
+          .textAlign(TextAlign.End)
+      }
+      .translate({ y: this.hovered ? -1 : 0 })
+      .shadow(this.hovered
+        ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+        : { radius: 0, color: Color.Transparent, offsetY: 0 })
+      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .borderRadius(8)
+      .backgroundColor(this.selected ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+
+      Divider()
+        .height(0.5)
+        .color($r('app.color.gnx_separator'))
+    }
+    .width('100%')
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+  }
+}
 
 /**
  * Phase 4 文件管理器工作区：
@@ -61,9 +196,6 @@ export struct FilesPage {
   @State newFolderInput: string = '';
 
   @State selectedKey: string = '';
-  @State hoveredKey: string = '';
-  @State pressedKey: string = '';
-  @State hoveredToolbarId: string = '';
   @State activeMenuKey: string = '';
   @State showBlankMenu: boolean = false;
   @State clipboard: FileClipboardItem | null = null;
@@ -1312,76 +1444,18 @@ export struct FilesPage {
 
   @Builder
   workspaceIconTile(item: WorkspaceItem) {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.BottomEnd }) {
-        Column() {
-          SymbolGlyph(this.kindIcon(item.kind))
-            .fontSize(48)
-            .fontColor([this.kindColor(item.kind)])
-        }
-        .width(62)
-        .height(54)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-
-        if (this.hasCornerBadge(item)) {
-          Row() {
-            SymbolGlyph(this.badgeIcon(item))
-              .fontSize(11)
-              .fontColor([this.badgeColor(item)])
-          }
-          .width(18)
-          .height(18)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(9)
-          .backgroundColor($r('app.color.gnx_surface'))
-          .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
-        }
-      }
-      .width(64)
-      .height(56)
-
-      Text(item.name)
-        .fontSize(13)
-        .fontWeight(this.selectedKey === item.key ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor($r('app.color.gnx_text_primary'))
-        .textAlign(TextAlign.Center)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
+    Column() {
+      FinderTileView({
+        name: item.name,
+        iconRes: this.kindIcon(item.kind),
+        iconCol: this.kindColor(item.kind),
+        showBadge: this.hasCornerBadge(item),
+        badgeRes: this.badgeIcon(item),
+        badgeCol: this.badgeColor(item),
+        selected: this.selectedKey === item.key
+      })
     }
-    .width(112)
-    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
     .margin({ right: 8, bottom: 10 })
-    .borderRadius(10)
-    .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg')
-      : (this.hoveredKey === item.key ? $r('app.color.gnx_sidebar_bg') : Color.Transparent))
-    .border({
-      width: this.selectedKey === item.key ? 1 : 0,
-      color: this.selectedKey === item.key ? $r('app.color.gnx_accent') : Color.Transparent
-    })
-    .scale({
-      x: this.pressedKey === item.key ? 0.96 : (this.hoveredKey === item.key ? 1.02 : 1),
-      y: this.pressedKey === item.key ? 0.96 : (this.hoveredKey === item.key ? 1.02 : 1)
-    })
-    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .alignItems(HorizontalAlign.Center)
-    .onHover((isHover: boolean) => {
-      if (isHover) {
-        this.hoveredKey = item.key;
-      } else if (this.hoveredKey === item.key) {
-        this.hoveredKey = '';
-      }
-    })
-    .onTouch((ev: TouchEvent) => {
-      if (ev.type === TouchType.Down) {
-        this.pressedKey = item.key;
-      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-        if (this.pressedKey === item.key) {
-          this.pressedKey = '';
-        }
-      }
-    })
     .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
@@ -1407,69 +1481,18 @@ export struct FilesPage {
   @Builder
   workspaceListRow(item: WorkspaceItem) {
     Column() {
-      Row({ space: 10 }) {
-        SymbolGlyph(this.kindIcon(item.kind))
-          .fontSize(20)
-          .fontColor([this.kindColor(item.kind)])
-        Text(item.name)
-          .fontSize(14)
-          .fontWeight(this.selectedKey === item.key ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor($r('app.color.gnx_text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-
-        Text(this.statusBadgeText(item))
-          .fontSize(12)
-          .fontColor(this.statusBadgeColor(item))
-          .width(72)
-          .textAlign(TextAlign.End)
-
-        Text(item.isFolder ? (item.childCount + ' 项') : this.sizeLabel(item.size))
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-          .width(72)
-          .textAlign(TextAlign.End)
-
-        Text(item.isFolder ? '—' : this.shortTime(item.updatedAt))
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-          .width(92)
-          .textAlign(TextAlign.End)
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .borderRadius(8)
-      .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg')
-        : (this.hoveredKey === item.key ? $r('app.color.gnx_sidebar_bg') : Color.Transparent))
-      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-
-      Divider()
-        .height(0.5)
-        .color($r('app.color.gnx_separator'))
+      FinderRowView({
+        name: item.name,
+        iconRes: this.kindIcon(item.kind),
+        iconCol: this.kindColor(item.kind),
+        statusText: this.statusBadgeText(item),
+        statusCol: this.statusBadgeColor(item),
+        metaText: item.isFolder ? (item.childCount + ' 项') : this.sizeLabel(item.size),
+        timeText: item.isFolder ? '—' : this.shortTime(item.updatedAt),
+        selected: this.selectedKey === item.key
+      })
     }
     .width('100%')
-    .scale({
-      x: this.pressedKey === item.key ? 0.99 : 1,
-      y: this.pressedKey === item.key ? 0.99 : 1
-    })
-    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .onHover((isHover: boolean) => {
-      if (isHover) {
-        this.hoveredKey = item.key;
-      } else if (this.hoveredKey === item.key) {
-        this.hoveredKey = '';
-      }
-    })
-    .onTouch((ev: TouchEvent) => {
-      if (ev.type === TouchType.Down) {
-        this.pressedKey = item.key;
-      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-        if (this.pressedKey === item.key) {
-          this.pressedKey = '';
-        }
-      }
-    })
     .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
@@ -1507,14 +1530,6 @@ export struct FilesPage {
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
         .opacity(this.currentDir !== '' ? 1 : 0.45)
-        .scale({
-          x: this.hoveredToolbarId === 'back' && this.currentDir !== '' ? 1.05 : 1,
-          y: this.hoveredToolbarId === 'back' && this.currentDir !== '' ? 1.05 : 1
-        })
-        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-        .onHover((isHover: boolean) => {
-          this.hoveredToolbarId = isHover ? 'back' : (this.hoveredToolbarId === 'back' ? '' : this.hoveredToolbarId);
-        })
         .onClick(() => {
           if (this.currentDir !== '') {
             this.navigateUp();
@@ -1568,7 +1583,6 @@ export struct FilesPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(6)
           .backgroundColor(this.viewMode === 'grid' ? $r('app.color.gnx_surface') : Color.Transparent)
-          .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
           .onClick(() => {
             this.viewMode = 'grid';
           })
@@ -1583,7 +1597,6 @@ export struct FilesPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(6)
           .backgroundColor(this.viewMode === 'list' ? $r('app.color.gnx_surface') : Color.Transparent)
-          .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
           .onClick(() => {
             this.viewMode = 'list';
           })
@@ -1603,59 +1616,32 @@ export struct FilesPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .scale({
-          x: this.hoveredToolbarId === 'plus' ? 1.05 : 1,
-          y: this.hoveredToolbarId === 'plus' ? 1.05 : 1
-        })
-        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-        .onHover((isHover: boolean) => {
-          this.hoveredToolbarId = isHover ? 'plus' : (this.hoveredToolbarId === 'plus' ? '' : this.hoveredToolbarId);
-        })
         .bindMenu(this.addActionsMenu())
 
         Row() {
           SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-            .fontSize(16)
-            .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
             .rotate({ angle: this.syncBusy ? 360 : 0 })
             .animation(this.syncBusy ? { duration: 900, iterations: -1, curve: Curve.Linear } : { duration: 0 })
+            .fontSize(16)
+            .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
         }
         .width(30)
         .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .scale({
-          x: this.hoveredToolbarId === 'sync' ? 1.05 : 1,
-          y: this.hoveredToolbarId === 'sync' ? 1.05 : 1
-        })
-        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-        .onHover((isHover: boolean) => {
-          this.hoveredToolbarId = isHover ? 'sync' : (this.hoveredToolbarId === 'sync' ? '' : this.hoveredToolbarId);
-        })
         .onClick(() => this.runSyncNow())
 
         Row() {
           SymbolGlyph(this.showSettings ? $r('sys.symbol.gearshape_fill') : $r('sys.symbol.gearshape'))
             .fontSize(16)
             .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
-            .rotate({ angle: this.showSettings ? 45 : 0 })
-            .animation({ duration: GNX_ANIM_SIDEBAR_MS, curve: Curve.Smooth })
         }
         .width(30)
         .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .scale({
-          x: this.hoveredToolbarId === 'settings' ? 1.05 : 1,
-          y: this.hoveredToolbarId === 'settings' ? 1.05 : 1
-        })
-        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-        .onHover((isHover: boolean) => {
-          this.hoveredToolbarId = isHover ? 'settings'
-            : (this.hoveredToolbarId === 'settings' ? '' : this.hoveredToolbarId);
-        })
         .onClick(() => {
           this.showSettings = !this.showSettings;
         })

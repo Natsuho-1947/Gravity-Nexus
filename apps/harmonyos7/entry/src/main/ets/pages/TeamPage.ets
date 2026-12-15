@@ -11,6 +11,61 @@ import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 import { DownloadResult, FileMeta, StorageClient, StorageClientChunked } from '../net/StorageClient';
 
 @Component
+struct ContactRowView {
+  name: string = '';
+  title: string = '';
+  @Prop selected: boolean = false;
+  onSelect: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+
+  build() {
+    Row({ space: 10 }) {
+      Stack() {
+        Circle({ width: 32, height: 32 })
+          .fill(this.selected ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+        Text(this.name.substring(0, 1))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.selected ? Color.White : $r('app.color.gnx_text_secondary'))
+      }
+      .width(32)
+      .height(32)
+      Column({ space: 2 }) {
+        Text(this.name)
+          .fontSize(13)
+          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor($r('app.color.gnx_text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.title !== '') {
+          Text(this.title)
+            .fontSize(10)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+            .maxLines(1)
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .translate({ y: this.hovered ? -1 : 0 })
+    .shadow(this.hovered
+      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+      : { radius: 0, color: Color.Transparent, offsetY: 0 })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .width('100%')
+    .height(48)
+    .padding({ left: 12, right: 12 })
+    .borderRadius(10)
+    .backgroundColor(this.selected ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+    .onClick(() => this.onSelect())
+  }
+}
+
+@Component
 export struct TeamPage {
   @StorageLink('gnx_file_clipboard') @Watch('onGlobalClipboardChange') fileClipboardRaw: string = '';
   @State contacts: Contact[] = [];
@@ -25,9 +80,6 @@ export struct TeamPage {
   @State chatNotice: string = '';
   @State chatNoticeError: boolean = false;
   @State activeBubbleMenuIdx: number = -1;
-  @State hoveredContactId: string = '';
-  @State pressedContactId: string = '';
-  @State pressedSend: boolean = false;
   private lastBubbleTapIdx: number = -1;
   private lastBubbleTapTime: number = 0;
   // 模块级静态历史：TeamPage 因条件渲染重建时聊天记录不丢（内存级保留）
@@ -350,62 +402,14 @@ export struct TeamPage {
 
   @Builder
   contactRow(c: Contact) {
-    Row({ space: 10 }) {
-      Stack() {
-        Circle({ width: 32, height: 32 })
-          .fill(this.selectedId === c.id ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
-        Text(c.name.substring(0, 1))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.selectedId === c.id ? Color.White : $r('app.color.gnx_text_secondary'))
-      }
-      .width(32)
-      .height(32)
-      Column({ space: 2 }) {
-        Text(c.name)
-          .fontSize(13)
-          .fontWeight(this.selectedId === c.id ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor($r('app.color.gnx_text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (c.title !== '') {
-          Text(c.title)
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-            .maxLines(1)
-        }
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height(48)
-    .padding({ left: 12, right: 12 })
-    .borderRadius(10)
-    .backgroundColor(this.selectedId === c.id ? $r('app.color.gnx_nav_active_bg')
-      : (this.hoveredContactId === c.id ? $r('app.color.gnx_surface') : Color.Transparent))
-    .scale({
-      x: this.pressedContactId === c.id ? 0.98 : 1,
-      y: this.pressedContactId === c.id ? 0.98 : 1
-    })
-    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .onHover((isHover: boolean) => {
-      if (isHover) {
-        this.hoveredContactId = c.id;
-      } else if (this.hoveredContactId === c.id) {
-        this.hoveredContactId = '';
+    ContactRowView({
+      name: c.name,
+      title: c.title,
+      selected: this.selectedId === c.id,
+      onSelect: (): void => {
+        this.openChat(c.id);
       }
     })
-    .onTouch((ev: TouchEvent) => {
-      if (ev.type === TouchType.Down) {
-        this.pressedContactId = c.id;
-      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-        if (this.pressedContactId === c.id) {
-          this.pressedContactId = '';
-        }
-      }
-    })
-    .onClick(() => this.openChat(c.id))
   }
 
   @Builder
@@ -774,18 +778,6 @@ export struct TeamPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(17)
           .backgroundColor($r('app.color.gnx_accent'))
-          .scale({
-            x: this.pressedSend ? 0.92 : 1,
-            y: this.pressedSend ? 0.92 : 1
-          })
-          .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-          .onTouch((ev: TouchEvent) => {
-            if (ev.type === TouchType.Down) {
-              this.pressedSend = true;
-            } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-              this.pressedSend = false;
-            }
-          })
           .onClick(() => this.sendMessage())
         }
         .width('100%')
@@ -861,8 +853,7 @@ export struct TeamPage {
       }
       .width(264)
       .height('100%')
-      .backgroundColor($r('app.color.gnx_sidebar_bg'))
-      .backdropBlur(30)
+      .backgroundColor($r('app.color.gnx_sidebar_solid'))
 
       Divider()
         .vertical(true)
