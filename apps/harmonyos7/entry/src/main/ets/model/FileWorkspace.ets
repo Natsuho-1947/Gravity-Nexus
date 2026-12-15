@@ -6,20 +6,76 @@ import { FileMeta } from '../net/StorageClient';
 import { FileConflictRecord, FileOutboxOp, FileSyncBaseline } from './FolderSync';
 import { LocalFileEntry, normalizeRelPath } from './SyncFolderFs';
 
+export const FILE_CLIPBOARD_KEY: string = 'gnx_file_clipboard';
+
 export class FileClipboardItem {
   relPath: string = '';
   name: string = '';
   fileId: string = '';
   isRemoteOnly: boolean = false;
   size: number = 0;
+  sha256: string = '';
+  kind: string = 'other';
 
-  constructor(relPath: string, name: string, fileId: string, isRemoteOnly: boolean, size: number) {
+  constructor(relPath: string, name: string, fileId: string, isRemoteOnly: boolean, size: number,
+    sha256: string = '', kind: string = '') {
     this.relPath = relPath;
     this.name = name;
     this.fileId = fileId;
     this.isRemoteOnly = isRemoteOnly;
     this.size = size;
+    this.sha256 = sha256;
+    this.kind = kind !== '' ? kind : detectFileKind(name);
   }
+}
+
+export class FileClipboardStore {
+  static set(item: FileClipboardItem | null): void {
+    const encoded: string = item === null ? '' : JSON.stringify(item);
+    AppStorage.setOrCreate<string>(FILE_CLIPBOARD_KEY, encoded);
+  }
+
+  static clear(): void {
+    AppStorage.setOrCreate<string>(FILE_CLIPBOARD_KEY, '');
+  }
+
+  static load(): FileClipboardItem | null {
+    const raw: string | undefined = AppStorage.get<string>(FILE_CLIPBOARD_KEY);
+    if (raw === undefined || raw === '') {
+      return null;
+    }
+    try {
+      const parsed: FileClipboardItem = JSON.parse(raw) as FileClipboardItem;
+      if (parsed === null || parsed.name === undefined || parsed.name === '') {
+        return null;
+      }
+      return new FileClipboardItem(
+        parsed.relPath !== undefined ? parsed.relPath : '',
+        parsed.name,
+        parsed.fileId !== undefined ? parsed.fileId : '',
+        parsed.isRemoteOnly === true,
+        parsed.size !== undefined ? parsed.size : 0,
+        parsed.sha256 !== undefined ? parsed.sha256 : '',
+        parsed.kind !== undefined ? parsed.kind : ''
+      );
+    } catch (_e) {
+      return null;
+    }
+  }
+}
+
+export function formatFileSize(size: number): string {
+  if (size < 1024) {
+    return size + ' B';
+  }
+  if (size < 1024 * 1024) {
+    return (size / 1024).toFixed(1) + ' KB';
+  }
+  return (size / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+export function shortSha256(sha: string): string {
+  return sha === '' ? '—' : sha.substring(0, 10) + '…' + sha.substring(sha.length - 4);
 }
 
 export class BreadcrumbSegment {

@@ -16,7 +16,8 @@ import { conflictCopyRelPath, folderDisplayNameFromUri, LocalFileEntry, normaliz
 import { FILE_CONFLICTS_KEY, FILE_OUTBOX_KEY, FILE_SYNC_STATE_KEY, FileBaselineStore, FileConflictRecord,
   FileConflictStore, FileOutboxOp, FileOutboxStore, FolderSyncConfig, FolderSyncConfigStore, FolderSyncEngine,
   FolderSyncSummary, LocalWorkspaceSnapshot, SYNC_FOLDER_CONFIG_KEY } from '../../../main/ets/model/FolderSync';
-import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, detectFileKind,
+import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, detectFileKind, FILE_CLIPBOARD_KEY,
+  FileClipboardItem, FileClipboardStore, formatFileSize, shortSha256,
   WorkspaceItem } from '../../../main/ets/model/FileWorkspace';
 
 function textBytes(text: string): Uint8Array {
@@ -699,6 +700,36 @@ export default function folderSyncTest(): void {
       SyncFolderFsHook.impl = null;
       StorageTransportHook.impl = null;
       Sha256Hook.impl = null;
+    });
+
+    it('globalFileClipboardRoundTripsAcrossModules', 0, () => {
+      FileClipboardStore.clear();
+      expect(FileClipboardStore.load()).assertEqual(null);
+
+      const clip: FileClipboardItem = new FileClipboardItem(
+        'docs/design.pdf',
+        'design.pdf',
+        'rf-clip-1',
+        false,
+        2048,
+        'abcdef0123456789fedcba',
+        'pdf'
+      );
+      FileClipboardStore.set(clip);
+      const raw: string | undefined = AppStorage.get<string>(FILE_CLIPBOARD_KEY);
+      expect(raw !== undefined && raw.length > 0).assertTrue();
+
+      const loaded: FileClipboardItem | null = FileClipboardStore.load();
+      expect(loaded !== null).assertTrue();
+      expect(loaded!.name).assertEqual('design.pdf');
+      expect(loaded!.fileId).assertEqual('rf-clip-1');
+      expect(loaded!.kind).assertEqual('pdf');
+      expect(loaded!.sha256).assertEqual('abcdef0123456789fedcba');
+      expect(formatFileSize(loaded!.size)).assertEqual('2.0 KB');
+      expect(shortSha256(loaded!.sha256)).assertEqual('abcdef0123…dcba');
+
+      FileClipboardStore.clear();
+      expect(FileClipboardStore.load()).assertEqual(null);
     });
   });
 }
