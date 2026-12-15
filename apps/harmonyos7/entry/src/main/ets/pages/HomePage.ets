@@ -2,7 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
-import { GNX_ANIM_FAST_MS, slideDownTransition } from '../components/Motion';
+import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
@@ -472,82 +472,78 @@ export struct HomePage {
   @Builder
   overdueCard() {
     if (this.overdueProjects.length > 0) {
-      Column() {
-        GlassCard() {
-          Column({ space: 12 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(22)
-                .fontColor([$r('app.color.gnx_error')])
-              Text('超时项')
-                .fontSize(17)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
-                .layoutWeight(1)
-              Text(this.overdueProjects.length + ' 个超时')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_error'))
-            }
-            .width('100%')
-
-            ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
-              Row({ space: 0 }) {
-                this.sideTag(p)
-                Row({ space: 10 }) {
-                  Circle({ width: 10, height: 10 })
-                    .fill(p.color)
-                  Text(p.name)
-                    .fontSize(15)
-                    .fontColor($r('app.color.gnx_text_primary'))
-                    .layoutWeight(1)
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
-                    .fontSize(12)
-                    .fontColor($r('app.color.gnx_error'))
-                }
-                .layoutWeight(1)
-                .padding({ left: 12, right: 12 })
-                .alignItems(VerticalAlign.Center)
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 46 })
-              .padding({ left: 0, right: 12 })
-              .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
-              .scale({
-                x: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1,
-                y: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1
-              })
-              .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-              .onTouch((ev: TouchEvent) => {
-                if (ev.type === TouchType.Down) {
-                  this.pressedTile = 'overdue-' + p.id;
-                } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-                  if (this.pressedTile === ('overdue-' + p.id)) {
-                    this.pressedTile = '';
-                  }
-                }
-              })
-              .onClick(() => {
-                // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
-                this.onOpenTab(isSchedule(p) ? 14 : 3);
-              })
-            }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
-            if (this.overdueProjects.length > 4) {
-              Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
-                .width('100%')
-                .textAlign(TextAlign.Center)
-            }
+      GlassCard() {
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(22)
+              .fontColor([$r('app.color.gnx_error')])
+            Text('超时项')
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .layoutWeight(1)
+            Text(this.overdueProjects.length + ' 个超时')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_error'))
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
+
+          ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
+            Row({ space: 0 }) {
+              this.sideTag(p)
+              Row({ space: 10 }) {
+                Circle({ width: 10, height: 10 })
+                  .fill(p.color)
+                Text(p.name)
+                  .fontSize(15)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_error'))
+              }
+              .layoutWeight(1)
+              .padding({ left: 12, right: 12 })
+              .alignItems(VerticalAlign.Center)
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 46 })
+            .padding({ left: 0, right: 12 })
+            .borderRadius(10)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .scale({
+              x: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1,
+              y: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1
+            })
+            .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+            .onTouch((ev: TouchEvent) => {
+              if (ev.type === TouchType.Down) {
+                this.pressedTile = 'overdue-' + p.id;
+              } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                if (this.pressedTile === ('overdue-' + p.id)) {
+                  this.pressedTile = '';
+                }
+              }
+            })
+            .onClick(() => {
+              // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
+              this.onOpenTab(isSchedule(p) ? 14 : 3);
+            })
+          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
+          if (this.overdueProjects.length > 4) {
+            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_text_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          }
         }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
-      .width('100%')
-      .transition(slideDownTransition())
     }
   }
 
@@ -565,7 +561,6 @@ export struct HomePage {
           .fontSize(11)
           .fontColor($r('app.color.gnx_text_tertiary'))
           .width('100%')
-          .transition(slideDownTransition())
       }
 
       this.scheduleCard()

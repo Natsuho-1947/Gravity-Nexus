@@ -18,7 +18,7 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
-import { GNX_ANIM_FAST_MS, pageEnterTransition } from '../components/Motion';
+import { GNX_ANIM_FAST_MS, GNX_ANIM_PAGE_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
 
 class SearchResult {
   label: string = '';
@@ -41,6 +41,7 @@ struct Index {
   @State sidebarExpanded: boolean = true;
   @State hoveredTab: number = -1;
   @State pressedTab: number = -1;
+  @State tabMaskOpacity: number = 0;
   @State searchQuery: string = '';
   @State searchProjects: Project[] = [];
   @State searchContacts: Contact[] = [];
@@ -110,11 +111,28 @@ struct Index {
     return out.slice(0, 6);
   }
 
+  private switchTab(tab: number): void {
+    if (this.currentTab === tab) {
+      return;
+    }
+    this.currentTab = tab;
+    this.tabMaskOpacity = 0.55;
+    this.getUIContext().animateTo({ duration: GNX_ANIM_PAGE_MS, curve: Curve.EaseOut }, () => {
+      this.tabMaskOpacity = 0;
+    });
+  }
+
+  private toggleSidebar(expand: boolean): void {
+    this.getUIContext().animateTo({ duration: GNX_ANIM_SIDEBAR_MS, curve: Curve.Smooth }, () => {
+      this.sidebarExpanded = expand;
+    });
+  }
+
   private openResult(r: SearchResult): void {
     if (r.kind === '联系人') {
       AppStorage.setOrCreate<string>('gnx_pending_contact', r.contactId);
     }
-    this.currentTab = r.tab;
+    this.switchTab(r.tab);
     this.searchQuery = '';
   }
 
@@ -124,11 +142,6 @@ struct Index {
       SymbolGlyph(this.currentTab === index ? iconActive : iconNormal)
         .fontSize(20)
         .fontColor([this.currentTab === index ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
-        .scale({
-          x: this.currentTab === index ? 1.06 : 1,
-          y: this.currentTab === index ? 1.06 : 1
-        })
-        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.Smooth })
       if (this.sidebarExpanded) {
         Text(label)
           .fontSize(14)
@@ -164,7 +177,7 @@ struct Index {
       }
     })
     .onClick(() => {
-      this.currentTab = index;
+      this.switchTab(index);
     })
   }
 
@@ -269,7 +282,7 @@ struct Index {
       .backgroundColor($r('app.color.gnx_nav_active_bg'))
       .margin({ top: 10 })
       .onClick(() => {
-        this.sidebarExpanded = true;
+        this.toggleSidebar(true);
       })
     }
   }
@@ -396,132 +409,88 @@ struct Index {
           .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
           .padding({ left: 16, right: 16, top: 12, bottom: 16 })
           .onClick(() => {
-            this.sidebarExpanded = !this.sidebarExpanded;
+            this.toggleSidebar(!this.sidebarExpanded);
           })
         }
         .width(this.sidebarExpanded ? 208 : 64)
         .height('100%')
         .backgroundColor($r('app.color.gnx_sidebar_bg'))
         .backdropBlur(30)
-        .animation({ duration: 250, curve: Curve.Smooth })
 
         Divider()
           .vertical(true)
           .height('100%')
           .color($r('app.color.gnx_separator'))
 
-        if (this.currentTab === 12) {
-          Column() {
-            FilesPage()
-          }
-          .layoutWeight(1)
-          .height('100%')
-          .transition(pageEnterTransition())
-        } else {
-          Scroll() {
+        Stack() {
+          if (this.currentTab === 12) {
             Column() {
-              if (this.currentTab === 0) {
-                Column() {
+              FilesPage()
+            }
+            .width('100%')
+            .height('100%')
+          } else {
+            Scroll() {
+              Column() {
+                if (this.currentTab === 0) {
                   HomePage({
                     onOpenTab: (tab: number): void => {
-                      this.currentTab = tab;
+                      this.switchTab(tab);
                     }
                   })
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 1) {
-                Column() {
+                } else if (this.currentTab === 1) {
                   AgentPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 2) {
-                Column() {
+                } else if (this.currentTab === 2) {
                   CalendarPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 3) {
-                Column() {
+                } else if (this.currentTab === 3) {
                   ProjectsPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 14) {
-                Column() {
+                } else if (this.currentTab === 14) {
                   // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
                   // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
                   SchedulePage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 4) {
-                Column() {
+                } else if (this.currentTab === 4) {
                   NotesPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 5) {
-                Column() {
+                } else if (this.currentTab === 5) {
                   ScheduledTasksPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 6) {
-                Column() {
-                  TeamPage()
-                }
-                .width('100%')
-                .height('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 7) {
-                Column() {
+                } else if (this.currentTab === 6) {
+                  Column() {
+                    TeamPage()
+                  }
+                  .width('100%')
+                  .height('100%')
+                } else if (this.currentTab === 7) {
                   GroupsPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 8) {
-                Column() {
+                } else if (this.currentTab === 8) {
                   ModelsPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 9) {
-                Column() {
+                } else if (this.currentTab === 9) {
                   OpenClawPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 10) {
-                Column() {
+                } else if (this.currentTab === 10) {
                   SkillsPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else if (this.currentTab === 11) {
-                Column() {
+                } else if (this.currentTab === 11) {
                   TerminalPage()
-                }
-                .width('100%')
-                .transition(pageEnterTransition())
-              } else {
-                Column() {
+                } else {
                   ActivityPage()
                 }
-                .width('100%')
-                .transition(pageEnterTransition())
               }
+              .width('100%')
+              .constraintSize({ minHeight: '100%' })
+              .alignItems(HorizontalAlign.Center)
             }
             .width('100%')
-            .constraintSize({ minHeight: '100%' })
-            .alignItems(HorizontalAlign.Center)
+            .height('100%')
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
           }
-          .layoutWeight(1)
-          .height('100%')
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
+
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor($r('app.color.gnx_background'))
+            .opacity(this.tabMaskOpacity)
+            .hitTestBehavior(HitTestMode.None)
         }
+        .layoutWeight(1)
+        .height('100%')
       }
       .width('100%')
       .height('100%')

@@ -1,35 +1,9 @@
 /**
- * GNX 统一 macOS 风格动效预设（150–220ms EaseOut / Smooth）：
- * - 克制、轻盈、无过度弹跳，不抢正文阅读注意力；
- * - 页签/视图切换采用非对称过渡（入场淡入微移，退场立即卸载），避免 Column 内双页并存跳动。
+ * GNX 统一轻量交互动效常量：
+ * - 稳定性优先：不使用会与 backdropBlur 离屏合成冲突的容器级 TransitionEffect(OPACITY)；
+ * - 页签切换使用 Index 顶层同色轻遮罩 120ms 淡出 + 即时挂载；
+ * - 侧栏收起、悬停缩放、按压微缩、同步旋转使用独立轻量参数。
  */
-export const GNX_ANIM_FAST_MS: number = 150;
-export const GNX_ANIM_BASE_MS: number = 190;
-export const GNX_ANIM_PANEL_MS: number = 210;
-
-export function pageEnterTransition(): TransitionEffect {
-  return TransitionEffect.asymmetric(
-    TransitionEffect.OPACITY
-      .combine(TransitionEffect.translate({ y: 6 }))
-      .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.Smooth }),
-    TransitionEffect.IDENTITY
-  );
-}
-
-export function slideDownTransition(): TransitionEffect {
-  return TransitionEffect.OPACITY
-    .combine(TransitionEffect.translate({ y: -8 }))
-    .animation({ duration: GNX_ANIM_PANEL_MS, curve: Curve.Smooth });
-}
-
-export function slideUpTransition(): TransitionEffect {
-  return TransitionEffect.OPACITY
-    .combine(TransitionEffect.translate({ y: 8 }))
-    .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.Smooth });
-}
-
-export function popInTransition(): TransitionEffect {
-  return TransitionEffect.OPACITY
-    .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
-    .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.EaseOut });
-}
+export const GNX_ANIM_FAST_MS: number = 120;
+export const GNX_ANIM_PAGE_MS: number = 120;
+export const GNX_ANIM_SIDEBAR_MS: number = 180;

@@ -1,8 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { GlassCard } from '../components/GlassCard';
-import { GNX_ANIM_BASE_MS, GNX_ANIM_FAST_MS, pageEnterTransition, popInTransition,
-  slideDownTransition } from '../components/Motion';
+import { GNX_ANIM_FAST_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
@@ -1250,68 +1249,64 @@ export struct FilesPage {
   @Builder
   conflictsPanel() {
     if (this.syncConflicts.length > 0 && this.showConflicts) {
-      Column() {
-        GlassCard() {
-          Column({ space: 8 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(16)
-                .fontColor([$r('app.color.gnx_error')])
-              Text('待裁决同步冲突 (' + this.syncConflicts.length + ')')
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_error'))
-                .layoutWeight(1)
-              this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
-                this.showConflicts = false;
-              })
-            }
-            .width('100%')
-
-            ForEach(this.syncConflicts, (c: FileConflictRecord) => {
-              Column({ space: 6 }) {
-                Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                Row({ space: 6 }) {
-                  if (c.kind === 'both_modified') {
-                    this.chip('保留副本并拉取远端', $r('app.color.gnx_accent'),
-                      () => this.resolveSyncConflict(c, 'save_copy'))
-                    this.chip('本地覆盖远端', $r('app.color.gnx_text_secondary'),
-                      () => this.resolveSyncConflict(c, 'keep_local'))
-                    this.chip('远端覆盖本地', $r('app.color.gnx_text_tertiary'),
-                      () => this.resolveSyncConflict(c, 'use_remote'))
-                  } else if (c.kind === 'remote_deleted') {
-                    this.chip('重新上传本地', $r('app.color.gnx_accent'),
-                      () => this.resolveSyncConflict(c, 'keep_local'))
-                    this.chip('删除本地副本', $r('app.color.gnx_error'),
-                      () => this.resolveSyncConflict(c, 'drop_local'))
-                  } else {
-                    this.chip('拉回远端新版', $r('app.color.gnx_accent'),
-                      () => this.resolveSyncConflict(c, 'use_remote'))
-                    this.chip('保留本地删除并清远端', $r('app.color.gnx_error'),
-                      () => this.resolveSyncConflict(c, 'delete_remote'))
-                  }
-                }
-                .width('100%')
-              }
-              .width('100%')
-              .padding(8)
-              .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
-              .alignItems(HorizontalAlign.Start)
-            }, (c: FileConflictRecord) => c.id + '-' + c.kind + '-' + c.remoteRev)
+      GlassCard() {
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(16)
+              .fontColor([$r('app.color.gnx_error')])
+            Text('待裁决同步冲突 (' + this.syncConflicts.length + ')')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_error'))
+              .layoutWeight(1)
+            this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
+              this.showConflicts = false;
+            })
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
+
+          ForEach(this.syncConflicts, (c: FileConflictRecord) => {
+            Column({ space: 6 }) {
+              Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Row({ space: 6 }) {
+                if (c.kind === 'both_modified') {
+                  this.chip('保留副本并拉取远端', $r('app.color.gnx_accent'),
+                    () => this.resolveSyncConflict(c, 'save_copy'))
+                  this.chip('本地覆盖远端', $r('app.color.gnx_text_secondary'),
+                    () => this.resolveSyncConflict(c, 'keep_local'))
+                  this.chip('远端覆盖本地', $r('app.color.gnx_text_tertiary'),
+                    () => this.resolveSyncConflict(c, 'use_remote'))
+                } else if (c.kind === 'remote_deleted') {
+                  this.chip('重新上传本地', $r('app.color.gnx_accent'),
+                    () => this.resolveSyncConflict(c, 'keep_local'))
+                  this.chip('删除本地副本', $r('app.color.gnx_error'),
+                    () => this.resolveSyncConflict(c, 'drop_local'))
+                } else {
+                  this.chip('拉回远端新版', $r('app.color.gnx_accent'),
+                    () => this.resolveSyncConflict(c, 'use_remote'))
+                  this.chip('保留本地删除并清远端', $r('app.color.gnx_error'),
+                    () => this.resolveSyncConflict(c, 'delete_remote'))
+                }
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(8)
+            .borderRadius(8)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .alignItems(HorizontalAlign.Start)
+          }, (c: FileConflictRecord) => c.id + '-' + c.kind + '-' + c.remoteRev)
         }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
-      .width('100%')
-      .transition(slideDownTransition())
     }
   }
 
@@ -1341,7 +1336,6 @@ export struct FilesPage {
           .borderRadius(9)
           .backgroundColor($r('app.color.gnx_surface'))
           .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
-          .transition(popInTransition())
         }
       }
       .width(64)
@@ -1646,7 +1640,7 @@ export struct FilesPage {
             .fontSize(16)
             .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
             .rotate({ angle: this.showSettings ? 45 : 0 })
-            .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.Smooth })
+            .animation({ duration: GNX_ANIM_SIDEBAR_MS, curve: Curve.Smooth })
         }
         .width(30)
         .height(30)
@@ -1737,7 +1731,6 @@ export struct FilesPage {
           .fontSize(12)
           .fontColor(this.messageIsError ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
           .width('100%')
-          .transition(slideDownTransition())
       }
 
       if (this.clipboard !== null) {
@@ -1762,7 +1755,6 @@ export struct FilesPage {
         .borderRadius(10)
         .backgroundColor($r('app.color.gnx_glass_surface'))
         .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
-        .transition(slideDownTransition())
       }
 
       if (this.creatingFolder) {
@@ -1793,71 +1785,62 @@ export struct FilesPage {
         .borderRadius(10)
         .backgroundColor($r('app.color.gnx_glass_surface'))
         .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
-        .transition(slideDownTransition())
       }
 
       if (this.showSettings) {
-        Column() {
-          this.settingsPanel()
-        }
-        .width('100%')
-        .transition(slideDownTransition())
+        this.settingsPanel()
       }
 
       this.conflictsPanel()
 
       if (this.versionsForId !== '') {
-        Column() {
-          GlassCard() {
-            Column({ space: 6 }) {
-              Row({ space: 8 }) {
-                Text('历史版本 · ' + this.versionsForName)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                  .layoutWeight(1)
-                this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
-                  this.versionsForId = '';
-                  this.versions = [];
-                })
-              }
-              .width('100%')
-
-              if (this.versions.length === 0) {
-                Text('暂无历史版本（首次覆盖更新后才会产生）')
-                  .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
-                  .width('100%')
-              } else {
-                ForEach(this.versions, (v: VersionMeta) => {
-                  Row({ space: 8 }) {
-                    Text('v' + v.rev)
-                      .fontSize(11)
-                      .fontColor($r('app.color.gnx_text_primary'))
-                      .width(32)
-                    Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
-                      .fontSize(11)
-                      .fontColor($r('app.color.gnx_text_tertiary'))
-                      .layoutWeight(1)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    this.chip('下载', $r('app.color.gnx_accent'),
-                      () => this.downloadVersion(this.versionsForId, this.versionsForName, v.rev))
-                  }
-                  .width('100%')
-                  .constraintSize({ minHeight: 28 })
-                  .padding({ left: 8, right: 6 })
-                  .borderRadius(8)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                }, (v: VersionMeta) => this.versionsForId + '-' + v.rev + '-' + v.sha256)
-              }
+        GlassCard() {
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              Text('历史版本 · ' + this.versionsForName)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .layoutWeight(1)
+              this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
+                this.versionsForId = '';
+                this.versions = [];
+              })
             }
             .width('100%')
-            .alignItems(HorizontalAlign.Start)
+
+            if (this.versions.length === 0) {
+              Text('暂无历史版本（首次覆盖更新后才会产生）')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .width('100%')
+            } else {
+              ForEach(this.versions, (v: VersionMeta) => {
+                Row({ space: 8 }) {
+                  Text('v' + v.rev)
+                    .fontSize(11)
+                    .fontColor($r('app.color.gnx_text_primary'))
+                    .width(32)
+                  Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
+                    .fontSize(11)
+                    .fontColor($r('app.color.gnx_text_tertiary'))
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  this.chip('下载', $r('app.color.gnx_accent'),
+                    () => this.downloadVersion(this.versionsForId, this.versionsForName, v.rev))
+                }
+                .width('100%')
+                .constraintSize({ minHeight: 28 })
+                .padding({ left: 8, right: 6 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              }, (v: VersionMeta) => this.versionsForId + '-' + v.rev + '-' + v.sha256)
+            }
           }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
         }
-        .width('100%')
-        .transition(slideDownTransition())
       }
 
       // 统一 Finder 窗口画布：自适应占满窗口剩余高度 + 底部固定单行详情栏
@@ -1881,7 +1864,6 @@ export struct FilesPage {
               .width('100%')
               .padding({ top: 48, bottom: 48 })
               .alignItems(HorizontalAlign.Center)
-              .transition(pageEnterTransition())
               .onMouse((ev: MouseEvent) => {
                 if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
                   this.showBlankMenu = true;
@@ -1904,7 +1886,6 @@ export struct FilesPage {
                   '-' + item.childCount + '-' + item.unsyncedCount + '-' + item.conflictCount)
               }
               .width('100%')
-              .transition(pageEnterTransition())
             } else {
               Column({ space: 0 }) {
                 ForEach(this.workspaceItems, (item: WorkspaceItem) => {
@@ -1913,7 +1894,6 @@ export struct FilesPage {
                   item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key))
               }
               .width('100%')
-              .transition(pageEnterTransition())
             }
           }
           .width('100%')
@@ -2000,7 +1980,6 @@ export struct FilesPage {
             }
             .layoutWeight(1)
             .alignItems(VerticalAlign.Center)
-            .transition(pageEnterTransition())
           } else {
             Row({ space: 10 }) {
               Text(this.bottomTotal + ' 项 · 已同步 ' + this.bottomSynced + ' · 未同步 ' + this.bottomUnsynced +
@@ -2017,7 +1996,6 @@ export struct FilesPage {
             }
             .layoutWeight(1)
             .alignItems(VerticalAlign.Center)
-            .transition(pageEnterTransition())
           }
         }
         .width('100%')

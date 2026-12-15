@@ -1,7 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
-import { GNX_ANIM_BASE_MS, GNX_ANIM_FAST_MS, pageEnterTransition, popInTransition,
-  slideDownTransition, slideUpTransition } from '../components/Motion';
+import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { Contact, ContactStore } from '../model/Contact';
 import { ChatMsg, ChatStore, ChatThread } from '../model/ChatStore';
 import { FileClipboardItem, FileClipboardStore, formatFileSize, shortSha256 } from '../model/FileWorkspace';
@@ -552,7 +551,6 @@ export struct TeamPage {
               .borderRadius(10)
               .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
               .flexShrink(0)
-              .transition(popInTransition())
               .onClick(() => this.openAttachment(m, idx))
             } else if (m.fileId !== '') {
               Text('下载')
@@ -563,7 +561,6 @@ export struct TeamPage {
                 .borderRadius(10)
                 .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
                 .flexShrink(0)
-                .transition(popInTransition())
                 .onClick(() => this.downloadAttachment(m, idx, false))
             }
           }
@@ -623,12 +620,6 @@ export struct TeamPage {
     }
     .width('100%')
     .justifyContent(m.fromMe ? FlexAlign.End : FlexAlign.Start)
-    .transition(TransitionEffect.asymmetric(
-      TransitionEffect.OPACITY
-        .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
-        .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.EaseOut }),
-      TransitionEffect.IDENTITY
-    ))
   }
 
   @Builder
@@ -656,7 +647,6 @@ export struct TeamPage {
       }
       .width(300)
       .margin({ top: 48 })
-      .transition(pageEnterTransition())
     } else {
       Column() {
         Row({ space: 10 }) {
@@ -743,7 +733,6 @@ export struct TeamPage {
           .margin({ top: 8 })
           .borderRadius(10)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .transition(slideUpTransition())
         }
 
         Row({ space: 8 }) {
@@ -772,7 +761,6 @@ export struct TeamPage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(17)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .transition(popInTransition())
             .onClick(() => this.pasteAndSendFile())
           }
 
@@ -811,7 +799,6 @@ export struct TeamPage {
       .backdropBlur(8)
       .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
       .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
-      .transition(pageEnterTransition())
     }
   }
 
@@ -850,11 +837,7 @@ export struct TeamPage {
         Scroll() {
           Column({ space: 4 }) {
             if (this.showAdd) {
-              Column() {
-                this.addForm()
-              }
-              .width('100%')
-              .transition(slideDownTransition())
+              this.addForm()
             }
             ForEach(this.contacts, (c: Contact) => {
               this.contactRow(c)
