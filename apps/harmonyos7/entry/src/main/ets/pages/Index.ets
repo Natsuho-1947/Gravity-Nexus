@@ -383,54 +383,60 @@ struct Index {
           .height('100%')
           .color($r('app.color.gnx_separator'))
 
-        Scroll() {
+        if (this.currentTab === 12) {
           Column() {
-            if (this.currentTab === 0) {
-              HomePage({
-                onOpenTab: (tab: number): void => {
-                  this.currentTab = tab;
-                }
-              })
-            } else if (this.currentTab === 1) {
-              AgentPage()
-            } else if (this.currentTab === 2) {
-              CalendarPage()
-            } else if (this.currentTab === 3) {
-              ProjectsPage()
-            } else if (this.currentTab === 14) {
-              // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
-              // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
-              SchedulePage()
-            } else if (this.currentTab === 4) {
-              NotesPage()
-            } else if (this.currentTab === 5) {
-              ScheduledTasksPage()
-            } else if (this.currentTab === 6) {
-              TeamPage()
-            } else if (this.currentTab === 7) {
-              GroupsPage()
-            } else if (this.currentTab === 8) {
-              ModelsPage()
-            } else if (this.currentTab === 9) {
-              OpenClawPage()
-            } else if (this.currentTab === 10) {
-              SkillsPage()
-            } else if (this.currentTab === 11) {
-              TerminalPage()
-            } else if (this.currentTab === 13) {
-              ActivityPage()
-            } else {
-              FilesPage()
-            }
+            FilesPage()
           }
-          .width('100%')
-          .constraintSize({ minHeight: '100%' })
-          .alignItems(HorizontalAlign.Center)
+          .layoutWeight(1)
+          .height('100%')
+        } else {
+          Scroll() {
+            Column() {
+              if (this.currentTab === 0) {
+                HomePage({
+                  onOpenTab: (tab: number): void => {
+                    this.currentTab = tab;
+                  }
+                })
+              } else if (this.currentTab === 1) {
+                AgentPage()
+              } else if (this.currentTab === 2) {
+                CalendarPage()
+              } else if (this.currentTab === 3) {
+                ProjectsPage()
+              } else if (this.currentTab === 14) {
+                // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+                // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+                SchedulePage()
+              } else if (this.currentTab === 4) {
+                NotesPage()
+              } else if (this.currentTab === 5) {
+                ScheduledTasksPage()
+              } else if (this.currentTab === 6) {
+                TeamPage()
+              } else if (this.currentTab === 7) {
+                GroupsPage()
+              } else if (this.currentTab === 8) {
+                ModelsPage()
+              } else if (this.currentTab === 9) {
+                OpenClawPage()
+              } else if (this.currentTab === 10) {
+                SkillsPage()
+              } else if (this.currentTab === 11) {
+                TerminalPage()
+              } else {
+                ActivityPage()
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .alignItems(HorizontalAlign.Center)
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
-        .layoutWeight(1)
-        .height('100%')
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
       }
       .width('100%')
       .height('100%')

@@ -125,6 +125,24 @@ export function folderDisplayNameFromUri(rootOrUri: string): string {
   return base !== '' ? base : '外部目录';
 }
 
+export function resolveSyncFileTarget(rootDir: string, relPath: string): string {
+  const norm: string = normalizeRelPath(relPath);
+  const trimmed: string = rootDir.trim();
+  const cleanBase: string = trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+  if (cleanBase === '' || norm === '') {
+    return '';
+  }
+  if (cleanBase.indexOf('file://') === 0) {
+    const parts: string[] = norm.split('/');
+    const encoded: string[] = [];
+    for (const part of parts) {
+      encoded.push(encodeURIComponent(part));
+    }
+    return cleanBase + '/' + encoded.join('/');
+  }
+  return cleanBase + '/' + norm;
+}
+
 export async function tryPersistFolderUri(uri: string): Promise<boolean> {
   if (uri.indexOf('file://') !== 0) {
     return false;

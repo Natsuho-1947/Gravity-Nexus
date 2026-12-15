@@ -6,13 +6,15 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
-import { FileStream } from '../../../main/ets/net/FilePickerBridge';
+import { FilePickerBridge, FilePickerHook, FileStream } from '../../../main/ets/net/FilePickerBridge';
 import { FileMeta, StorageClient, StorageResponse, StorageTransport,
   StorageTransportHook } from '../../../main/ets/net/StorageClient';
 import { Sha256Hook, sha256Hex } from '../../../main/ets/util/Sha256';
 import { ReliableStore } from '../../../main/ets/model/ReliableStore';
 import { conflictCopyRelPath, folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath,
-  resolveSyncRootPath, SyncFolderFs, SyncFolderFsHook, uniqueCopyRelPath } from '../../../main/ets/model/SyncFolderFs';
+  resolveSyncFileTarget, resolveSyncRootPath, SyncFolderFs, SyncFolderFsHook,
+  uniqueCopyRelPath } from '../../../main/ets/model/SyncFolderFs';
+import { FileOpener, FileOpenerHook, FileOpenResult, mimeTypeForFileName } from '../../../main/ets/model/FileOpener';
 import { FILE_CONFLICTS_KEY, FILE_OUTBOX_KEY, FILE_SYNC_STATE_KEY, FileBaselineStore, FileConflictRecord,
   FileConflictStore, FileOutboxOp, FileOutboxStore, FolderSyncConfig, FolderSyncConfigStore, FolderSyncEngine,
   FolderSyncSummary, LocalWorkspaceSnapshot, SYNC_FOLDER_CONFIG_KEY } from '../../../main/ets/model/FolderSync';
@@ -730,6 +732,39 @@ export default function folderSyncTest(): void {
 
       FileClipboardStore.clear();
       expect(FileClipboardStore.load()).assertEqual(null);
+    });
+
+    it('fileOpenerMimeResolutionAndSaveAsHook', 0, async () => {
+      expect(mimeTypeForFileName('hello.txt')).assertEqual('text/plain');
+      expect(mimeTypeForFileName('cover.PNG')).assertEqual('image/png');
+      expect(mimeTypeForFileName('spec.pdf')).assertEqual('application/pdf');
+      expect(mimeTypeForFileName('unknown.bin')).assertEqual('');
+
+      expect(resolveSyncFileTarget('file://docs/storage/Users/current/Documents/GNX Files', 'sub dir/hello.txt'))
+        .assertEqual('file://docs/storage/Users/current/Documents/GNX Files/sub%20dir/hello.txt');
+      expect(resolveSyncFileTarget('/data/app/gnx-sync', 'docs/note.md'))
+        .assertEqual('/data/app/gnx-sync/docs/note.md');
+
+      let capturedMime: string = '';
+      let capturedUri: string = '';
+      FileOpenerHook.impl = async (uri: string, _name: string, mime: string): Promise<FileOpenResult> => {
+        capturedUri = uri;
+        capturedMime = mime;
+        return new FileOpenResult(true, 'hook', uri, 'ok');
+      };
+      const openRes: FileOpenResult = await FileOpener.openPathOrUri(undefined,
+        'file://docs/storage/Users/current/Documents/hello.txt', 'hello.txt');
+      expect(openRes.ok).assertTrue();
+      expect(capturedMime).assertEqual('text/plain');
+      expect(capturedUri).assertEqual('file://docs/storage/Users/current/Documents/hello.txt');
+      FileOpenerHook.impl = null;
+
+      FilePickerHook.saveAsImpl = async (_ctx, name: string, bytes: Uint8Array): Promise<string | null> => {
+        return 'file://docs/Downloads/' + name + '#' + bytes.length;
+      };
+      const savedUri: string | null = await FilePickerBridge.saveAs(undefined, 'hello.txt', textBytes('12345'));
+      expect(savedUri).assertEqual('file://docs/Downloads/hello.txt#5');
+      FilePickerHook.saveAsImpl = null;
     });
   });
 }

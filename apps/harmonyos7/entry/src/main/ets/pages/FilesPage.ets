@@ -6,8 +6,9 @@ import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/S
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 import { FileBaselineStore, FileConflictRecord, FileConflictStore, FileOutboxOp, FileOutboxStore,
   FileSyncBaseline, FolderSyncConfig, FolderSyncEngine, FolderSyncSummary } from '../model/FolderSync';
-import { folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath,
+import { folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath, resolveSyncFileTarget,
   tryPersistFolderUri } from '../model/SyncFolderFs';
+import { FileOpener, FileOpenResult } from '../model/FileOpener';
 import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, FileClipboardItem,
   FileClipboardStore, WorkspaceItem } from '../model/FileWorkspace';
 
@@ -69,6 +70,8 @@ export struct FilesPage {
   @State versions: VersionMeta[] = [];
   @State conflictFileName: string = '';
   @State conflictBaseRev: number = 0;
+  private lastTapKey: string = '';
+  private lastTapTime: number = 0;
 
   aboutToAppear(): void {
     this.syncConfig = FolderSyncEngine.ensureConfig(this.ctx());
@@ -163,7 +166,66 @@ export struct FilesPage {
     this.selectedKey = '';
     this.activeMenuKey = '';
     this.detailItem = null;
+    this.lastTapKey = '';
+    this.lastTapTime = 0;
     this.recomputeWorkspaceView();
+  }
+
+  private handleItemTap(item: WorkspaceItem): void {
+    const now: number = Date.now();
+    const isDoubleTap: boolean = this.lastTapKey === item.key && (now - this.lastTapTime) < 350;
+    this.lastTapKey = item.key;
+    this.lastTapTime = now;
+    this.selectedKey = item.key;
+    this.detailItem = item;
+    if (isDoubleTap) {
+      this.lastTapKey = '';
+      this.lastTapTime = 0;
+      if (item.isFolder) {
+        this.enterDir(item.relPath);
+      } else {
+        this.openWorkspaceFile(item);
+      }
+    }
+  }
+
+  private openWorkspaceFile(item: WorkspaceItem): void {
+    if (item.syncStatus !== 'remote_only') {
+      const target: string = resolveSyncFileTarget(this.syncConfig.rootDir, item.relPath);
+      if (target === '') {
+        this.showMessage('暂无可用本地路径，请先配置同步目录', true);
+        return;
+      }
+      FileOpener.openPathOrUri(this.ctx(), target, item.name).then((res: FileOpenResult) => {
+        if (!res.ok) {
+          this.showMessage(res.message, false);
+        } else if (this.messageIsError) {
+          this.message = '';
+          this.messageIsError = false;
+        }
+      });
+      return;
+    }
+    if (item.fileId === '') {
+      this.showMessage('无可用打开方式：仅云端记录缺少 fileId', true);
+      return;
+    }
+    this.showMessage('正在下载并打开「' + item.name + '」…', false);
+    StorageClient.download(item.fileId).then((out: DownloadResult) => {
+      FilePickerBridge.saveBytes(this.ctx(), item.name, out.bytes).then((savedPath: string) => {
+        FileOpener.openPathOrUri(this.ctx(), savedPath, item.name).then((res: FileOpenResult) => {
+          if (!res.ok) {
+            this.showMessage(res.message, false);
+          } else {
+            this.showMessage('已打开：' + item.name, false);
+          }
+        });
+      }).catch((err: Error) => {
+        this.showMessage('保存临时预览文件失败：' + err.message, true);
+      });
+    }).catch((err: Error) => {
+      this.showMessage('下载打开失败：' + err.message, true);
+    });
   }
 
   private navigateUp(): void {
@@ -1003,6 +1065,11 @@ export struct FilesPage {
             this.openCreateFolder(item.relPath);
           })
       } else {
+        MenuItem({ content: '打开' })
+          .onClick(() => {
+            this.activeMenuKey = '';
+            this.openWorkspaceFile(item);
+          })
         if (item.fileId !== '') {
           MenuItem({ content: '下载' })
             .onClick(() => {
@@ -1289,14 +1356,7 @@ export struct FilesPage {
       color: this.selectedKey === item.key ? $r('app.color.gnx_accent') : Color.Transparent
     })
     .alignItems(HorizontalAlign.Center)
-    .onClick(() => {
-      if (item.isFolder && this.selectedKey === item.key) {
-        this.enterDir(item.relPath);
-      } else {
-        this.selectedKey = item.key;
-        this.detailItem = item;
-      }
-    })
+    .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
         this.selectedKey = item.key;
@@ -1361,14 +1421,7 @@ export struct FilesPage {
         .color($r('app.color.gnx_separator'))
     }
     .width('100%')
-    .onClick(() => {
-      if (item.isFolder && this.selectedKey === item.key) {
-        this.enterDir(item.relPath);
-      } else {
-        this.selectedKey = item.key;
-        this.detailItem = item;
-      }
-    })
+    .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
         this.selectedKey = item.key;
@@ -1699,66 +1752,72 @@ export struct FilesPage {
         }
       }
 
-      // 统一 Finder 窗口画布：主图标/列表工作区 + 底部单行详情栏
+      // 统一 Finder 窗口画布：自适应占满窗口剩余高度 + 底部固定单行详情栏
       Column({ space: 0 }) {
-        Column() {
-          if (this.loading) {
-            Text('正在加载工作区…')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-              .margin({ top: 48, bottom: 48 })
-          } else if (this.workspaceItems.length === 0) {
-            Column({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.folder'))
-                .fontSize(36)
-                .fontColor([$r('app.color.gnx_text_tertiary')])
-              Text(this.searchQuery !== '' || this.statusFilter !== 'all' ? '没有匹配的条目' : '空文件夹')
-                .fontSize(13)
-                .fontColor($r('app.color.gnx_text_secondary'))
-            }
-            .width('100%')
-            .padding({ top: 48, bottom: 48 })
-            .alignItems(HorizontalAlign.Center)
-            .onMouse((ev: MouseEvent) => {
-              if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+        Scroll() {
+          Column() {
+            if (this.loading) {
+              Text('正在加载工作区…')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .margin({ top: 48, bottom: 48 })
+            } else if (this.workspaceItems.length === 0) {
+              Column({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.folder'))
+                  .fontSize(36)
+                  .fontColor([$r('app.color.gnx_text_tertiary')])
+                Text(this.searchQuery !== '' || this.statusFilter !== 'all' ? '没有匹配的条目' : '空文件夹')
+                  .fontSize(13)
+                  .fontColor($r('app.color.gnx_text_secondary'))
+              }
+              .width('100%')
+              .padding({ top: 48, bottom: 48 })
+              .alignItems(HorizontalAlign.Center)
+              .onMouse((ev: MouseEvent) => {
+                if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+                  this.showBlankMenu = true;
+                }
+              })
+              .gesture(LongPressGesture({ repeat: false }).onAction(() => {
                 this.showBlankMenu = true;
+              }))
+              .bindContextMenu(this.showBlankMenu, this.blankWorkspaceMenu(), {
+                onDisappear: () => {
+                  this.showBlankMenu = false;
+                }
+              })
+            } else if (this.viewMode === 'grid') {
+              Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Start }) {
+                ForEach(this.workspaceItems, (item: WorkspaceItem) => {
+                  this.workspaceIconTile(item)
+                }, (item: WorkspaceItem) => item.key + '-' + item.syncStatus + '-' + item.rev + '-' +
+                  item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key) +
+                  '-' + item.childCount + '-' + item.unsyncedCount + '-' + item.conflictCount)
               }
-            })
-            .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-              this.showBlankMenu = true;
-            }))
-            .bindContextMenu(this.showBlankMenu, this.blankWorkspaceMenu(), {
-              onDisappear: () => {
-                this.showBlankMenu = false;
+              .width('100%')
+            } else {
+              Column({ space: 0 }) {
+                ForEach(this.workspaceItems, (item: WorkspaceItem) => {
+                  this.workspaceListRow(item)
+                }, (item: WorkspaceItem) => item.key + '-' + item.syncStatus + '-' + item.rev + '-' +
+                  item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key))
               }
-            })
-          } else if (this.viewMode === 'grid') {
-            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Start }) {
-              ForEach(this.workspaceItems, (item: WorkspaceItem) => {
-                this.workspaceIconTile(item)
-              }, (item: WorkspaceItem) => item.key + '-' + item.syncStatus + '-' + item.rev + '-' +
-                item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key) +
-                '-' + item.childCount + '-' + item.unsyncedCount + '-' + item.conflictCount)
+              .width('100%')
             }
-            .width('100%')
-          } else {
-            Column({ space: 0 }) {
-              ForEach(this.workspaceItems, (item: WorkspaceItem) => {
-                this.workspaceListRow(item)
-              }, (item: WorkspaceItem) => item.key + '-' + item.syncStatus + '-' + item.rev + '-' +
-                item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key))
-            }
-            .width('100%')
           }
+          .width('100%')
+          .constraintSize({ minHeight: '100%' })
+          .padding(14)
+          .onClick(() => {
+            // 点击空白区域取消选中并收起选中摘要（条目自身点击会被消费）
+            this.selectedKey = '';
+            this.detailItem = null;
+          })
         }
+        .layoutWeight(1)
         .width('100%')
-        .constraintSize({ minHeight: 260 })
-        .padding(14)
-        .onClick(() => {
-          // 点击空白区域取消选中并收起选中摘要（条目自身点击会被消费）
-          this.selectedKey = '';
-          this.detailItem = null;
-        })
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
 
         Divider()
           .height(0.5)
@@ -1858,11 +1917,13 @@ export struct FilesPage {
         })
       }
       .width('100%')
+      .layoutWeight(1)
       .borderRadius(12)
       .backgroundColor($r('app.color.gnx_glass_surface'))
       .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
     }
     .width('100%')
+    .height('100%')
     .alignItems(HorizontalAlign.Center)
     .padding({ left: 20, right: 20, bottom: 20 })
   }

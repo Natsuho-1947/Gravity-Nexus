@@ -3,7 +3,8 @@ import { GlassCard } from '../components/GlassCard';
 import { Contact, ContactStore } from '../model/Contact';
 import { FileClipboardItem, FileClipboardStore, formatFileSize, shortSha256 } from '../model/FileWorkspace';
 import { FolderSyncConfig, FolderSyncEngine } from '../model/FolderSync';
-import { getSyncFolderFs } from '../model/SyncFolderFs';
+import { getSyncFolderFs, resolveSyncFileTarget } from '../model/SyncFolderFs';
+import { FileOpener, FileOpenResult } from '../model/FileOpener';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 import { DownloadResult, FileMeta, StorageClient, StorageClientChunked } from '../net/StorageClient';
 
@@ -16,6 +17,8 @@ class ChatMsg {
   fileId: string = '';
   fileSha256: string = '';
   fileSynced: boolean = false;
+  fileRelPath: string = '';
+  savedPath: string = '';
 
   constructor(fromMe: boolean, text: string) {
     this.fromMe = fromMe;
@@ -23,7 +26,8 @@ class ChatMsg {
   }
 
   static file(fromMe: boolean, fileName: string, fileSize: number, fileKind: string,
-    fileId: string, fileSha256: string, fileSynced: boolean, caption: string = ''): ChatMsg {
+    fileId: string, fileSha256: string, fileSynced: boolean, caption: string = '',
+    fileRelPath: string = '', savedPath: string = ''): ChatMsg {
     const m: ChatMsg = new ChatMsg(fromMe, caption);
     m.fileName = fileName;
     m.fileSize = fileSize;
@@ -31,6 +35,8 @@ class ChatMsg {
     m.fileId = fileId;
     m.fileSha256 = fileSha256;
     m.fileSynced = fileSynced;
+    m.fileRelPath = fileRelPath;
+    m.savedPath = savedPath;
     return m;
   }
 }
@@ -49,6 +55,9 @@ export struct TeamPage {
   @State sendingFile: boolean = false;
   @State chatNotice: string = '';
   @State chatNoticeError: boolean = false;
+  @State activeBubbleMenuIdx: number = -1;
+  private lastBubbleTapIdx: number = -1;
+  private lastBubbleTapTime: number = 0;
   // 模块级静态历史：TeamPage 因条件渲染重建时聊天记录不丢（内存级保留）
   private static chatCache: Map<string, ChatMsg[]> = new Map();
 
@@ -127,7 +136,8 @@ export struct TeamPage {
         clip.fileId,
         clip.sha256,
         true,
-        caption
+        caption,
+        clip.relPath
       ));
       this.inputText = '';
       FileClipboardStore.clear();
@@ -142,8 +152,10 @@ export struct TeamPage {
     const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(this.ctx());
     if (cfg.rootDir === '' || clip.relPath === '') {
       this.sendingFile = false;
-      this.appendMsg(ChatMsg.file(true, clip.name, clip.size, clip.kind, '', clip.sha256, false, caption));
+      this.appendMsg(ChatMsg.file(true, clip.name, clip.size, clip.kind, '', clip.sha256, false, caption, clip.relPath));
       this.inputText = '';
+      FileClipboardStore.clear();
+      this.pendingClip = null;
       this.setNotice('已发送本地文件摘要（尚未配置云端同步目录）：' + clip.name, false);
       return;
     }
@@ -152,18 +164,8 @@ export struct TeamPage {
       StorageClientChunked.uploadStream(stream, 512 * 1024, '', -1).then((meta: FileMeta) => {
         stream.close();
         this.sendingFile = false;
-        const upgraded: FileClipboardItem = new FileClipboardItem(
-          clip.relPath,
-          clip.name,
-          meta.id,
-          false,
-          meta.size,
-          meta.sha256,
-          clip.kind
-        );
-        FileClipboardStore.set(upgraded);
-        this.pendingClip = upgraded;
-        this.appendMsg(ChatMsg.file(true, clip.name, meta.size, clip.kind, meta.id, meta.sha256, true, caption));
+        this.appendMsg(ChatMsg.file(true, clip.name, meta.size, clip.kind, meta.id, meta.sha256, true, caption,
+          clip.relPath));
         this.inputText = '';
         FileClipboardStore.clear();
         this.pendingClip = null;
@@ -171,36 +173,138 @@ export struct TeamPage {
       }).catch((err: Error) => {
         stream.close();
         this.sendingFile = false;
-        this.appendMsg(ChatMsg.file(true, clip.name, clip.size, clip.kind, '', clip.sha256, false, caption));
+        this.appendMsg(ChatMsg.file(true, clip.name, clip.size, clip.kind, '', clip.sha256, false, caption,
+          clip.relPath));
         this.inputText = '';
         this.setNotice('云端上传失败（已附带本地信息发送）：' + err.message, true);
       });
     }).catch((err: Error) => {
       this.sendingFile = false;
-      this.appendMsg(ChatMsg.file(true, clip.name, clip.size, clip.kind, '', clip.sha256, false, caption));
+      this.appendMsg(ChatMsg.file(true, clip.name, clip.size, clip.kind, '', clip.sha256, false, caption,
+        clip.relPath));
       this.inputText = '';
       this.setNotice('读取本地文件失败（已附带摘要发送）：' + err.message, true);
     });
   }
 
-  private downloadAttachment(m: ChatMsg): void {
-    if (m.fileId === '') {
+  private updateBubbleSavedPath(contactId: string, idx: number, path: string): void {
+    const list: ChatMsg[] | undefined = TeamPage.chatCache.get(contactId);
+    if (list === undefined || idx < 0 || idx >= list.length) {
+      return;
+    }
+    const old: ChatMsg = list[idx];
+    const updated: ChatMsg = ChatMsg.file(
+      old.fromMe,
+      old.fileName,
+      old.fileSize,
+      old.fileKind,
+      old.fileId,
+      old.fileSha256,
+      old.fileSynced,
+      old.text,
+      old.fileRelPath,
+      path
+    );
+    const next: ChatMsg[] = [];
+    for (let i = 0; i < list.length; i++) {
+      next.push(i === idx ? updated : list[i]);
+    }
+    TeamPage.chatCache.set(contactId, next);
+    if (this.selectedId === contactId) {
+      this.messages = next;
+    }
+  }
+
+  private async fetchAttachmentBytes(m: ChatMsg): Promise<Uint8Array> {
+    if (m.fileId !== '') {
+      const out: DownloadResult = await StorageClient.download(m.fileId);
+      if (m.fileSha256 !== '' && out.sha256 !== '' && out.sha256 !== m.fileSha256) {
+        throw new Error('服务端哈希与附件记录不一致');
+      }
+      return out.bytes;
+    }
+    if (m.fileRelPath !== '') {
+      const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(this.ctx());
+      if (cfg.rootDir !== '') {
+        return await getSyncFolderFs().readBytes(cfg.rootDir, m.fileRelPath);
+      }
+    }
+    throw new Error('该附件暂无云端 fileId 或可用本地副本');
+  }
+
+  private downloadAttachment(m: ChatMsg, idx: number, openAfterSave: boolean): void {
+    const contactId: string = this.selectedId;
+    if (m.fileId === '' && m.fileRelPath === '') {
       this.setNotice('该附件暂无云端 fileId，请先在文件库同步后重发', true);
       return;
     }
     this.setNotice('正在下载并校验「' + m.fileName + '」…', false);
-    StorageClient.download(m.fileId).then((out: DownloadResult) => {
-      if (m.fileSha256 !== '' && out.sha256 !== '' && out.sha256 !== m.fileSha256) {
-        this.setNotice('校验失败：服务端哈希与附件记录不一致', true);
-        return;
-      }
-      FilePickerBridge.saveBytes(this.ctx(), m.fileName, out.bytes).then((path: string) => {
-        this.setNotice('已下载并校验 SHA-256：' + path, false);
+    this.fetchAttachmentBytes(m).then((bytes: Uint8Array) => {
+      FilePickerBridge.saveBytes(this.ctx(), m.fileName, bytes).then((path: string) => {
+        this.updateBubbleSavedPath(contactId, idx, path);
+        if (openAfterSave) {
+          FileOpener.openPathOrUri(this.ctx(), path, m.fileName).then((res: FileOpenResult) => {
+            if (!res.ok) {
+              this.setNotice(res.message, false);
+            } else {
+              this.setNotice('已保存并打开：' + m.fileName, false);
+            }
+          });
+        } else {
+          this.setNotice('已保存并校验 SHA-256：' + path, false);
+        }
       }).catch((err: Error) => {
         this.setNotice('保存文件失败：' + err.message, true);
       });
     }).catch((err: Error) => {
       this.setNotice('下载附件失败：' + err.message, true);
+    });
+  }
+
+  private openAttachment(m: ChatMsg, idx: number): void {
+    if (m.savedPath !== '') {
+      FileOpener.openPathOrUri(this.ctx(), m.savedPath, m.fileName).then((res: FileOpenResult) => {
+        if (!res.ok) {
+          this.setNotice(res.message, false);
+        } else {
+          this.setNotice('已打开：' + m.fileName, false);
+        }
+      });
+      return;
+    }
+    if (m.fileId !== '') {
+      this.downloadAttachment(m, idx, true);
+      return;
+    }
+    if (m.fileRelPath !== '') {
+      const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(this.ctx());
+      const localTarget: string = resolveSyncFileTarget(cfg.rootDir, m.fileRelPath);
+      if (localTarget !== '') {
+        FileOpener.openPathOrUri(this.ctx(), localTarget, m.fileName).then((res: FileOpenResult) => {
+          if (!res.ok) {
+            this.setNotice(res.message, false);
+          }
+        });
+        return;
+      }
+    }
+    this.setNotice('暂无可用打开方式：请先同步后下载', true);
+  }
+
+  private saveAttachmentAs(m: ChatMsg): void {
+    this.setNotice('正在准备另存为「' + m.fileName + '」…', false);
+    this.fetchAttachmentBytes(m).then((bytes: Uint8Array) => {
+      FilePickerBridge.saveAs(this.ctx(), m.fileName, bytes).then((savedUri: string | null) => {
+        if (savedUri === null) {
+          this.setNotice('已取消另存为', false);
+        } else {
+          this.setNotice('已另存为：' + savedUri, false);
+        }
+      }).catch((err: Error) => {
+        this.setNotice('另存为失败：' + err.message, true);
+      });
+    }).catch((err: Error) => {
+      this.setNotice('读取附件内容失败：' + err.message, true);
     });
   }
 
@@ -359,19 +463,44 @@ export struct TeamPage {
   }
 
   @Builder
-  chatBubble(m: ChatMsg) {
+  attachmentBubbleMenu(m: ChatMsg, idx: number) {
+    Menu() {
+      MenuItem({ content: '打开' })
+        .onClick(() => {
+          this.activeBubbleMenuIdx = -1;
+          this.openAttachment(m, idx);
+        })
+      MenuItem({ content: '另存为…' })
+        .onClick(() => {
+          this.activeBubbleMenuIdx = -1;
+          this.saveAttachmentAs(m);
+        })
+      if (m.fileId !== '') {
+        MenuItem({ content: '重新下载' })
+          .onClick(() => {
+            this.activeBubbleMenuIdx = -1;
+            this.downloadAttachment(m, idx, false);
+          })
+      }
+    }
+  }
+
+  @Builder
+  chatBubble(m: ChatMsg, idx: number) {
     Row() {
       if (m.fileName !== '') {
         Column({ space: 6 }) {
-          Row({ space: 10 }) {
+          Row({ space: 8 }) {
             SymbolGlyph(this.kindIcon(m.fileKind))
-              .fontSize(24)
+              .fontSize(22)
               .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_accent')])
+              .flexShrink(0)
             Column({ space: 2 }) {
               Text(m.fileName)
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
+                .width('100%')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(formatFileSize(m.fileSize) +
@@ -379,36 +508,84 @@ export struct TeamPage {
                 (m.fileSha256 !== '' ? ' · SHA ' + shortSha256(m.fileSha256) : ''))
                 .fontSize(10)
                 .fontColor(m.fromMe ? '#E8FFFFFF' : $r('app.color.gnx_text_tertiary'))
+                .width('100%')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .layoutWeight(1)
+            .constraintSize({ minWidth: 0 })
             .alignItems(HorizontalAlign.Start)
 
-            if (m.fileId !== '') {
+            if (m.savedPath !== '') {
+              Row({ space: 3 }) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(10)
+                  .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_success')])
+                Text('已保存')
+                  .fontSize(10)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_success'))
+              }
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(10)
+              .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
+              .flexShrink(0)
+              .onClick(() => this.openAttachment(m, idx))
+            } else if (m.fileId !== '') {
               Text('下载')
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_accent'))
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                 .borderRadius(10)
                 .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
-                .onClick(() => this.downloadAttachment(m))
+                .flexShrink(0)
+                .onClick(() => this.downloadAttachment(m, idx, false))
             }
           }
           .width('100%')
+          .alignItems(VerticalAlign.Center)
 
           if (m.text !== '') {
             Text(m.text)
               .fontSize(12)
               .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
               .width('100%')
+              .maxLines(6)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
         }
         .padding({ left: 12, right: 12, top: 9, bottom: 9 })
         .borderRadius(12)
+        .clip(true)
         .constraintSize({ maxWidth: '86%' })
         .backgroundColor(m.fromMe ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+        .onClick(() => {
+          const now: number = Date.now();
+          const isDoubleTap: boolean = this.lastBubbleTapIdx === idx && (now - this.lastBubbleTapTime) < 350;
+          this.lastBubbleTapIdx = idx;
+          this.lastBubbleTapTime = now;
+          if (isDoubleTap) {
+            this.lastBubbleTapIdx = -1;
+            this.lastBubbleTapTime = 0;
+            this.openAttachment(m, idx);
+          }
+        })
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+            this.activeBubbleMenuIdx = idx;
+          }
+        })
+        .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+          this.activeBubbleMenuIdx = idx;
+        }))
+        .bindContextMenu(this.activeBubbleMenuIdx === idx, this.attachmentBubbleMenu(m, idx), {
+          onDisappear: () => {
+            if (this.activeBubbleMenuIdx === idx) {
+              this.activeBubbleMenuIdx = -1;
+            }
+          }
+        })
       } else {
         Text(m.text)
           .fontSize(12)
@@ -481,9 +658,10 @@ export struct TeamPage {
 
         Scroll() {
           Column({ space: 8 }) {
-            ForEach(this.messages, (m: ChatMsg) => {
-              this.chatBubble(m)
-            }, (m: ChatMsg, idx: number) => idx + '-' + m.text + '-' + m.fileId + '-' + m.fileName)
+            ForEach(this.messages, (m: ChatMsg, idx: number) => {
+              this.chatBubble(m, idx)
+            }, (m: ChatMsg, idx: number) => idx + '-' + m.text + '-' + m.fileId + '-' + m.fileName +
+              '-' + m.savedPath + '-' + (this.activeBubbleMenuIdx === idx))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
