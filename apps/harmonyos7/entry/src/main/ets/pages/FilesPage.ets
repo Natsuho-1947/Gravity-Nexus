@@ -1754,6 +1754,11 @@ export struct FilesPage {
         .width('100%')
         .constraintSize({ minHeight: 260 })
         .padding(14)
+        .onClick(() => {
+          // 点击空白区域取消选中并收起选中摘要（条目自身点击会被消费）
+          this.selectedKey = '';
+          this.detailItem = null;
+        })
 
         Divider()
           .height(0.5)
@@ -1820,13 +1825,6 @@ export struct FilesPage {
                 if (this.detailItem !== null) {
                   this.activeMenuKey = this.detailItem.key;
                 }
-              })
-            Text('✕')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-              .onClick(() => {
-                this.selectedKey = '';
-                this.detailItem = null;
               })
           } else {
             Text(this.bottomTotal + ' 项 · 已同步 ' + this.bottomSynced + ' · 未同步 ' + this.bottomUnsynced +

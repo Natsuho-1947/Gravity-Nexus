@@ -49,7 +49,8 @@ export struct TeamPage {
   @State sendingFile: boolean = false;
   @State chatNotice: string = '';
   @State chatNoticeError: boolean = false;
-  private chatCache: Map<string, ChatMsg[]> = new Map();
+  // 模块级静态历史：TeamPage 因条件渲染重建时聊天记录不丢（内存级保留）
+  private static chatCache: Map<string, ChatMsg[]> = new Map();
 
   aboutToAppear(): void {
     ContactStore.ensureSeeded();
@@ -88,17 +89,17 @@ export struct TeamPage {
     this.selectedId = id;
     this.chatNotice = '';
     this.chatNoticeError = false;
-    let cached: ChatMsg[] | undefined = this.chatCache.get(id);
+    let cached: ChatMsg[] | undefined = TeamPage.chatCache.get(id);
     if (cached === undefined) {
       cached = [new ChatMsg(false, '你好，我是 ' + found.name + '（演示消息，GNX 联邦通讯就绪后互通）')];
-      this.chatCache.set(id, cached);
+      TeamPage.chatCache.set(id, cached);
     }
     this.messages = cached;
   }
 
   private appendMsg(msg: ChatMsg): void {
     const next: ChatMsg[] = this.messages.concat([msg]);
-    this.chatCache.set(this.selectedId, next);
+    TeamPage.chatCache.set(this.selectedId, next);
     this.messages = next;
   }
 
@@ -129,6 +130,8 @@ export struct TeamPage {
         caption
       ));
       this.inputText = '';
+      FileClipboardStore.clear();
+      this.pendingClip = null;
       this.setNotice('已发送文件：' + clip.name, false);
       return;
     }
@@ -162,6 +165,8 @@ export struct TeamPage {
         this.pendingClip = upgraded;
         this.appendMsg(ChatMsg.file(true, clip.name, meta.size, clip.kind, meta.id, meta.sha256, true, caption));
         this.inputText = '';
+        FileClipboardStore.clear();
+        this.pendingClip = null;
         this.setNotice('已上传校验并发送：' + clip.name, false);
       }).catch((err: Error) => {
         stream.close();
@@ -402,7 +407,7 @@ export struct TeamPage {
         }
         .padding({ left: 12, right: 12, top: 9, bottom: 9 })
         .borderRadius(12)
-        .constraintSize({ maxWidth: '76%', minWidth: 220 })
+        .constraintSize({ maxWidth: '86%' })
         .backgroundColor(m.fromMe ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
       } else {
         Text(m.text)
