@@ -972,13 +972,13 @@ export struct FilesPage {
   chip(label: string, color: ResourceColor, onTap: () => void) {
     Row() {
       Text(label)
-        .fontSize(11)
+        .fontSize(12)
         .fontColor(color)
     }
     .padding({ left: 10, right: 10 })
-    .height(26)
+    .height(28)
     .justifyContent(FlexAlign.Center)
-    .borderRadius(13)
+    .borderRadius(14)
     .backgroundColor($r('app.color.gnx_nav_active_bg'))
     .onClick(onTap)
   }
@@ -1144,12 +1144,12 @@ export struct FilesPage {
             .fontColor([$r('app.color.gnx_accent')])
           Column({ space: 2 }) {
             Text('文件库同步设置 · ' + this.syncConfig.folderLabel)
-              .fontSize(13)
+              .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_text_primary'))
               .width('100%')
             Text(this.syncConfig.rootDir === '' ? '未设置目录' : this.syncConfig.rootDir)
-              .fontSize(10)
+              .fontSize(12)
               .fontColor($r('app.color.gnx_text_tertiary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1252,7 +1252,7 @@ export struct FilesPage {
               .fontSize(16)
               .fontColor([$r('app.color.gnx_error')])
             Text('待裁决同步冲突 (' + this.syncConflicts.length + ')')
-              .fontSize(12)
+              .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_error'))
               .layoutWeight(1)
@@ -1265,7 +1265,7 @@ export struct FilesPage {
           ForEach(this.syncConflicts, (c: FileConflictRecord) => {
             Column({ space: 6 }) {
               Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
-                .fontSize(11)
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.gnx_text_primary'))
                 .maxLines(1)
@@ -1312,11 +1312,11 @@ export struct FilesPage {
       Stack({ alignContent: Alignment.BottomEnd }) {
         Column() {
           SymbolGlyph(this.kindIcon(item.kind))
-            .fontSize(42)
+            .fontSize(48)
             .fontColor([this.kindColor(item.kind)])
         }
-        .width(56)
-        .height(48)
+        .width(62)
+        .height(54)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
 
@@ -1326,19 +1326,19 @@ export struct FilesPage {
               .fontSize(11)
               .fontColor([this.badgeColor(item)])
           }
-          .width(17)
-          .height(17)
+          .width(18)
+          .height(18)
           .justifyContent(FlexAlign.Center)
           .borderRadius(9)
           .backgroundColor($r('app.color.gnx_surface'))
           .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
         }
       }
-      .width(58)
-      .height(50)
+      .width(64)
+      .height(56)
 
       Text(item.name)
-        .fontSize(11)
+        .fontSize(13)
         .fontWeight(this.selectedKey === item.key ? FontWeight.Medium : FontWeight.Normal)
         .fontColor($r('app.color.gnx_text_primary'))
         .textAlign(TextAlign.Center)
@@ -1346,8 +1346,8 @@ export struct FilesPage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
     }
-    .width(96)
-    .padding({ left: 6, right: 6, top: 8, bottom: 8 })
+    .width(112)
+    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
     .margin({ right: 8, bottom: 10 })
     .borderRadius(10)
     .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
@@ -1383,10 +1383,10 @@ export struct FilesPage {
     Column() {
       Row({ space: 10 }) {
         SymbolGlyph(this.kindIcon(item.kind))
-          .fontSize(18)
+          .fontSize(20)
           .fontColor([this.kindColor(item.kind)])
         Text(item.name)
-          .fontSize(12)
+          .fontSize(14)
           .fontWeight(this.selectedKey === item.key ? FontWeight.Medium : FontWeight.Normal)
           .fontColor($r('app.color.gnx_text_primary'))
           .maxLines(1)
@@ -1394,25 +1394,25 @@ export struct FilesPage {
           .layoutWeight(1)
 
         Text(this.statusBadgeText(item))
-          .fontSize(10)
+          .fontSize(12)
           .fontColor(this.statusBadgeColor(item))
-          .width(64)
+          .width(72)
           .textAlign(TextAlign.End)
 
         Text(item.isFolder ? (item.childCount + ' 项') : this.sizeLabel(item.size))
-          .fontSize(10)
+          .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
-          .width(64)
+          .width(72)
           .textAlign(TextAlign.End)
 
         Text(item.isFolder ? '—' : this.shortTime(item.updatedAt))
-          .fontSize(10)
+          .fontSize(12)
           .fontColor($r('app.color.gnx_text_tertiary'))
-          .width(82)
+          .width(92)
           .textAlign(TextAlign.End)
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(8)
       .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
 
@@ -1449,11 +1449,11 @@ export struct FilesPage {
       Row({ space: 8 }) {
         Row() {
           SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(14)
+            .fontSize(16)
             .fontColor([this.currentDir !== '' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary')])
         }
-        .width(28)
-        .height(28)
+        .width(30)
+        .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1468,11 +1468,11 @@ export struct FilesPage {
             Row({ space: 4 }) {
               if (index > 0) {
                 Text('›')
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontColor($r('app.color.gnx_text_tertiary'))
               }
               Text(index === 0 ? '文件库' : seg.label)
-                .fontSize(seg.relPath === this.currentDir ? 17 : 13)
+                .fontSize(seg.relPath === this.currentDir ? 20 : 14)
                 .fontWeight(seg.relPath === this.currentDir ? FontWeight.Bold : FontWeight.Normal)
                 .fontColor(seg.relPath === this.currentDir
                   ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_secondary'))
@@ -1484,7 +1484,7 @@ export struct FilesPage {
 
         if (this.syncConflicts.length > 0 || this.syncOutbox.length > 0) {
           Text(this.headerSyncPillText())
-            .fontSize(10)
+            .fontSize(11)
             .fontColor(this.headerSyncPillColor())
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
             .borderRadius(10)
@@ -1502,11 +1502,11 @@ export struct FilesPage {
         Row({ space: 2 }) {
           Row() {
             SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-              .fontSize(13)
+              .fontSize(15)
               .fontColor([this.viewMode === 'grid' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
           }
-          .width(28)
-          .height(24)
+          .width(30)
+          .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(6)
           .backgroundColor(this.viewMode === 'grid' ? $r('app.color.gnx_surface') : Color.Transparent)
@@ -1516,11 +1516,11 @@ export struct FilesPage {
 
           Row() {
             SymbolGlyph($r('sys.symbol.list_bullet'))
-              .fontSize(13)
+              .fontSize(15)
               .fontColor([this.viewMode === 'list' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
           }
-          .width(28)
-          .height(24)
+          .width(30)
+          .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(6)
           .backgroundColor(this.viewMode === 'list' ? $r('app.color.gnx_surface') : Color.Transparent)
@@ -1529,17 +1529,17 @@ export struct FilesPage {
           })
         }
         .padding(2)
-        .height(28)
+        .height(30)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
 
         Row() {
           SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(14)
+            .fontSize(16)
             .fontColor([$r('app.color.gnx_text_primary')])
         }
-        .width(28)
-        .height(28)
+        .width(30)
+        .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1547,11 +1547,11 @@ export struct FilesPage {
 
         Row() {
           SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-            .fontSize(14)
+            .fontSize(16)
             .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
         }
-        .width(28)
-        .height(28)
+        .width(30)
+        .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1559,11 +1559,11 @@ export struct FilesPage {
 
         Row() {
           SymbolGlyph(this.showSettings ? $r('sys.symbol.gearshape_fill') : $r('sys.symbol.gearshape'))
-            .fontSize(14)
+            .fontSize(16)
             .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
         }
-        .width(28)
-        .height(28)
+        .width(30)
+        .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
@@ -1578,7 +1578,7 @@ export struct FilesPage {
       Row({ space: 10 }) {
         Row({ space: 12 }) {
           Text('全部')
-            .fontSize(11)
+            .fontSize(13)
             .fontWeight(this.statusFilter === 'all' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.statusFilter === 'all' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary'))
             .onClick(() => {
@@ -1586,7 +1586,7 @@ export struct FilesPage {
               this.recomputeWorkspaceView();
             })
           Text('已同步')
-            .fontSize(11)
+            .fontSize(13)
             .fontWeight(this.statusFilter === 'synced' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.statusFilter === 'synced' ? $r('app.color.gnx_success') : $r('app.color.gnx_text_tertiary'))
             .onClick(() => {
@@ -1594,7 +1594,7 @@ export struct FilesPage {
               this.recomputeWorkspaceView();
             })
           Text('未同步')
-            .fontSize(11)
+            .fontSize(13)
             .fontWeight(this.statusFilter === 'unsynced' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.statusFilter === 'unsynced' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
             .onClick(() => {
@@ -1602,7 +1602,7 @@ export struct FilesPage {
               this.recomputeWorkspaceView();
             })
           Text('冲突')
-            .fontSize(11)
+            .fontSize(13)
             .fontWeight(this.statusFilter === 'conflict' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.statusFilter === 'conflict' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
             .onClick(() => {
@@ -1614,7 +1614,7 @@ export struct FilesPage {
         Blank()
 
         Text(this.sortLabel() + ' ▾')
-          .fontSize(11)
+          .fontSize(12)
           .fontColor($r('app.color.gnx_text_secondary'))
           .padding({ left: 8, right: 8, top: 4, bottom: 4 })
           .borderRadius(6)
@@ -1622,9 +1622,9 @@ export struct FilesPage {
           .bindMenu(this.sortMenu())
 
         TextInput({ placeholder: '搜索', text: this.searchQuery })
-          .width(136)
-          .height(26)
-          .fontSize(11)
+          .width(152)
+          .height(30)
+          .fontSize(12)
           .fontColor($r('app.color.gnx_text_primary'))
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .borderRadius(8)
@@ -1637,7 +1637,7 @@ export struct FilesPage {
 
       if (this.message !== '') {
         Text(this.message)
-          .fontSize(11)
+          .fontSize(12)
           .fontColor(this.messageIsError ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
           .width('100%')
       }
@@ -1648,7 +1648,7 @@ export struct FilesPage {
             .fontSize(14)
             .fontColor([$r('app.color.gnx_accent')])
           Text('已复制：' + this.clipboard.name)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor($r('app.color.gnx_text_primary'))
             .layoutWeight(1)
             .maxLines(1)
@@ -1676,8 +1676,8 @@ export struct FilesPage {
             text: this.newFolderInput
           })
             .layoutWeight(1)
-            .height(28)
-            .fontSize(11)
+            .height(30)
+            .fontSize(12)
             .fontColor($r('app.color.gnx_text_primary'))
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
             .borderRadius(6)
@@ -1707,7 +1707,7 @@ export struct FilesPage {
           Column({ space: 6 }) {
             Row({ space: 8 }) {
               Text('历史版本 · ' + this.versionsForName)
-                .fontSize(12)
+                .fontSize(13)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('app.color.gnx_text_primary'))
                 .layoutWeight(1)
@@ -1720,18 +1720,18 @@ export struct FilesPage {
 
             if (this.versions.length === 0) {
               Text('暂无历史版本（首次覆盖更新后才会产生）')
-                .fontSize(10)
+                .fontSize(11)
                 .fontColor($r('app.color.gnx_text_tertiary'))
                 .width('100%')
             } else {
               ForEach(this.versions, (v: VersionMeta) => {
                 Row({ space: 8 }) {
                   Text('v' + v.rev)
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontColor($r('app.color.gnx_text_primary'))
                     .width(32)
                   Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontColor($r('app.color.gnx_text_tertiary'))
                     .layoutWeight(1)
                     .maxLines(1)
@@ -1758,16 +1758,16 @@ export struct FilesPage {
           Column() {
             if (this.loading) {
               Text('正在加载工作区…')
-                .fontSize(12)
+                .fontSize(13)
                 .fontColor($r('app.color.gnx_text_tertiary'))
                 .margin({ top: 48, bottom: 48 })
             } else if (this.workspaceItems.length === 0) {
               Column({ space: 8 }) {
                 SymbolGlyph($r('sys.symbol.folder'))
-                  .fontSize(36)
+                  .fontSize(40)
                   .fontColor([$r('app.color.gnx_text_tertiary')])
                 Text(this.searchQuery !== '' || this.statusFilter !== 'all' ? '没有匹配的条目' : '空文件夹')
-                  .fontSize(13)
+                  .fontSize(14)
                   .fontColor($r('app.color.gnx_text_secondary'))
               }
               .width('100%')
@@ -1827,10 +1827,10 @@ export struct FilesPage {
         Row({ space: 10 }) {
           if (this.detailItem !== null) {
             SymbolGlyph(this.kindIcon(this.detailItem.kind))
-              .fontSize(14)
+              .fontSize(16)
               .fontColor([this.kindColor(this.detailItem.kind)])
             Text(this.detailItem.name)
-              .fontSize(11)
+              .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_text_primary'))
               .maxLines(1)
@@ -1844,7 +1844,7 @@ export struct FilesPage {
                 ' · ' + this.statusBadgeText(this.detailItem) +
                 ' · ' + this.shortTime(this.detailItem.updatedAt) +
                 (this.detailItem.sha256 !== '' ? ' · SHA ' + this.shaShort(this.detailItem.sha256) : '')))
-              .fontSize(10)
+              .fontSize(12)
               .fontColor($r('app.color.gnx_text_tertiary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1852,7 +1852,7 @@ export struct FilesPage {
 
             if (this.detailItem.isFolder) {
               Text('打开 ›')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor($r('app.color.gnx_accent'))
                 .onClick(() => {
                   if (this.detailItem !== null) {
@@ -1861,7 +1861,7 @@ export struct FilesPage {
                 })
             } else if (this.detailItem.fileId !== '') {
               Text('下载')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor($r('app.color.gnx_accent'))
                 .onClick(() => {
                   if (this.detailItem !== null) {
@@ -1869,7 +1869,7 @@ export struct FilesPage {
                   }
                 })
               Text('版本')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor($r('app.color.gnx_text_secondary'))
                 .onClick(() => {
                   if (this.detailItem !== null) {
@@ -1878,7 +1878,7 @@ export struct FilesPage {
                 })
             }
             Text('操作')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
               .onClick(() => {
                 if (this.detailItem !== null) {
@@ -1888,13 +1888,13 @@ export struct FilesPage {
           } else {
             Text(this.bottomTotal + ' 项 · 已同步 ' + this.bottomSynced + ' · 未同步 ' + this.bottomUnsynced +
               (this.syncConfig.folderLabel !== '' ? ' · ' + this.syncConfig.folderLabel : ''))
-              .fontSize(10)
+              .fontSize(12)
               .fontColor($r('app.color.gnx_text_tertiary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             Text('刷新')
-              .fontSize(10)
+              .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
               .onClick(() => this.refreshWorkspace(true))
           }

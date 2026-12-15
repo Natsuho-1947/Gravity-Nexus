@@ -493,12 +493,12 @@ export struct TeamPage {
           Column({ space: 6 }) {
           Row({ space: 8 }) {
             SymbolGlyph(this.kindIcon(m.fileKind))
-              .fontSize(22)
+              .fontSize(24)
               .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_accent')])
               .flexShrink(0)
             Column({ space: 2 }) {
               Text(m.fileName)
-                .fontSize(12)
+                .fontSize(13)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
                 .maxLines(1)
@@ -507,7 +507,7 @@ export struct TeamPage {
               Text(formatFileSize(m.fileSize) +
                 (m.fileSynced ? ' · 云端已校验' : ' · 本地副本') +
                 (m.fileSha256 !== '' ? ' · SHA ' + shortSha256(m.fileSha256) : ''))
-                .fontSize(10)
+                .fontSize(11)
                 .fontColor(m.fromMe ? '#E8FFFFFF' : $r('app.color.gnx_text_tertiary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -522,7 +522,7 @@ export struct TeamPage {
                   .fontSize(10)
                   .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_success')])
                 Text('已保存')
-                  .fontSize(10)
+                  .fontSize(11)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_success'))
               }
@@ -533,7 +533,7 @@ export struct TeamPage {
               .onClick(() => this.openAttachment(m, idx))
             } else if (m.fileId !== '') {
               Text('下载')
-                .fontSize(11)
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_accent'))
                 .padding({ left: 10, right: 10, top: 4, bottom: 4 })
@@ -548,7 +548,7 @@ export struct TeamPage {
 
           if (m.text !== '') {
             Text(m.text)
-              .fontSize(12)
+              .fontSize(13)
               .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
               .maxLines(6)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -589,7 +589,7 @@ export struct TeamPage {
         }
       } else {
         Text(m.text)
-          .fontSize(12)
+          .fontSize(13)
           .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
           .padding({ left: 10, right: 10, top: 7, bottom: 7 })
           .borderRadius(12)
@@ -686,7 +686,7 @@ export struct TeamPage {
               .fontSize(15)
               .fontColor([$r('app.color.gnx_accent')])
             Text(this.pendingClip.name + ' · ' + formatFileSize(this.pendingClip.size))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor($r('app.color.gnx_text_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -716,8 +716,8 @@ export struct TeamPage {
 
         Row({ space: 8 }) {
           TextInput({ placeholder: '输入消息…', text: this.inputText })
-            .fontSize(12)
-            .height(34)
+            .fontSize(13)
+            .height(36)
             .padding({ left: 12, right: 12 })
             .fontColor($r('app.color.gnx_text_primary'))
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
