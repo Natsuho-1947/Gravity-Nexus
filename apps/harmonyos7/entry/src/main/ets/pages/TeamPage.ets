@@ -500,7 +500,6 @@ export struct TeamPage {
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
-                .width('100%')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(formatFileSize(m.fileSize) +
@@ -508,11 +507,10 @@ export struct TeamPage {
                 (m.fileSha256 !== '' ? ' · SHA ' + shortSha256(m.fileSha256) : ''))
                 .fontSize(10)
                 .fontColor(m.fromMe ? '#E8FFFFFF' : $r('app.color.gnx_text_tertiary'))
-                .width('100%')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
-            .layoutWeight(1)
+            .flexShrink(1)
             .constraintSize({ minWidth: 0 })
             .alignItems(HorizontalAlign.Start)
 
@@ -543,22 +541,21 @@ export struct TeamPage {
                 .onClick(() => this.downloadAttachment(m, idx, false))
             }
           }
-          .width('100%')
           .alignItems(VerticalAlign.Center)
 
           if (m.text !== '') {
             Text(m.text)
               .fontSize(12)
               .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
-              .width('100%')
               .maxLines(6)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
         }
+        .alignItems(HorizontalAlign.Start)
         .padding({ left: 12, right: 12, top: 9, bottom: 9 })
         .borderRadius(12)
         .clip(true)
-        .constraintSize({ maxWidth: '86%' })
+        .constraintSize({ maxWidth: '86%', minWidth: 0 })
         .backgroundColor(m.fromMe ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
         .onClick(() => {
           const now: number = Date.now();
