@@ -569,7 +569,7 @@ export default function folderSyncTest(): void {
 
       const crumbs: BreadcrumbSegment[] = breadcrumbsOf('docs/2026/specs');
       expect(crumbs.length).assertEqual(4);
-      expect(crumbs[0].label).assertEqual('根目录');
+      expect(crumbs[0].label).assertEqual('文件库');
       expect(crumbs[1].relPath).assertEqual('docs');
       expect(crumbs[3].relPath).assertEqual('docs/2026/specs');
 
