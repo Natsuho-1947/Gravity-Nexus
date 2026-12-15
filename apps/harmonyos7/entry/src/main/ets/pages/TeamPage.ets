@@ -1,45 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { Contact, ContactStore } from '../model/Contact';
+import { ChatMsg, ChatStore, ChatThread } from '../model/ChatStore';
 import { FileClipboardItem, FileClipboardStore, formatFileSize, shortSha256 } from '../model/FileWorkspace';
 import { FolderSyncConfig, FolderSyncEngine } from '../model/FolderSync';
 import { getSyncFolderFs, resolveSyncFileTarget } from '../model/SyncFolderFs';
 import { FileOpener, FileOpenResult } from '../model/FileOpener';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
 import { DownloadResult, FileMeta, StorageClient, StorageClientChunked } from '../net/StorageClient';
-
-class ChatMsg {
-  fromMe: boolean = false;
-  text: string = '';
-  fileName: string = '';
-  fileSize: number = 0;
-  fileKind: string = '';
-  fileId: string = '';
-  fileSha256: string = '';
-  fileSynced: boolean = false;
-  fileRelPath: string = '';
-  savedPath: string = '';
-
-  constructor(fromMe: boolean, text: string) {
-    this.fromMe = fromMe;
-    this.text = text;
-  }
-
-  static file(fromMe: boolean, fileName: string, fileSize: number, fileKind: string,
-    fileId: string, fileSha256: string, fileSynced: boolean, caption: string = '',
-    fileRelPath: string = '', savedPath: string = ''): ChatMsg {
-    const m: ChatMsg = new ChatMsg(fromMe, caption);
-    m.fileName = fileName;
-    m.fileSize = fileSize;
-    m.fileKind = fileKind;
-    m.fileId = fileId;
-    m.fileSha256 = fileSha256;
-    m.fileSynced = fileSynced;
-    m.fileRelPath = fileRelPath;
-    m.savedPath = savedPath;
-    return m;
-  }
-}
 
 @Component
 export struct TeamPage {
@@ -60,10 +28,12 @@ export struct TeamPage {
   private lastBubbleTapTime: number = 0;
   // 模块级静态历史：TeamPage 因条件渲染重建时聊天记录不丢（内存级保留）
   private static chatCache: Map<string, ChatMsg[]> = new Map();
+  private static chatsRestored: boolean = false;
 
   aboutToAppear(): void {
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
+    TeamPage.restoreChats();
     this.pendingClip = FileClipboardStore.load();
     // 侧边栏搜索跳转：打开指定联系人的聊天卡片
     const pending: string | undefined = AppStorage.get<string>('gnx_pending_contact');
@@ -75,6 +45,28 @@ export struct TeamPage {
 
   private onGlobalClipboardChange(): void {
     this.pendingClip = FileClipboardStore.load();
+  }
+
+  // 冷启动恢复：把持久化的聊天线程灌回内存缓存（只做一次，之后的写入以内存为准）
+  private static restoreChats(): void {
+    if (TeamPage.chatsRestored) {
+      return;
+    }
+    TeamPage.chatsRestored = true;
+    const threads: ChatThread[] = ChatStore.load();
+    for (const t of threads) {
+      if (t.contactId !== '' && t.messages.length > 0) {
+        TeamPage.chatCache.set(t.contactId, t.messages);
+      }
+    }
+  }
+
+  private static persistChats(): void {
+    const threads: ChatThread[] = [];
+    TeamPage.chatCache.forEach((msgs: ChatMsg[], contactId: string) => {
+      threads.push(new ChatThread(contactId, msgs));
+    });
+    ChatStore.save(threads);
   }
 
   private ctx(): common.Context | undefined {
@@ -102,6 +94,7 @@ export struct TeamPage {
     if (cached === undefined) {
       cached = [new ChatMsg(false, '你好，我是 ' + found.name + '（演示消息，GNX 联邦通讯就绪后互通）')];
       TeamPage.chatCache.set(id, cached);
+      TeamPage.persistChats();
     }
     this.messages = cached;
   }
@@ -110,6 +103,7 @@ export struct TeamPage {
     const next: ChatMsg[] = this.messages.concat([msg]);
     TeamPage.chatCache.set(this.selectedId, next);
     this.messages = next;
+    TeamPage.persistChats();
   }
 
   private sendMessage(): void {
@@ -210,6 +204,7 @@ export struct TeamPage {
       next.push(i === idx ? updated : list[i]);
     }
     TeamPage.chatCache.set(contactId, next);
+    TeamPage.persistChats();
     if (this.selectedId === contactId) {
       this.messages = next;
     }

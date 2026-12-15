@@ -1625,6 +1625,8 @@ export struct FilesPage {
           .width(152)
           .height(30)
           .fontSize(12)
+          .placeholderFont({ size: 11 })
+          .placeholderColor($r('app.color.gnx_text_tertiary'))
           .fontColor($r('app.color.gnx_text_primary'))
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
           .borderRadius(8)
