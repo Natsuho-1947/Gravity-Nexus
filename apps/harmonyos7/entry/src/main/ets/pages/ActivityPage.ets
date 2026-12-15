@@ -1,4 +1,5 @@
 import { GlassCard } from '../components/GlassCard';
+import { MacFloat } from '../components/MacFloat';
 import { ActivityEvent, ActivityExportOptions, SyncStore } from '../model/Sync';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 
@@ -295,24 +296,26 @@ export struct ActivityPage {
         .fontColor($r('app.color.gnx_text_tertiary'))
         .width(38)
       ForEach(labels, (label: string, idx: number) => {
-        Text(label)
-          .fontSize(11)
-          .fontWeight(this.isChipOn(title, values[idx]) ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.isChipOn(title, values[idx]) ? Color.White : $r('app.color.gnx_text_secondary'))
-          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-          .borderRadius(11)
-          .backgroundColor(this.isChipOn(title, values[idx]) ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            if (title === '操作者') {
-              this.actorFilter = values[idx];
-            } else if (title === '操作') {
-              this.actionFilter = values[idx];
-            } else if (title === '类型') {
-              this.entityTypeFilter = values[idx];
-            } else {
-              this.timeFilter = values[idx];
-            }
-          })
+        MacFloat({ radius: 11 }) {
+          Text(label)
+            .fontSize(11)
+            .fontWeight(this.isChipOn(title, values[idx]) ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.isChipOn(title, values[idx]) ? Color.White : $r('app.color.gnx_text_secondary'))
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .borderRadius(11)
+            .backgroundColor(this.isChipOn(title, values[idx]) ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              if (title === '操作者') {
+                this.actorFilter = values[idx];
+              } else if (title === '操作') {
+                this.actionFilter = values[idx];
+              } else if (title === '类型') {
+                this.entityTypeFilter = values[idx];
+              } else {
+                this.timeFilter = values[idx];
+              }
+            })
+        }
       }, (label: string) => label)
     }
     .width('100%')
@@ -490,12 +493,15 @@ export struct ActivityPage {
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.gnx_text_primary'))
             .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(12)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
-            .onClick(() => {
-              this.showExportPanel = false;
-            })
+          MacFloat({ radius: 6 }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(12)
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .padding(4)
+              .onClick(() => {
+                this.showExportPanel = false;
+              })
+          }
         }
         .width('100%')
 
@@ -562,24 +568,28 @@ export struct ActivityPage {
         }
 
         Row({ space: 10 }) {
-          Button('取消')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .height(32)
-            .onClick(() => {
-              this.showExportPanel = false;
-            })
-          Button(this.exporting ? '导出中…' : '导出')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-            .backgroundColor($r('app.color.gnx_accent'))
-            .height(32)
-            .enabled(!this.exporting)
-            .onClick(() => {
-              this.doExport();
-            })
+          MacFloat({ radius: 16 }) {
+            Button('取消')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .height(32)
+              .onClick(() => {
+                this.showExportPanel = false;
+              })
+          }
+          MacFloat({ radius: 16 }) {
+            Button(this.exporting ? '导出中…' : '导出')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .backgroundColor($r('app.color.gnx_accent'))
+              .height(32)
+              .enabled(!this.exporting)
+              .onClick(() => {
+                this.doExport();
+              })
+          }
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
@@ -600,13 +610,16 @@ export struct ActivityPage {
           .fontColor($r('app.color.gnx_text_tertiary'))
           .margin({ top: 10 })
         Blank()
-        SymbolGlyph($r('sys.symbol.doc_text_badge_arrow_up'))
-          .fontSize(18)
-          .fontColor([$r('app.color.gnx_text_secondary')])
-          .onClick(() => {
-            this.showExportPanel = !this.showExportPanel;
-            this.exportMsg = '';
-          })
+        MacFloat({ radius: 8 }) {
+          SymbolGlyph($r('sys.symbol.doc_text_badge_arrow_up'))
+            .fontSize(18)
+            .fontColor([$r('app.color.gnx_text_secondary')])
+            .padding(4)
+            .onClick(() => {
+              this.showExportPanel = !this.showExportPanel;
+              this.exportMsg = '';
+            })
+        }
       }
       .width('100%')
       .margin({ top: 28, bottom: 8 })

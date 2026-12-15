@@ -19,6 +19,7 @@ import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/Uni
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
 import { GNX_ANIM_FAST_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
+import { MacFloat } from '../components/MacFloat';
 
 @Component
 struct SidebarNavItem {
@@ -235,27 +236,29 @@ struct Index {
           Scroll() {
             Column({ space: 4 }) {
               ForEach(this.searchResults(), (r: SearchResult) => {
-                Row({ space: 8 }) {
-                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
-                    : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
-                    .fontSize(13)
-                    .fontColor([$r('app.color.gnx_text_secondary')])
-                  Text(r.label)
-                    .fontSize(12)
-                    .fontColor($r('app.color.gnx_text_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                  Text(r.kind)
-                    .fontSize(9)
-                    .fontColor($r('app.color.gnx_text_tertiary'))
+                MacFloat({ radius: 8 }) {
+                  Row({ space: 8 }) {
+                    SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
+                      : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
+                      .fontSize(13)
+                      .fontColor([$r('app.color.gnx_text_secondary')])
+                    Text(r.label)
+                      .fontSize(12)
+                      .fontColor($r('app.color.gnx_text_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    Text(r.kind)
+                      .fontSize(9)
+                      .fontColor($r('app.color.gnx_text_tertiary'))
+                  }
+                  .width('100%')
+                  .height(32)
+                  .padding({ left: 10, right: 10 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .onClick(() => this.openResult(r))
                 }
-                .width('100%')
-                .height(32)
-                .padding({ left: 10, right: 10 })
-                .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                .onClick(() => this.openResult(r))
               }, (r: SearchResult) => r.kind + '-' + r.label + '-' + r.contactId)
 
               if (this.searchResults().length === 0) {
@@ -278,20 +281,24 @@ struct Index {
       .width('100%')
       .padding({ left: 8, right: 8, top: 12, bottom: 12 })
     } else {
-      Row() {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(14)
-          .fontColor([$r('app.color.gnx_text_secondary')])
+      Column() {
+        MacFloat({ radius: 13 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(14)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(26)
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.toggleSidebar(true);
+          })
+        }
       }
-      .width(26)
-      .height(26)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(13)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
       .margin({ top: 10 })
-      .onClick(() => {
-        this.toggleSidebar(true);
-      })
     }
   }
 
@@ -408,17 +415,19 @@ struct Index {
             .color($r('app.color.gnx_separator'))
             .margin({ left: 12, right: 12 })
 
-          Row() {
-            SymbolGlyph(this.sidebarExpanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
-              .fontSize(14)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+          MacFloat({ radius: 8 }) {
+            Row() {
+              SymbolGlyph(this.sidebarExpanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width('100%')
+            .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
+            .padding({ left: 16, right: 16, top: 12, bottom: 16 })
+            .onClick(() => {
+              this.toggleSidebar(!this.sidebarExpanded);
+            })
           }
-          .width('100%')
-          .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
-          .padding({ left: 16, right: 16, top: 12, bottom: 16 })
-          .onClick(() => {
-            this.toggleSidebar(!this.sidebarExpanded);
-          })
         }
         .width(this.sidebarExpanded ? 208 : 64)
         .height('100%')

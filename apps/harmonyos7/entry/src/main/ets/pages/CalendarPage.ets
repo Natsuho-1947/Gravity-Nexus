@@ -3,6 +3,7 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkDone, questDelete } from '../model/UnifiedTasks';
 import { common } from '@kit.AbilityKit';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
+import { MacFloat } from '../components/MacFloat';
 
 class WeekRow {
   days: number[] = [];
@@ -1442,46 +1443,52 @@ export struct CalendarPage {
               // 三个导航按钮独立成组，按钮间留间隔防误触
               Row({ space: this.isWide() ? 10 : 6 }) {
                 if (!this.isViewingToday()) {
-                  Row() {
-                    Text('返回今日')
-                      .fontSize(this.backTodayFont())
-                      .fontColor($r('app.color.gnx_accent'))
+                  MacFloat({ radius: this.headerBtnSize() / 2 }) {
+                    Row() {
+                      Text('返回今日')
+                        .fontSize(this.backTodayFont())
+                        .fontColor($r('app.color.gnx_accent'))
+                    }
+                    .padding({ left: this.isWide() ? 14 : 10, right: this.isWide() ? 14 : 10 })
+                    .height(this.headerBtnSize())
+                    .justifyContent(FlexAlign.Center)
+                    .borderRadius(this.headerBtnSize() / 2)
+                    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                    .onClick(() => {
+                      this.scrollToListIndex(this.centerIndex);
+                    })
                   }
-                  .padding({ left: this.isWide() ? 14 : 10, right: this.isWide() ? 14 : 10 })
+                }
+                MacFloat({ radius: this.headerBtnSize() / 2 }) {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.chevron_left'))
+                      .fontSize(this.headerIconFont())
+                      .fontColor([$r('app.color.gnx_text_secondary')])
+                  }
+                  .width(this.headerBtnSize())
                   .height(this.headerBtnSize())
                   .justifyContent(FlexAlign.Center)
                   .borderRadius(this.headerBtnSize() / 2)
                   .backgroundColor($r('app.color.gnx_nav_active_bg'))
                   .onClick(() => {
-                    this.scrollToListIndex(this.centerIndex);
-                  })
-                }
-                Row() {
-                  SymbolGlyph($r('sys.symbol.chevron_left'))
-                    .fontSize(this.headerIconFont())
-                    .fontColor([$r('app.color.gnx_text_secondary')])
-                }
-                .width(this.headerBtnSize())
-                .height(this.headerBtnSize())
-                .justifyContent(FlexAlign.Center)
-                .borderRadius(this.headerBtnSize() / 2)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                  .onClick(() => {
                     this.scrollToListIndex(this.viewIndex - 1);
                   })
-                Row() {
-                  SymbolGlyph($r('sys.symbol.chevron_right'))
-                    .fontSize(this.headerIconFont())
-                    .fontColor([$r('app.color.gnx_text_secondary')])
                 }
-                .width(this.headerBtnSize())
-                .height(this.headerBtnSize())
-                .justifyContent(FlexAlign.Center)
-                .borderRadius(this.headerBtnSize() / 2)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                MacFloat({ radius: this.headerBtnSize() / 2 }) {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(this.headerIconFont())
+                      .fontColor([$r('app.color.gnx_text_secondary')])
+                  }
+                  .width(this.headerBtnSize())
+                  .height(this.headerBtnSize())
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(this.headerBtnSize() / 2)
+                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
                   .onClick(() => {
                     this.scrollToListIndex(this.viewIndex + 1);
                   })
+                }
               }
             }
             .width('100%')

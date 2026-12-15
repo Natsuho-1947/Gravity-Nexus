@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { http } from '@kit.NetworkKit';
 import { AgentClient, AgentMessage, AgentSessionSummary, AgentStreamEvent } from '../net/AgentClient';
+import { MacFloat } from '../components/MacFloat';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -213,29 +214,31 @@ export struct AgentPage {
 
   @Builder
   sessionRow(s: AgentSessionSummary) {
-    Row({ space: 10 }) {
-      SymbolGlyph($r('sys.symbol.message'))
-        .fontSize(14)
-        .fontColor([s.sessionId === this.sessionId ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
-      Column({ space: 2 }) {
-        Text(this.sessionTimeLabel(s.createdAt))
-          .fontSize(13)
-          .fontColor($r('app.color.gnx_text_primary'))
-        Text(s.messageCount + ' 条消息 · ' + this.taskStateLabel(s.taskState))
-          .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+    MacFloat({ radius: 10 }) {
+      Row({ space: 10 }) {
+        SymbolGlyph($r('sys.symbol.message'))
+          .fontSize(14)
+          .fontColor([s.sessionId === this.sessionId ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+        Column({ space: 2 }) {
+          Text(this.sessionTimeLabel(s.createdAt))
+            .fontSize(13)
+            .fontColor($r('app.color.gnx_text_primary'))
+          Text(s.messageCount + ' 条消息 · ' + this.taskStateLabel(s.taskState))
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      .width('100%')
+      .height(50)
+      .padding({ left: 10, right: 10 })
+      .borderRadius(10)
+      .backgroundColor(s.sessionId === this.sessionId ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+      .onClick(() => {
+        this.switchSession(s.sessionId);
+      })
     }
-    .width('100%')
-    .height(50)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(10)
-    .backgroundColor(s.sessionId === this.sessionId ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
-    .onClick(() => {
-      this.switchSession(s.sessionId);
-    })
   }
 
   @Builder
@@ -290,32 +293,36 @@ export struct AgentPage {
           .fontColor(this.taskState === 'failed' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
         Blank()
         Row({ space: 8 }) {
-          Row() {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(14)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+          MacFloat({ radius: 13 }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(14)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width(26)
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.createNewSession();
+            })
           }
-          .width(26)
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.createNewSession();
-          })
-          Row() {
-            SymbolGlyph($r('sys.symbol.list_bullet'))
-              .fontSize(14)
-              .fontColor([this.sessionsOpen ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+          MacFloat({ radius: 13 }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.list_bullet'))
+                .fontSize(14)
+                .fontColor([this.sessionsOpen ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+            }
+            .width(26)
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.toggleSessions();
+            })
           }
-          .width(26)
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.toggleSessions();
-          })
         }
       }
       .width('100%')
@@ -419,20 +426,22 @@ export struct AgentPage {
           .fontColor($r('app.color.gnx_text_primary'))
           .placeholderColor($r('app.color.gnx_text_tertiary'))
 
-        Button() {
-          SymbolGlyph($r('sys.symbol.arrow_up_circle'))
-            .fontSize(22)
-            .fontColor([$r('app.color.gnx_accent')])
+        MacFloat({ radius: 20 }) {
+          Button() {
+            SymbolGlyph($r('sys.symbol.arrow_up_circle'))
+              .fontSize(22)
+              .fontColor([$r('app.color.gnx_accent')])
+          }
+          .width(40)
+          .height(40)
+          .borderRadius(20)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .enabled(this.canSend())
+          .opacity(this.canSend() ? 1 : 0.4)
+          .onClick(() => {
+            this.send();
+          })
         }
-        .width(40)
-        .height(40)
-        .borderRadius(20)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .enabled(this.canSend())
-        .opacity(this.canSend() ? 1 : 0.4)
-        .onClick(() => {
-          this.send();
-        })
       }
       .width('100%')
     }

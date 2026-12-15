@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { GlassCard } from '../components/GlassCard';
+import { MacFloat } from '../components/MacFloat';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
@@ -1106,17 +1107,19 @@ export struct FilesPage {
 
   @Builder
   chip(label: string, color: ResourceColor, onTap: () => void) {
-    Row() {
-      Text(label)
-        .fontSize(12)
-        .fontColor(color)
+    MacFloat({ radius: 14 }) {
+      Row() {
+        Text(label)
+          .fontSize(12)
+          .fontColor(color)
+      }
+      .padding({ left: 10, right: 10 })
+      .height(28)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(14)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onClick(onTap)
     }
-    .padding({ left: 10, right: 10 })
-    .height(28)
-    .justifyContent(FlexAlign.Center)
-    .borderRadius(14)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
-    .onClick(onTap)
   }
 
   @Builder
@@ -1519,22 +1522,24 @@ export struct FilesPage {
     Column({ space: 10 }) {
       // 极简 macOS Finder 顶部工具栏：返回 + 面包屑 + 视图切换 + 新增 + 同步 + 右上角设置图标
       Row({ space: 8 }) {
-        Row() {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(16)
-            .fontColor([this.currentDir !== '' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary')])
-        }
-        .width(30)
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .opacity(this.currentDir !== '' ? 1 : 0.45)
-        .onClick(() => {
-          if (this.currentDir !== '') {
-            this.navigateUp();
+        MacFloat({ radius: 8 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(16)
+              .fontColor([this.currentDir !== '' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary')])
           }
-        })
+          .width(30)
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(8)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .opacity(this.currentDir !== '' ? 1 : 0.45)
+          .onClick(() => {
+            if (this.currentDir !== '') {
+              this.navigateUp();
+            }
+          })
+        }
 
         Row({ space: 4 }) {
           ForEach(breadcrumbsOf(this.currentDir), (seg: BreadcrumbSegment, index: number) => {
@@ -1573,128 +1578,156 @@ export struct FilesPage {
 
         // macOS 分段视图切换
         Row({ space: 2 }) {
-          Row() {
-            SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-              .fontSize(15)
-              .fontColor([this.viewMode === 'grid' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+          MacFloat({ radius: 6 }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+                .fontSize(15)
+                .fontColor([this.viewMode === 'grid' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+            }
+            .width(30)
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(6)
+            .backgroundColor(this.viewMode === 'grid' ? $r('app.color.gnx_surface') : Color.Transparent)
+            .onClick(() => {
+              this.viewMode = 'grid';
+            })
           }
-          .width(30)
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(6)
-          .backgroundColor(this.viewMode === 'grid' ? $r('app.color.gnx_surface') : Color.Transparent)
-          .onClick(() => {
-            this.viewMode = 'grid';
-          })
 
-          Row() {
-            SymbolGlyph($r('sys.symbol.list_bullet'))
-              .fontSize(15)
-              .fontColor([this.viewMode === 'list' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+          MacFloat({ radius: 6 }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.list_bullet'))
+                .fontSize(15)
+                .fontColor([this.viewMode === 'list' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+            }
+            .width(30)
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(6)
+            .backgroundColor(this.viewMode === 'list' ? $r('app.color.gnx_surface') : Color.Transparent)
+            .onClick(() => {
+              this.viewMode = 'list';
+            })
           }
-          .width(30)
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(6)
-          .backgroundColor(this.viewMode === 'list' ? $r('app.color.gnx_surface') : Color.Transparent)
-          .onClick(() => {
-            this.viewMode = 'list';
-          })
         }
         .padding(2)
         .height(30)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
 
-        Row() {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(16)
-            .fontColor([$r('app.color.gnx_text_primary')])
+        MacFloat({ radius: 8 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(16)
+              .fontColor([$r('app.color.gnx_text_primary')])
+          }
+          .width(30)
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(8)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .bindMenu(this.addActionsMenu())
         }
-        .width(30)
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .bindMenu(this.addActionsMenu())
 
-        Row() {
-          SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-            .rotate({ angle: this.syncBusy ? 360 : 0 })
-            .animation(this.syncBusy ? { duration: 900, iterations: -1, curve: Curve.Linear } : { duration: 0 })
-            .fontSize(16)
-            .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+        MacFloat({ radius: 8 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
+              .rotate({ angle: this.syncBusy ? 360 : 0 })
+              .animation(this.syncBusy ? { duration: 900, iterations: -1, curve: Curve.Linear } : { duration: 0 })
+              .fontSize(16)
+              .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+          }
+          .width(30)
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(8)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.runSyncNow())
         }
-        .width(30)
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.runSyncNow())
 
-        Row() {
-          SymbolGlyph(this.showSettings ? $r('sys.symbol.gearshape_fill') : $r('sys.symbol.gearshape'))
-            .fontSize(16)
-            .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+        MacFloat({ radius: 8 }) {
+          Row() {
+            SymbolGlyph(this.showSettings ? $r('sys.symbol.gearshape_fill') : $r('sys.symbol.gearshape'))
+              .fontSize(16)
+              .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+          }
+          .width(30)
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(8)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.showSettings = !this.showSettings;
+          })
         }
-        .width(30)
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => {
-          this.showSettings = !this.showSettings;
-        })
       }
       .width('100%')
       .margin({ top: 20 })
 
       // 轻量筛选 / 排序 / 搜索条
       Row({ space: 10 }) {
-        Row({ space: 12 }) {
-          Text('全部')
-            .fontSize(13)
-            .fontWeight(this.statusFilter === 'all' ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.statusFilter === 'all' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary'))
-            .onClick(() => {
-              this.statusFilter = 'all';
-              this.recomputeWorkspaceView();
-            })
-          Text('已同步')
-            .fontSize(13)
-            .fontWeight(this.statusFilter === 'synced' ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.statusFilter === 'synced' ? $r('app.color.gnx_success') : $r('app.color.gnx_text_tertiary'))
-            .onClick(() => {
-              this.statusFilter = 'synced';
-              this.recomputeWorkspaceView();
-            })
-          Text('未同步')
-            .fontSize(13)
-            .fontWeight(this.statusFilter === 'unsynced' ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.statusFilter === 'unsynced' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
-            .onClick(() => {
-              this.statusFilter = 'unsynced';
-              this.recomputeWorkspaceView();
-            })
-          Text('冲突')
-            .fontSize(13)
-            .fontWeight(this.statusFilter === 'conflict' ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.statusFilter === 'conflict' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
-            .onClick(() => {
-              this.statusFilter = 'conflict';
-              this.recomputeWorkspaceView();
-            })
+        Row({ space: 8 }) {
+          MacFloat({ radius: 6 }) {
+            Text('全部')
+              .fontSize(13)
+              .fontWeight(this.statusFilter === 'all' ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.statusFilter === 'all' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary'))
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .borderRadius(6)
+              .onClick(() => {
+                this.statusFilter = 'all';
+                this.recomputeWorkspaceView();
+              })
+          }
+          MacFloat({ radius: 6 }) {
+            Text('已同步')
+              .fontSize(13)
+              .fontWeight(this.statusFilter === 'synced' ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.statusFilter === 'synced' ? $r('app.color.gnx_success') : $r('app.color.gnx_text_tertiary'))
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .borderRadius(6)
+              .onClick(() => {
+                this.statusFilter = 'synced';
+                this.recomputeWorkspaceView();
+              })
+          }
+          MacFloat({ radius: 6 }) {
+            Text('未同步')
+              .fontSize(13)
+              .fontWeight(this.statusFilter === 'unsynced' ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.statusFilter === 'unsynced' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .borderRadius(6)
+              .onClick(() => {
+                this.statusFilter = 'unsynced';
+                this.recomputeWorkspaceView();
+              })
+          }
+          MacFloat({ radius: 6 }) {
+            Text('冲突')
+              .fontSize(13)
+              .fontWeight(this.statusFilter === 'conflict' ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.statusFilter === 'conflict' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .borderRadius(6)
+              .onClick(() => {
+                this.statusFilter = 'conflict';
+                this.recomputeWorkspaceView();
+              })
+          }
         }
 
         Blank()
 
-        Text(this.sortLabel() + ' ▾')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .borderRadius(6)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .bindMenu(this.sortMenu())
+        MacFloat({ radius: 6 }) {
+          Text(this.sortLabel() + ' ▾')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_secondary'))
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .borderRadius(6)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .bindMenu(this.sortMenu())
+        }
 
         TextInput({ placeholder: '搜索', text: this.searchQuery })
           .width(152)
@@ -1929,40 +1962,52 @@ export struct FilesPage {
                 .layoutWeight(1)
 
               if (this.detailItem.isFolder) {
-                Text('打开 ›')
-                  .fontSize(12)
-                  .fontColor($r('app.color.gnx_accent'))
-                  .onClick(() => {
-                    if (this.detailItem !== null) {
-                      this.enterDir(this.detailItem.relPath);
-                    }
-                  })
+                MacFloat({ radius: 6 }) {
+                  Text('打开 ›')
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_accent'))
+                    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                    .onClick(() => {
+                      if (this.detailItem !== null) {
+                        this.enterDir(this.detailItem.relPath);
+                      }
+                    })
+                }
               } else if (this.detailItem.fileId !== '') {
-                Text('下载')
-                  .fontSize(12)
-                  .fontColor($r('app.color.gnx_accent'))
-                  .onClick(() => {
-                    if (this.detailItem !== null) {
-                      this.downloadWorkspaceFile(this.detailItem);
-                    }
-                  })
-                Text('版本')
+                MacFloat({ radius: 6 }) {
+                  Text('下载')
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_accent'))
+                    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                    .onClick(() => {
+                      if (this.detailItem !== null) {
+                        this.downloadWorkspaceFile(this.detailItem);
+                      }
+                    })
+                }
+                MacFloat({ radius: 6 }) {
+                  Text('版本')
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_text_secondary'))
+                    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                    .onClick(() => {
+                      if (this.detailItem !== null) {
+                        this.loadVersionsById(this.detailItem.fileId, this.detailItem.name);
+                      }
+                    })
+                }
+              }
+              MacFloat({ radius: 6 }) {
+                Text('操作')
                   .fontSize(12)
                   .fontColor($r('app.color.gnx_text_secondary'))
+                  .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                   .onClick(() => {
                     if (this.detailItem !== null) {
-                      this.loadVersionsById(this.detailItem.fileId, this.detailItem.name);
+                      this.activeMenuKey = this.detailItem.key;
                     }
                   })
               }
-              Text('操作')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
-                .onClick(() => {
-                  if (this.detailItem !== null) {
-                    this.activeMenuKey = this.detailItem.key;
-                  }
-                })
             }
             .layoutWeight(1)
             .alignItems(VerticalAlign.Center)
@@ -1975,10 +2020,13 @@ export struct FilesPage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Text('刷新')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
-                .onClick(() => this.refreshWorkspace(true))
+              MacFloat({ radius: 6 }) {
+                Text('刷新')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                  .onClick(() => this.refreshWorkspace(true))
+              }
             }
             .layoutWeight(1)
             .alignItems(VerticalAlign.Center)

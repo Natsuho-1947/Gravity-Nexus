@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
+import { MacFloat } from '../components/MacFloat';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { Contact, ContactStore } from '../model/Contact';
 import { ChatMsg, ChatStore, ChatThread } from '../model/ChatStore';
@@ -437,31 +438,35 @@ export struct TeamPage {
         })
       Row({ space: 8 }) {
         Blank()
-        Row() {
-          Text('取消')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+        MacFloat({ radius: 14 }) {
+          Row() {
+            Text('取消')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_secondary'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.showAdd = false;
+          })
         }
-        .padding({ left: 12, right: 12 })
-        .height(28)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(14)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => {
-          this.showAdd = false;
-        })
-        Row() {
-          Text('添加')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
+        MacFloat({ radius: 14 }) {
+          Row() {
+            Text('添加')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .padding({ left: 12, right: 12 })
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(14)
+          .backgroundColor($r('app.color.gnx_accent'))
+          .onClick(() => this.addContact())
         }
-        .padding({ left: 12, right: 12 })
-        .height(28)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(14)
-        .backgroundColor($r('app.color.gnx_accent'))
-        .onClick(() => this.addContact())
       }
       .width('100%')
     }
@@ -542,30 +547,38 @@ export struct TeamPage {
             .alignItems(HorizontalAlign.Start)
 
             if (m.savedPath !== '') {
-              Row({ space: 3 }) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
-                  .fontSize(10)
-                  .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_success')])
-                Text('已保存')
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_success'))
+              Row() {
+                MacFloat({ radius: 10 }) {
+                  Row({ space: 3 }) {
+                    SymbolGlyph($r('sys.symbol.checkmark'))
+                      .fontSize(10)
+                      .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_success')])
+                    Text('已保存')
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_success'))
+                  }
+                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                  .borderRadius(10)
+                  .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
+                  .onClick(() => this.openAttachment(m, idx))
+                }
               }
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(10)
-              .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
               .flexShrink(0)
-              .onClick(() => this.openAttachment(m, idx))
             } else if (m.fileId !== '') {
-              Text('下载')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_accent'))
-                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                .borderRadius(10)
-                .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
-                .flexShrink(0)
-                .onClick(() => this.downloadAttachment(m, idx, false))
+              Row() {
+                MacFloat({ radius: 10 }) {
+                  Text('下载')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_accent'))
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                    .borderRadius(10)
+                    .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
+                    .onClick(() => this.downloadAttachment(m, idx, false))
+                }
+              }
+              .flexShrink(0)
             }
           }
           .width('100%')
@@ -716,21 +729,26 @@ export struct TeamPage {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
-            Text(this.sendingFile ? '上传中…' : '粘贴发送')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_accent'))
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-              .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_surface'))
-              .onClick(() => this.pasteAndSendFile())
-            Text('✕')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-              .onClick(() => {
-                FileClipboardStore.clear();
-                this.pendingClip = null;
-              })
+            MacFloat({ radius: 10 }) {
+              Text(this.sendingFile ? '上传中…' : '粘贴发送')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_accent'))
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .borderRadius(10)
+                .backgroundColor($r('app.color.gnx_surface'))
+                .onClick(() => this.pasteAndSendFile())
+            }
+            MacFloat({ radius: 8 }) {
+              Text('✕')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                .onClick(() => {
+                  FileClipboardStore.clear();
+                  this.pendingClip = null;
+                })
+            }
           }
           .width('100%')
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -755,30 +773,34 @@ export struct TeamPage {
             .bindContextMenu(this.inputPasteMenu(), ResponseType.RightClick)
 
           if (this.pendingClip !== null) {
+            MacFloat({ radius: 17 }) {
+              Row() {
+                SymbolGlyph($r('sys.symbol.text_clipboard'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.gnx_accent')])
+              }
+              .width(34)
+              .height(34)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(17)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.pasteAndSendFile())
+            }
+          }
+
+          MacFloat({ radius: 17 }) {
             Row() {
-              SymbolGlyph($r('sys.symbol.text_clipboard'))
-                .fontSize(15)
-                .fontColor([$r('app.color.gnx_accent')])
+              SymbolGlyph($r('sys.symbol.paperplane'))
+                .fontSize(14)
+                .fontColor([Color.White])
             }
             .width(34)
             .height(34)
             .justifyContent(FlexAlign.Center)
             .borderRadius(17)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.pasteAndSendFile())
+            .backgroundColor($r('app.color.gnx_accent'))
+            .onClick(() => this.sendMessage())
           }
-
-          Row() {
-            SymbolGlyph($r('sys.symbol.paperplane'))
-              .fontSize(14)
-              .fontColor([Color.White])
-          }
-          .width(34)
-          .height(34)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(17)
-          .backgroundColor($r('app.color.gnx_accent'))
-          .onClick(() => this.sendMessage())
         }
         .width('100%')
         .margin({ top: 8 })
@@ -809,19 +831,21 @@ export struct TeamPage {
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.gnx_text_primary'))
           Blank()
-          Row() {
-            SymbolGlyph($r('sys.symbol.person_badge_plus'))
-              .fontSize(14)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+          MacFloat({ radius: 13 }) {
+            Row() {
+              SymbolGlyph($r('sys.symbol.person_badge_plus'))
+                .fontSize(14)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width(26)
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.showAdd = !this.showAdd;
+            })
           }
-          .width(26)
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.showAdd = !this.showAdd;
-          })
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 24, bottom: 10 })
