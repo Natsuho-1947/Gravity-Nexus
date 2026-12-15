@@ -489,7 +489,8 @@ export struct TeamPage {
   chatBubble(m: ChatMsg, idx: number) {
     Row() {
       if (m.fileName !== '') {
-        Column({ space: 6 }) {
+        Row() {
+          Column({ space: 6 }) {
           Row({ space: 8 }) {
             SymbolGlyph(this.kindIcon(m.fileKind))
               .fontSize(22)
@@ -502,6 +503,7 @@ export struct TeamPage {
                 .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
               Text(formatFileSize(m.fileSize) +
                 (m.fileSynced ? ' · 云端已校验' : ' · 本地副本') +
                 (m.fileSha256 !== '' ? ' · SHA ' + shortSha256(m.fileSha256) : ''))
@@ -509,9 +511,9 @@ export struct TeamPage {
                 .fontColor(m.fromMe ? '#E8FFFFFF' : $r('app.color.gnx_text_tertiary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
             }
-            .flexShrink(1)
-            .constraintSize({ minWidth: 0 })
+            .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
             if (m.savedPath !== '') {
@@ -541,6 +543,7 @@ export struct TeamPage {
                 .onClick(() => this.downloadAttachment(m, idx, false))
             }
           }
+          .width('100%')
           .alignItems(VerticalAlign.Center)
 
           if (m.text !== '') {
@@ -552,10 +555,10 @@ export struct TeamPage {
           }
         }
         .alignItems(HorizontalAlign.Start)
+        .width('86%')
         .padding({ left: 12, right: 12, top: 9, bottom: 9 })
         .borderRadius(12)
         .clip(true)
-        .constraintSize({ maxWidth: '86%', minWidth: 0 })
         .backgroundColor(m.fromMe ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
         .onClick(() => {
           const now: number = Date.now();
@@ -583,6 +586,7 @@ export struct TeamPage {
             }
           }
         })
+        }
       } else {
         Text(m.text)
           .fontSize(12)
