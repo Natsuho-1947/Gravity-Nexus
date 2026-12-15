@@ -1,6 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { GlassCard } from '../components/GlassCard';
+import { GNX_ANIM_BASE_MS, GNX_ANIM_FAST_MS, pageEnterTransition, popInTransition,
+  slideDownTransition } from '../components/Motion';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
@@ -60,6 +62,9 @@ export struct FilesPage {
   @State newFolderInput: string = '';
 
   @State selectedKey: string = '';
+  @State hoveredKey: string = '';
+  @State pressedKey: string = '';
+  @State hoveredToolbarId: string = '';
   @State activeMenuKey: string = '';
   @State showBlankMenu: boolean = false;
   @State clipboard: FileClipboardItem | null = null;
@@ -1245,64 +1250,68 @@ export struct FilesPage {
   @Builder
   conflictsPanel() {
     if (this.syncConflicts.length > 0 && this.showConflicts) {
-      GlassCard() {
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-              .fontSize(16)
-              .fontColor([$r('app.color.gnx_error')])
-            Text('待裁决同步冲突 (' + this.syncConflicts.length + ')')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_error'))
-              .layoutWeight(1)
-            this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
-              this.showConflicts = false;
-            })
-          }
-          .width('100%')
-
-          ForEach(this.syncConflicts, (c: FileConflictRecord) => {
-            Column({ space: 6 }) {
-              Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
-                .fontSize(12)
+      Column() {
+        GlassCard() {
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(16)
+                .fontColor([$r('app.color.gnx_error')])
+              Text('待裁决同步冲突 (' + this.syncConflicts.length + ')')
+                .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-              Row({ space: 6 }) {
-                if (c.kind === 'both_modified') {
-                  this.chip('保留副本并拉取远端', $r('app.color.gnx_accent'),
-                    () => this.resolveSyncConflict(c, 'save_copy'))
-                  this.chip('本地覆盖远端', $r('app.color.gnx_text_secondary'),
-                    () => this.resolveSyncConflict(c, 'keep_local'))
-                  this.chip('远端覆盖本地', $r('app.color.gnx_text_tertiary'),
-                    () => this.resolveSyncConflict(c, 'use_remote'))
-                } else if (c.kind === 'remote_deleted') {
-                  this.chip('重新上传本地', $r('app.color.gnx_accent'),
-                    () => this.resolveSyncConflict(c, 'keep_local'))
-                  this.chip('删除本地副本', $r('app.color.gnx_error'),
-                    () => this.resolveSyncConflict(c, 'drop_local'))
-                } else {
-                  this.chip('拉回远端新版', $r('app.color.gnx_accent'),
-                    () => this.resolveSyncConflict(c, 'use_remote'))
-                  this.chip('保留本地删除并清远端', $r('app.color.gnx_error'),
-                    () => this.resolveSyncConflict(c, 'delete_remote'))
-                }
-              }
-              .width('100%')
+                .fontColor($r('app.color.gnx_error'))
+                .layoutWeight(1)
+              this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
+                this.showConflicts = false;
+              })
             }
             .width('100%')
-            .padding(8)
-            .borderRadius(8)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .alignItems(HorizontalAlign.Start)
-          }, (c: FileConflictRecord) => c.id + '-' + c.kind + '-' + c.remoteRev)
+
+            ForEach(this.syncConflicts, (c: FileConflictRecord) => {
+              Column({ space: 6 }) {
+                Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                Row({ space: 6 }) {
+                  if (c.kind === 'both_modified') {
+                    this.chip('保留副本并拉取远端', $r('app.color.gnx_accent'),
+                      () => this.resolveSyncConflict(c, 'save_copy'))
+                    this.chip('本地覆盖远端', $r('app.color.gnx_text_secondary'),
+                      () => this.resolveSyncConflict(c, 'keep_local'))
+                    this.chip('远端覆盖本地', $r('app.color.gnx_text_tertiary'),
+                      () => this.resolveSyncConflict(c, 'use_remote'))
+                  } else if (c.kind === 'remote_deleted') {
+                    this.chip('重新上传本地', $r('app.color.gnx_accent'),
+                      () => this.resolveSyncConflict(c, 'keep_local'))
+                    this.chip('删除本地副本', $r('app.color.gnx_error'),
+                      () => this.resolveSyncConflict(c, 'drop_local'))
+                  } else {
+                    this.chip('拉回远端新版', $r('app.color.gnx_accent'),
+                      () => this.resolveSyncConflict(c, 'use_remote'))
+                    this.chip('保留本地删除并清远端', $r('app.color.gnx_error'),
+                      () => this.resolveSyncConflict(c, 'delete_remote'))
+                  }
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .padding(8)
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .alignItems(HorizontalAlign.Start)
+            }, (c: FileConflictRecord) => c.id + '-' + c.kind + '-' + c.remoteRev)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
       }
+      .width('100%')
+      .transition(slideDownTransition())
     }
   }
 
@@ -1332,6 +1341,7 @@ export struct FilesPage {
           .borderRadius(9)
           .backgroundColor($r('app.color.gnx_surface'))
           .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+          .transition(popInTransition())
         }
       }
       .width(64)
@@ -1350,12 +1360,34 @@ export struct FilesPage {
     .padding({ left: 8, right: 8, top: 8, bottom: 8 })
     .margin({ right: 8, bottom: 10 })
     .borderRadius(10)
-    .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg')
+      : (this.hoveredKey === item.key ? $r('app.color.gnx_sidebar_bg') : Color.Transparent))
     .border({
       width: this.selectedKey === item.key ? 1 : 0,
       color: this.selectedKey === item.key ? $r('app.color.gnx_accent') : Color.Transparent
     })
+    .scale({
+      x: this.pressedKey === item.key ? 0.96 : (this.hoveredKey === item.key ? 1.02 : 1),
+      y: this.pressedKey === item.key ? 0.96 : (this.hoveredKey === item.key ? 1.02 : 1)
+    })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .alignItems(HorizontalAlign.Center)
+    .onHover((isHover: boolean) => {
+      if (isHover) {
+        this.hoveredKey = item.key;
+      } else if (this.hoveredKey === item.key) {
+        this.hoveredKey = '';
+      }
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressedKey = item.key;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        if (this.pressedKey === item.key) {
+          this.pressedKey = '';
+        }
+      }
+    })
     .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
@@ -1414,13 +1446,36 @@ export struct FilesPage {
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(8)
-      .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+      .backgroundColor(this.selectedKey === item.key ? $r('app.color.gnx_nav_active_bg')
+        : (this.hoveredKey === item.key ? $r('app.color.gnx_sidebar_bg') : Color.Transparent))
+      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
 
       Divider()
         .height(0.5)
         .color($r('app.color.gnx_separator'))
     }
     .width('100%')
+    .scale({
+      x: this.pressedKey === item.key ? 0.99 : 1,
+      y: this.pressedKey === item.key ? 0.99 : 1
+    })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .onHover((isHover: boolean) => {
+      if (isHover) {
+        this.hoveredKey = item.key;
+      } else if (this.hoveredKey === item.key) {
+        this.hoveredKey = '';
+      }
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressedKey = item.key;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        if (this.pressedKey === item.key) {
+          this.pressedKey = '';
+        }
+      }
+    })
     .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
@@ -1457,6 +1512,15 @@ export struct FilesPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .opacity(this.currentDir !== '' ? 1 : 0.45)
+        .scale({
+          x: this.hoveredToolbarId === 'back' && this.currentDir !== '' ? 1.05 : 1,
+          y: this.hoveredToolbarId === 'back' && this.currentDir !== '' ? 1.05 : 1
+        })
+        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+        .onHover((isHover: boolean) => {
+          this.hoveredToolbarId = isHover ? 'back' : (this.hoveredToolbarId === 'back' ? '' : this.hoveredToolbarId);
+        })
         .onClick(() => {
           if (this.currentDir !== '') {
             this.navigateUp();
@@ -1510,6 +1574,7 @@ export struct FilesPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(6)
           .backgroundColor(this.viewMode === 'grid' ? $r('app.color.gnx_surface') : Color.Transparent)
+          .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
           .onClick(() => {
             this.viewMode = 'grid';
           })
@@ -1524,6 +1589,7 @@ export struct FilesPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(6)
           .backgroundColor(this.viewMode === 'list' ? $r('app.color.gnx_surface') : Color.Transparent)
+          .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
           .onClick(() => {
             this.viewMode = 'list';
           })
@@ -1543,30 +1609,59 @@ export struct FilesPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .scale({
+          x: this.hoveredToolbarId === 'plus' ? 1.05 : 1,
+          y: this.hoveredToolbarId === 'plus' ? 1.05 : 1
+        })
+        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+        .onHover((isHover: boolean) => {
+          this.hoveredToolbarId = isHover ? 'plus' : (this.hoveredToolbarId === 'plus' ? '' : this.hoveredToolbarId);
+        })
         .bindMenu(this.addActionsMenu())
 
         Row() {
           SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
             .fontSize(16)
             .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+            .rotate({ angle: this.syncBusy ? 360 : 0 })
+            .animation(this.syncBusy ? { duration: 900, iterations: -1, curve: Curve.Linear } : { duration: 0 })
         }
         .width(30)
         .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .scale({
+          x: this.hoveredToolbarId === 'sync' ? 1.05 : 1,
+          y: this.hoveredToolbarId === 'sync' ? 1.05 : 1
+        })
+        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+        .onHover((isHover: boolean) => {
+          this.hoveredToolbarId = isHover ? 'sync' : (this.hoveredToolbarId === 'sync' ? '' : this.hoveredToolbarId);
+        })
         .onClick(() => this.runSyncNow())
 
         Row() {
           SymbolGlyph(this.showSettings ? $r('sys.symbol.gearshape_fill') : $r('sys.symbol.gearshape'))
             .fontSize(16)
             .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+            .rotate({ angle: this.showSettings ? 45 : 0 })
+            .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.Smooth })
         }
         .width(30)
         .height(30)
         .justifyContent(FlexAlign.Center)
         .borderRadius(8)
         .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .scale({
+          x: this.hoveredToolbarId === 'settings' ? 1.05 : 1,
+          y: this.hoveredToolbarId === 'settings' ? 1.05 : 1
+        })
+        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+        .onHover((isHover: boolean) => {
+          this.hoveredToolbarId = isHover ? 'settings'
+            : (this.hoveredToolbarId === 'settings' ? '' : this.hoveredToolbarId);
+        })
         .onClick(() => {
           this.showSettings = !this.showSettings;
         })
@@ -1642,6 +1737,7 @@ export struct FilesPage {
           .fontSize(12)
           .fontColor(this.messageIsError ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
           .width('100%')
+          .transition(slideDownTransition())
       }
 
       if (this.clipboard !== null) {
@@ -1666,6 +1762,7 @@ export struct FilesPage {
         .borderRadius(10)
         .backgroundColor($r('app.color.gnx_glass_surface'))
         .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+        .transition(slideDownTransition())
       }
 
       if (this.creatingFolder) {
@@ -1696,62 +1793,71 @@ export struct FilesPage {
         .borderRadius(10)
         .backgroundColor($r('app.color.gnx_glass_surface'))
         .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+        .transition(slideDownTransition())
       }
 
       if (this.showSettings) {
-        this.settingsPanel()
+        Column() {
+          this.settingsPanel()
+        }
+        .width('100%')
+        .transition(slideDownTransition())
       }
 
       this.conflictsPanel()
 
       if (this.versionsForId !== '') {
-        GlassCard() {
-          Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              Text('历史版本 · ' + this.versionsForName)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
-                .layoutWeight(1)
-              this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
-                this.versionsForId = '';
-                this.versions = [];
-              })
+        Column() {
+          GlassCard() {
+            Column({ space: 6 }) {
+              Row({ space: 8 }) {
+                Text('历史版本 · ' + this.versionsForName)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_text_primary'))
+                  .layoutWeight(1)
+                this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
+                  this.versionsForId = '';
+                  this.versions = [];
+                })
+              }
+              .width('100%')
+
+              if (this.versions.length === 0) {
+                Text('暂无历史版本（首次覆盖更新后才会产生）')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .width('100%')
+              } else {
+                ForEach(this.versions, (v: VersionMeta) => {
+                  Row({ space: 8 }) {
+                    Text('v' + v.rev)
+                      .fontSize(11)
+                      .fontColor($r('app.color.gnx_text_primary'))
+                      .width(32)
+                    Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
+                      .fontSize(11)
+                      .fontColor($r('app.color.gnx_text_tertiary'))
+                      .layoutWeight(1)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    this.chip('下载', $r('app.color.gnx_accent'),
+                      () => this.downloadVersion(this.versionsForId, this.versionsForName, v.rev))
+                  }
+                  .width('100%')
+                  .constraintSize({ minHeight: 28 })
+                  .padding({ left: 8, right: 6 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                }, (v: VersionMeta) => this.versionsForId + '-' + v.rev + '-' + v.sha256)
+              }
             }
             .width('100%')
-
-            if (this.versions.length === 0) {
-              Text('暂无历史版本（首次覆盖更新后才会产生）')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
-                .width('100%')
-            } else {
-              ForEach(this.versions, (v: VersionMeta) => {
-                Row({ space: 8 }) {
-                  Text('v' + v.rev)
-                    .fontSize(11)
-                    .fontColor($r('app.color.gnx_text_primary'))
-                    .width(32)
-                  Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
-                    .fontSize(11)
-                    .fontColor($r('app.color.gnx_text_tertiary'))
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  this.chip('下载', $r('app.color.gnx_accent'),
-                    () => this.downloadVersion(this.versionsForId, this.versionsForName, v.rev))
-                }
-                .width('100%')
-                .constraintSize({ minHeight: 28 })
-                .padding({ left: 8, right: 6 })
-                .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
-              }, (v: VersionMeta) => this.versionsForId + '-' + v.rev + '-' + v.sha256)
-            }
+            .alignItems(HorizontalAlign.Start)
           }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
         }
+        .width('100%')
+        .transition(slideDownTransition())
       }
 
       // 统一 Finder 窗口画布：自适应占满窗口剩余高度 + 底部固定单行详情栏
@@ -1775,6 +1881,7 @@ export struct FilesPage {
               .width('100%')
               .padding({ top: 48, bottom: 48 })
               .alignItems(HorizontalAlign.Center)
+              .transition(pageEnterTransition())
               .onMouse((ev: MouseEvent) => {
                 if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
                   this.showBlankMenu = true;
@@ -1797,6 +1904,7 @@ export struct FilesPage {
                   '-' + item.childCount + '-' + item.unsyncedCount + '-' + item.conflictCount)
               }
               .width('100%')
+              .transition(pageEnterTransition())
             } else {
               Column({ space: 0 }) {
                 ForEach(this.workspaceItems, (item: WorkspaceItem) => {
@@ -1805,6 +1913,7 @@ export struct FilesPage {
                   item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key))
               }
               .width('100%')
+              .transition(pageEnterTransition())
             }
           }
           .width('100%')
@@ -1828,77 +1937,87 @@ export struct FilesPage {
         // Finder 底部单行状态/详情栏（直连响应式 @State，绝不经由多参数 @Builder 缓存失效）
         Row({ space: 10 }) {
           if (this.detailItem !== null) {
-            SymbolGlyph(this.kindIcon(this.detailItem.kind))
-              .fontSize(16)
-              .fontColor([this.kindColor(this.detailItem.kind)])
-            Text(this.detailItem.name)
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.detailItem.isFolder
-              ? ('文件夹 · ' + this.detailItem.childCount + ' 项 · 已同步 ' + this.detailItem.syncedCount +
-                (this.detailItem.unsyncedCount > 0 ? ' · 未同步 ' + this.detailItem.unsyncedCount : '') +
-                (this.detailItem.conflictCount > 0 ? ' · 冲突 ' + this.detailItem.conflictCount : ''))
-              : (this.kindLabel(this.detailItem.kind) + ' · ' + this.sizeLabel(this.detailItem.size) +
-                (this.detailItem.rev > 0 ? ' · v' + this.detailItem.rev : '') +
-                ' · ' + this.statusBadgeText(this.detailItem) +
-                ' · ' + this.shortTime(this.detailItem.updatedAt) +
-                (this.detailItem.sha256 !== '' ? ' · SHA ' + this.shaShort(this.detailItem.sha256) : '')))
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
+            Row({ space: 10 }) {
+              SymbolGlyph(this.kindIcon(this.detailItem.kind))
+                .fontSize(16)
+                .fontColor([this.kindColor(this.detailItem.kind)])
+              Text(this.detailItem.name)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.detailItem.isFolder
+                ? ('文件夹 · ' + this.detailItem.childCount + ' 项 · 已同步 ' + this.detailItem.syncedCount +
+                  (this.detailItem.unsyncedCount > 0 ? ' · 未同步 ' + this.detailItem.unsyncedCount : '') +
+                  (this.detailItem.conflictCount > 0 ? ' · 冲突 ' + this.detailItem.conflictCount : ''))
+                : (this.kindLabel(this.detailItem.kind) + ' · ' + this.sizeLabel(this.detailItem.size) +
+                  (this.detailItem.rev > 0 ? ' · v' + this.detailItem.rev : '') +
+                  ' · ' + this.statusBadgeText(this.detailItem) +
+                  ' · ' + this.shortTime(this.detailItem.updatedAt) +
+                  (this.detailItem.sha256 !== '' ? ' · SHA ' + this.shaShort(this.detailItem.sha256) : '')))
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
 
-            if (this.detailItem.isFolder) {
-              Text('打开 ›')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_accent'))
-                .onClick(() => {
-                  if (this.detailItem !== null) {
-                    this.enterDir(this.detailItem.relPath);
-                  }
-                })
-            } else if (this.detailItem.fileId !== '') {
-              Text('下载')
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_accent'))
-                .onClick(() => {
-                  if (this.detailItem !== null) {
-                    this.downloadWorkspaceFile(this.detailItem);
-                  }
-                })
-              Text('版本')
+              if (this.detailItem.isFolder) {
+                Text('打开 ›')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_accent'))
+                  .onClick(() => {
+                    if (this.detailItem !== null) {
+                      this.enterDir(this.detailItem.relPath);
+                    }
+                  })
+              } else if (this.detailItem.fileId !== '') {
+                Text('下载')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_accent'))
+                  .onClick(() => {
+                    if (this.detailItem !== null) {
+                      this.downloadWorkspaceFile(this.detailItem);
+                    }
+                  })
+                Text('版本')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .onClick(() => {
+                    if (this.detailItem !== null) {
+                      this.loadVersionsById(this.detailItem.fileId, this.detailItem.name);
+                    }
+                  })
+              }
+              Text('操作')
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_text_secondary'))
                 .onClick(() => {
                   if (this.detailItem !== null) {
-                    this.loadVersionsById(this.detailItem.fileId, this.detailItem.name);
+                    this.activeMenuKey = this.detailItem.key;
                   }
                 })
             }
-            Text('操作')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
-              .onClick(() => {
-                if (this.detailItem !== null) {
-                  this.activeMenuKey = this.detailItem.key;
-                }
-              })
+            .layoutWeight(1)
+            .alignItems(VerticalAlign.Center)
+            .transition(pageEnterTransition())
           } else {
-            Text(this.bottomTotal + ' 项 · 已同步 ' + this.bottomSynced + ' · 未同步 ' + this.bottomUnsynced +
-              (this.syncConfig.folderLabel !== '' ? ' · ' + this.syncConfig.folderLabel : ''))
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text('刷新')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
-              .onClick(() => this.refreshWorkspace(true))
+            Row({ space: 10 }) {
+              Text(this.bottomTotal + ' 项 · 已同步 ' + this.bottomSynced + ' · 未同步 ' + this.bottomUnsynced +
+                (this.syncConfig.folderLabel !== '' ? ' · ' + this.syncConfig.folderLabel : ''))
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text('刷新')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_secondary'))
+                .onClick(() => this.refreshWorkspace(true))
+            }
+            .layoutWeight(1)
+            .alignItems(VerticalAlign.Center)
+            .transition(pageEnterTransition())
           }
         }
         .width('100%')

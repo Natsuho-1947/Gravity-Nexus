@@ -2,6 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
+import { GNX_ANIM_FAST_MS, slideDownTransition } from '../components/Motion';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
@@ -23,6 +24,9 @@ export struct HomePage {
   @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
   @State mapMsg: string = ''; // PR #21：首页地图跳转降级提示
   @State hoverRowId: string = ''; // 右侧地图边条悬停展开的行
+  @State hoveredTile: string = '';
+  @State pressedTile: string = '';
+  @State connPulse: boolean = false;
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
@@ -70,6 +74,7 @@ export struct HomePage {
 
   private refreshStatus(): void {
     this.connState = 0;
+    this.connPulse = true;
     this.statusName = '';
     this.statusPhase = '';
     this.statusTime = '';
@@ -77,6 +82,7 @@ export struct HomePage {
       .then((status: WorkspaceStatus) => {
         hilog.info(DOMAIN, TAG, 'workspace status fetched: %{public}s', status.serverTime);
         this.connState = 1;
+        this.connPulse = false;
         this.statusName = status.workspaceName + ' · ' + status.version;
         this.statusPhase = status.phase;
         this.statusTime = status.serverTime;
@@ -84,6 +90,7 @@ export struct HomePage {
       .catch((err: Error) => {
         hilog.error(DOMAIN, TAG, 'workspace status failed: %{public}s', err.message);
         this.connState = 2;
+        this.connPulse = false;
       });
   }
 
@@ -95,6 +102,19 @@ export struct HomePage {
           Circle({ width: 8, height: 8 })
             .fill(this.connState === 1 ? $r('app.color.gnx_success') :
               (this.connState === 2 ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary')))
+            .opacity(this.connState === 0 && this.connPulse ? 0.35 : 1)
+            .scale({
+              x: this.connState === 0 && this.connPulse ? 1.25 : 1,
+              y: this.connState === 0 && this.connPulse ? 1.25 : 1
+            })
+            .animation(this.connState === 0 && this.connPulse
+              ? { duration: 700, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut }
+              : { duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+            .onAppear(() => {
+              if (this.connState === 0) {
+                this.connPulse = true;
+              }
+            })
           Text('后端状态')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
@@ -123,6 +143,23 @@ export struct HomePage {
       .alignItems(HorizontalAlign.Start)
       .width('100%')
       .height(148)
+      .scale({
+        x: this.pressedTile === 'status' ? 0.985 : (this.hoveredTile === 'status' ? 1.01 : 1),
+        y: this.pressedTile === 'status' ? 0.985 : (this.hoveredTile === 'status' ? 1.01 : 1)
+      })
+      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+      .onHover((isHover: boolean) => {
+        this.hoveredTile = isHover ? 'status' : (this.hoveredTile === 'status' ? '' : this.hoveredTile);
+      })
+      .onTouch((ev: TouchEvent) => {
+        if (ev.type === TouchType.Down) {
+          this.pressedTile = 'status';
+        } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+          if (this.pressedTile === 'status') {
+            this.pressedTile = '';
+          }
+        }
+      })
       .onClick(() => {
         this.refreshStatus();
       })
@@ -165,6 +202,23 @@ export struct HomePage {
       }
       .alignItems(HorizontalAlign.Start)
       .width('100%')
+      .scale({
+        x: this.pressedTile === 'approval' ? 0.985 : (this.hoveredTile === 'approval' ? 1.01 : 1),
+        y: this.pressedTile === 'approval' ? 0.985 : (this.hoveredTile === 'approval' ? 1.01 : 1)
+      })
+      .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+      .onHover((isHover: boolean) => {
+        this.hoveredTile = isHover ? 'approval' : (this.hoveredTile === 'approval' ? '' : this.hoveredTile);
+      })
+      .onTouch((ev: TouchEvent) => {
+        if (ev.type === TouchType.Down) {
+          this.pressedTile = 'approval';
+        } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+          if (this.pressedTile === 'approval') {
+            this.pressedTile = '';
+          }
+        }
+      })
       .onClick(() => {
         this.hoverRowId = '';
         this.onOpenTab(14);
@@ -278,9 +332,23 @@ export struct HomePage {
     .padding({ left: 0, right: 8 })
     .borderRadius(10)
     .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .scale({
+      x: this.pressedTile === rowKey ? 0.985 : 1,
+      y: this.pressedTile === rowKey ? 0.985 : 1
+    })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .onHover((isHover: boolean) => {
       // 鼠标移入整行即展开地图侧边条
       this.hoverRowId = isHover ? rowKey : '';
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressedTile = rowKey;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        if (this.pressedTile === rowKey) {
+          this.pressedTile = '';
+        }
+      }
     })
     .onClick(onRowTap)
   }
@@ -404,64 +472,82 @@ export struct HomePage {
   @Builder
   overdueCard() {
     if (this.overdueProjects.length > 0) {
-      GlassCard() {
-        Column({ space: 12 }) {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-              .fontSize(22)
-              .fontColor([$r('app.color.gnx_error')])
-            Text('超时项')
-              .fontSize(17)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
-              .layoutWeight(1)
-            Text(this.overdueProjects.length + ' 个超时')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_error'))
-          }
-          .width('100%')
-
-          ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
-            Row({ space: 0 }) {
-              this.sideTag(p)
-              Row({ space: 10 }) {
-                Circle({ width: 10, height: 10 })
-                  .fill(p.color)
-                Text(p.name)
-                  .fontSize(15)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                  .layoutWeight(1)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
-                  .fontSize(12)
-                  .fontColor($r('app.color.gnx_error'))
-              }
-              .layoutWeight(1)
-              .padding({ left: 12, right: 12 })
-              .alignItems(VerticalAlign.Center)
+      Column() {
+        GlassCard() {
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(22)
+                .fontColor([$r('app.color.gnx_error')])
+              Text('超时项')
+                .fontSize(17)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.gnx_text_primary'))
+                .layoutWeight(1)
+              Text(this.overdueProjects.length + ' 个超时')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_error'))
             }
             .width('100%')
-            .constraintSize({ minHeight: 46 })
-            .padding({ left: 0, right: 12 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
-              this.onOpenTab(isSchedule(p) ? 14 : 3);
-            })
-          }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
-          if (this.overdueProjects.length > 4) {
-            Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+
+            ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
+              Row({ space: 0 }) {
+                this.sideTag(p)
+                Row({ space: 10 }) {
+                  Circle({ width: 10, height: 10 })
+                    .fill(p.color)
+                  Text(p.name)
+                    .fontSize(15)
+                    .fontColor($r('app.color.gnx_text_primary'))
+                    .layoutWeight(1)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_error'))
+                }
+                .layoutWeight(1)
+                .padding({ left: 12, right: 12 })
+                .alignItems(VerticalAlign.Center)
+              }
               .width('100%')
-              .textAlign(TextAlign.Center)
+              .constraintSize({ minHeight: 46 })
+              .padding({ left: 0, right: 12 })
+              .borderRadius(10)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .scale({
+                x: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1,
+                y: this.pressedTile === ('overdue-' + p.id) ? 0.985 : 1
+              })
+              .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+              .onTouch((ev: TouchEvent) => {
+                if (ev.type === TouchType.Down) {
+                  this.pressedTile = 'overdue-' + p.id;
+                } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                  if (this.pressedTile === ('overdue-' + p.id)) {
+                    this.pressedTile = '';
+                  }
+                }
+              })
+              .onClick(() => {
+                // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
+                this.onOpenTab(isSchedule(p) ? 14 : 3);
+              })
+            }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
+            if (this.overdueProjects.length > 4) {
+              Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+                .width('100%')
+                .textAlign(TextAlign.Center)
+            }
           }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
       }
+      .width('100%')
+      .transition(slideDownTransition())
     }
   }
 
@@ -479,6 +565,7 @@ export struct HomePage {
           .fontSize(11)
           .fontColor($r('app.color.gnx_text_tertiary'))
           .width('100%')
+          .transition(slideDownTransition())
       }
 
       this.scheduleCard()

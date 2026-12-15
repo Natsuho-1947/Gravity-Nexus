@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
+import { GNX_ANIM_BASE_MS, GNX_ANIM_FAST_MS, pageEnterTransition, popInTransition,
+  slideDownTransition, slideUpTransition } from '../components/Motion';
 import { Contact, ContactStore } from '../model/Contact';
 import { ChatMsg, ChatStore, ChatThread } from '../model/ChatStore';
 import { FileClipboardItem, FileClipboardStore, formatFileSize, shortSha256 } from '../model/FileWorkspace';
@@ -24,6 +26,9 @@ export struct TeamPage {
   @State chatNotice: string = '';
   @State chatNoticeError: boolean = false;
   @State activeBubbleMenuIdx: number = -1;
+  @State hoveredContactId: string = '';
+  @State pressedContactId: string = '';
+  @State pressedSend: boolean = false;
   private lastBubbleTapIdx: number = -1;
   private lastBubbleTapTime: number = 0;
   // 模块级静态历史：TeamPage 因条件渲染重建时聊天记录不丢（内存级保留）
@@ -378,7 +383,29 @@ export struct TeamPage {
     .height(48)
     .padding({ left: 12, right: 12 })
     .borderRadius(10)
-    .backgroundColor(this.selectedId === c.id ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .backgroundColor(this.selectedId === c.id ? $r('app.color.gnx_nav_active_bg')
+      : (this.hoveredContactId === c.id ? $r('app.color.gnx_surface') : Color.Transparent))
+    .scale({
+      x: this.pressedContactId === c.id ? 0.98 : 1,
+      y: this.pressedContactId === c.id ? 0.98 : 1
+    })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .onHover((isHover: boolean) => {
+      if (isHover) {
+        this.hoveredContactId = c.id;
+      } else if (this.hoveredContactId === c.id) {
+        this.hoveredContactId = '';
+      }
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressedContactId = c.id;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        if (this.pressedContactId === c.id) {
+          this.pressedContactId = '';
+        }
+      }
+    })
     .onClick(() => this.openChat(c.id))
   }
 
@@ -525,6 +552,7 @@ export struct TeamPage {
               .borderRadius(10)
               .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
               .flexShrink(0)
+              .transition(popInTransition())
               .onClick(() => this.openAttachment(m, idx))
             } else if (m.fileId !== '') {
               Text('下载')
@@ -535,6 +563,7 @@ export struct TeamPage {
                 .borderRadius(10)
                 .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
                 .flexShrink(0)
+                .transition(popInTransition())
                 .onClick(() => this.downloadAttachment(m, idx, false))
             }
           }
@@ -594,6 +623,12 @@ export struct TeamPage {
     }
     .width('100%')
     .justifyContent(m.fromMe ? FlexAlign.End : FlexAlign.Start)
+    .transition(TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY
+        .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+        .animation({ duration: GNX_ANIM_BASE_MS, curve: Curve.EaseOut }),
+      TransitionEffect.IDENTITY
+    ))
   }
 
   @Builder
@@ -621,6 +656,7 @@ export struct TeamPage {
       }
       .width(300)
       .margin({ top: 48 })
+      .transition(pageEnterTransition())
     } else {
       Column() {
         Row({ space: 10 }) {
@@ -707,6 +743,7 @@ export struct TeamPage {
           .margin({ top: 8 })
           .borderRadius(10)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .transition(slideUpTransition())
         }
 
         Row({ space: 8 }) {
@@ -735,6 +772,7 @@ export struct TeamPage {
             .justifyContent(FlexAlign.Center)
             .borderRadius(17)
             .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .transition(popInTransition())
             .onClick(() => this.pasteAndSendFile())
           }
 
@@ -748,6 +786,18 @@ export struct TeamPage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(17)
           .backgroundColor($r('app.color.gnx_accent'))
+          .scale({
+            x: this.pressedSend ? 0.92 : 1,
+            y: this.pressedSend ? 0.92 : 1
+          })
+          .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+          .onTouch((ev: TouchEvent) => {
+            if (ev.type === TouchType.Down) {
+              this.pressedSend = true;
+            } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+              this.pressedSend = false;
+            }
+          })
           .onClick(() => this.sendMessage())
         }
         .width('100%')
@@ -761,6 +811,7 @@ export struct TeamPage {
       .backdropBlur(8)
       .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
       .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
+      .transition(pageEnterTransition())
     }
   }
 
@@ -799,7 +850,11 @@ export struct TeamPage {
         Scroll() {
           Column({ space: 4 }) {
             if (this.showAdd) {
-              this.addForm()
+              Column() {
+                this.addForm()
+              }
+              .width('100%')
+              .transition(slideDownTransition())
             }
             ForEach(this.contacts, (c: Contact) => {
               this.contactRow(c)

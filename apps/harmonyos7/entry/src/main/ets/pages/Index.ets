@@ -18,6 +18,7 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
+import { GNX_ANIM_FAST_MS, pageEnterTransition } from '../components/Motion';
 
 class SearchResult {
   label: string = '';
@@ -38,6 +39,8 @@ class SearchResult {
 struct Index {
   @State currentTab: number = 0;
   @State sidebarExpanded: boolean = true;
+  @State hoveredTab: number = -1;
+  @State pressedTab: number = -1;
   @State searchQuery: string = '';
   @State searchProjects: Project[] = [];
   @State searchContacts: Contact[] = [];
@@ -121,6 +124,11 @@ struct Index {
       SymbolGlyph(this.currentTab === index ? iconActive : iconNormal)
         .fontSize(20)
         .fontColor([this.currentTab === index ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+        .scale({
+          x: this.currentTab === index ? 1.06 : 1,
+          y: this.currentTab === index ? 1.06 : 1
+        })
+        .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.Smooth })
       if (this.sidebarExpanded) {
         Text(label)
           .fontSize(14)
@@ -134,8 +142,27 @@ struct Index {
     .height(44)
     .padding({ left: 10, right: 10 })
     .borderRadius(10)
-    .backgroundColor(this.currentTab === index ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .backgroundColor(this.currentTab === index
+      ? $r('app.color.gnx_nav_active_bg')
+      : (this.hoveredTab === index ? $r('app.color.gnx_glass_surface') : Color.Transparent))
+    .scale({
+      x: this.pressedTab === index ? 0.97 : 1,
+      y: this.pressedTab === index ? 0.97 : 1
+    })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
+    .onHover((hovered: boolean) => {
+      this.hoveredTab = hovered ? index : (this.hoveredTab === index ? -1 : this.hoveredTab);
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressedTab = index;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        if (this.pressedTab === index) {
+          this.pressedTab = -1;
+        }
+      }
+    })
     .onClick(() => {
       this.currentTab = index;
     })
@@ -389,43 +416,101 @@ struct Index {
           }
           .layoutWeight(1)
           .height('100%')
+          .transition(pageEnterTransition())
         } else {
           Scroll() {
             Column() {
               if (this.currentTab === 0) {
-                HomePage({
-                  onOpenTab: (tab: number): void => {
-                    this.currentTab = tab;
-                  }
-                })
+                Column() {
+                  HomePage({
+                    onOpenTab: (tab: number): void => {
+                      this.currentTab = tab;
+                    }
+                  })
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 1) {
-                AgentPage()
+                Column() {
+                  AgentPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 2) {
-                CalendarPage()
+                Column() {
+                  CalendarPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 3) {
-                ProjectsPage()
+                Column() {
+                  ProjectsPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 14) {
-                // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
-                // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
-                SchedulePage()
+                Column() {
+                  // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+                  // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+                  SchedulePage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 4) {
-                NotesPage()
+                Column() {
+                  NotesPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 5) {
-                ScheduledTasksPage()
+                Column() {
+                  ScheduledTasksPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 6) {
-                TeamPage()
+                Column() {
+                  TeamPage()
+                }
+                .width('100%')
+                .height('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 7) {
-                GroupsPage()
+                Column() {
+                  GroupsPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 8) {
-                ModelsPage()
+                Column() {
+                  ModelsPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 9) {
-                OpenClawPage()
+                Column() {
+                  OpenClawPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 10) {
-                SkillsPage()
+                Column() {
+                  SkillsPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else if (this.currentTab === 11) {
-                TerminalPage()
+                Column() {
+                  TerminalPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               } else {
-                ActivityPage()
+                Column() {
+                  ActivityPage()
+                }
+                .width('100%')
+                .transition(pageEnterTransition())
               }
             }
             .width('100%')
