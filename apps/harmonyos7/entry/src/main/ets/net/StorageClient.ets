@@ -130,7 +130,7 @@ export class StorageClient {
   static async list(): Promise<FileMeta[]> {
     const resp: StorageResponse = await StorageClient.transport().send('GET', '/files', {});
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '获取文件列表失败'));
+      throw StorageClient.makeError(resp, '获取文件列表失败');
     }
     const payload: FileListPayload = JSON.parse(resp.bodyText) as FileListPayload;
     const out: FileMeta[] = [];
@@ -158,7 +158,7 @@ export class StorageClient {
     };
     const resp: StorageResponse = await StorageClient.transport().send('POST', '/files', headers, bytes);
     if (resp.status !== 201) {
-      throw new Error(StorageClient.errorMessage(resp, '上传失败'));
+      throw StorageClient.makeError(resp, '上传失败');
     }
     const meta: FileMeta = StorageClient.normalize(JSON.parse(resp.bodyText) as FileMeta);
     if (meta.sha256.toLowerCase() !== localSha) {
@@ -171,7 +171,7 @@ export class StorageClient {
   static async download(id: string): Promise<DownloadResult> {
     const resp: StorageResponse = await StorageClient.transport().send('GET', '/files/' + encodeURIComponent(id) + '/content', {});
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '下载失败'));
+      throw StorageClient.makeError(resp, '下载失败');
     }
     const expected: string = (resp.headers['x-file-sha256'] !== undefined
       ? resp.headers['x-file-sha256'] : '').toLowerCase();
@@ -189,7 +189,7 @@ export class StorageClient {
   static async remove(id: string): Promise<void> {
     const resp: StorageResponse = await StorageClient.transport().send('DELETE', '/files/' + encodeURIComponent(id), {});
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '删除失败'));
+      throw StorageClient.makeError(resp, '删除失败');
     }
   }
 
@@ -207,20 +207,38 @@ export class StorageClient {
     return out;
   }
 
-  // 服务端统一错误信封 { error: { code, message } } → 可读文案（离线等异常由调用方兜底）
-  static errorMessage(resp: StorageResponse, fallback: string): string {
+  // 服务端统一错误信封 { error: { code, message } } → 结构化错误（保留 HTTP status 与 error.code）
+  static makeError(resp: StorageResponse, fallback: string): StorageApiError {
     try {
       const body: Object = JSON.parse(resp.bodyText) as Object;
       const err: Object = (body as Record<string, Object>)['error'];
       if (err !== undefined) {
-        const code: string = String((err as Record<string, string>)['code']);
-        const message: string = String((err as Record<string, string>)['message']);
-        return message !== '' ? message : code;
+        const rawCode: Object | undefined = (err as Record<string, Object>)['code'];
+        const rawMsg: Object | undefined = (err as Record<string, Object>)['message'];
+        const code: string = typeof rawCode === 'string' ? rawCode : '';
+        const message: string = typeof rawMsg === 'string' ? rawMsg : '';
+        const text: string = message !== '' ? message : (code !== '' ? code : fallback + '（HTTP ' + resp.status + '）');
+        return new StorageApiError(resp.status, code, text);
       }
     } catch (e) {
       // 非 JSON（例如网关错误页）
     }
-    return fallback + '（HTTP ' + resp.status + '）';
+    return new StorageApiError(resp.status, '', fallback + '（HTTP ' + resp.status + '）');
+  }
+
+  static errorMessage(resp: StorageResponse, fallback: string): string {
+    return StorageClient.makeError(resp, fallback).message;
+  }
+}
+
+export class StorageApiError extends Error {
+  status: number = 0;
+  code: string = '';
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -345,7 +363,7 @@ export class StorageClientChunked {
     const resp: StorageResponse = await StorageClient.transportSend('POST', '/files/uploads',
       { 'Content-Type': 'application/json' }, encodeUtf8(body));
     if (resp.status !== 201) {
-      throw new Error(StorageClient.errorMessage(resp, '初始化上传失败'));
+      throw StorageClient.makeError(resp, '初始化上传失败');
     }
     return StorageClientChunked.parseSession(resp.bodyText);
   }
@@ -354,7 +372,7 @@ export class StorageClientChunked {
     const resp: StorageResponse = await StorageClient.transportSend('GET',
       '/files/uploads/' + encodeURIComponent(uploadId), {});
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '查询上传进度失败'));
+      throw StorageClient.makeError(resp, '查询上传进度失败');
     }
     return StorageClientChunked.parseSession(resp.bodyText);
   }
@@ -365,7 +383,7 @@ export class StorageClientChunked {
       '/files/uploads/' + encodeURIComponent(uploadId) + '/chunks/' + index,
       { 'Content-Type': 'application/octet-stream', 'X-Chunk-Sha256': chunkSha }, bytes);
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '分片上传失败'));
+      throw StorageClient.makeError(resp, '分片上传失败');
     }
   }
 
@@ -377,7 +395,7 @@ export class StorageClientChunked {
       throw new UploadConflictError();
     }
     if (resp.status !== 201) {
-      throw new Error(StorageClient.errorMessage(resp, '完成上传失败'));
+      throw StorageClient.makeError(resp, '完成上传失败');
     }
     const meta: FileMeta = JSON.parse(resp.bodyText) as FileMeta;
     return meta;
@@ -450,11 +468,14 @@ export class StorageClientChunked {
       return meta;
     } catch (err) {
       const msg: string = (err as Error).message;
-      const terminal: boolean = err instanceof UploadConflictError || msg.indexOf('HASH_MISMATCH') >= 0
-        || msg.indexOf('NOT_FOUND') >= 0 || msg.indexOf('版本冲突') >= 0;
+      const apiCode: string = err instanceof StorageApiError ? err.code : '';
+      const isHashMismatch: boolean = apiCode === 'HASH_MISMATCH' || msg.indexOf('HASH_MISMATCH') >= 0
+        || msg.indexOf('SHA-256 mismatch') >= 0;
+      const terminal: boolean = err instanceof UploadConflictError || isHashMismatch
+        || apiCode === 'NOT_FOUND' || msg.indexOf('NOT_FOUND') >= 0 || msg.indexOf('版本冲突') >= 0;
       if (terminal) {
         UploadSessionStore.remove(sessionKey);
-        if (msg.indexOf('HASH_MISMATCH') >= 0) {
+        if (isHashMismatch) {
           try {
             await StorageClientChunked.cancel(info.uploadId);
           } catch (e) {
@@ -470,7 +491,7 @@ export class StorageClientChunked {
     const resp: StorageResponse = await StorageClient.transportSend('GET',
       '/files/' + encodeURIComponent(id) + '/versions', {});
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '获取版本历史失败'));
+      throw StorageClient.makeError(resp, '获取版本历史失败');
     }
     const payload: VersionListPayload = JSON.parse(resp.bodyText) as VersionListPayload;
     const out: VersionMeta[] = [];
@@ -489,7 +510,7 @@ export class StorageClientChunked {
     const resp: StorageResponse = await StorageClient.transportSend('GET',
       '/files/' + encodeURIComponent(id) + '/versions/' + rev + '/content', {});
     if (resp.status !== 200) {
-      throw new Error(StorageClient.errorMessage(resp, '下载历史版本失败'));
+      throw StorageClient.makeError(resp, '下载历史版本失败');
     }
     const expected: string = (resp.headers['x-file-sha256'] !== undefined
       ? resp.headers['x-file-sha256'] : '').toLowerCase();

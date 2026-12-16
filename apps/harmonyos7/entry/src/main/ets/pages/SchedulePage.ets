@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
+import { MacFloat } from '../components/MacFloat';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
@@ -1354,7 +1355,7 @@ export struct SchedulePage {
 
   @Builder
   scheduleCard(s: Schedule) {
-    GlassCard() {
+    GlassCard({ interactive: this.expandedId !== s.id }) {
       if (this.expandedId === s.id) {
         this.expandedCard(s)
       } else {
@@ -1432,20 +1433,22 @@ export struct SchedulePage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Row({ space: 3 }) {
-                SymbolGlyph($r('sys.symbol.map'))
-                  .fontSize(9)
-                  .fontColor([$r('app.color.gnx_accent')])
-                Text('地图')
-                  .fontSize(10)
-                  .fontColor($r('app.color.gnx_accent'))
+              MacFloat({ radius: 11 }) {
+                Row({ space: 3 }) {
+                  SymbolGlyph($r('sys.symbol.map'))
+                    .fontSize(9)
+                    .fontColor([$r('app.color.gnx_accent')])
+                  Text('地图')
+                    .fontSize(10)
+                    .fontColor($r('app.color.gnx_accent'))
+                }
+                .padding({ left: 8, right: 8 })
+                .height(22)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(11)
+                .backgroundColor($r('app.color.gnx_glass_border'))
+                .onClick(() => this.openMap(s.location))
               }
-              .padding({ left: 8, right: 8 })
-              .height(22)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(11)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.openMap(s.location))
             }
             .width('100%')
             .onClick(() => this.openMap(s.location))
@@ -1586,20 +1589,22 @@ export struct SchedulePage {
           .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
             t.location = v;
           }))
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.map'))
-            .fontSize(12)
-            .fontColor([$r('app.color.gnx_accent')])
-          Text('地图导航')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_accent'))
+        MacFloat({ radius: 16 }) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.map'))
+              .fontSize(12)
+              .fontColor([$r('app.color.gnx_accent')])
+            Text('地图导航')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_accent'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.openMap(s.location))
         }
-        .padding({ left: 12, right: 12 })
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.openMap(s.location))
       }
       .width('100%')
 
@@ -1608,17 +1613,19 @@ export struct SchedulePage {
         Text('日期')
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_secondary'))
-        Row() {
-          Text(s.date === '' ? '选择日期' : formatShort(s.date))
-            .fontSize(12)
-            .fontColor(s.date === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+        MacFloat({ radius: 16 }) {
+          Row() {
+            Text(s.date === '' ? '选择日期' : formatShort(s.date))
+              .fontSize(12)
+              .fontColor(s.date === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(32)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(16)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => this.pickScheduleDate(s))
         }
-        .padding({ left: 12, right: 12 })
-        .height(32)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.pickScheduleDate(s))
       }
       .width('100%')
 
@@ -1769,32 +1776,75 @@ export struct SchedulePage {
       }
       .width('100%')
 
-      Row() {
+      Row({ space: 8 }) {
         Blank()
         if (s.status === 'planned') {
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_success')])
-            Text('日程完成')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_success'))
+          MacFloat({ radius: 15 }) {
+            Row({ space: 5 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_success')])
+              Text('日程完成')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.markDone(s.id);
+              this.collapseCard();
+              this.refresh();
+            })
           }
-          .padding({ left: 14, right: 14 })
-          .height(30)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.markDone(s.id);
-            this.collapseCard();
-            this.refresh();
-          })
+          MacFloat({ radius: 15 }) {
+            Row({ space: 5 }) {
+              SymbolGlyph($r('sys.symbol.xmark_circle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_text_tertiary')])
+              Text('取消日程')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_text_tertiary'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.cancelSchedule(s.id);
+              this.collapseCard();
+            })
+          }
+        } else {
+          MacFloat({ radius: 15 }) {
+            Row({ space: 5 }) {
+              SymbolGlyph($r('sys.symbol.clock'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_accent')])
+              Text('恢复进行中')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_accent'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.restoreStatus(s.id);
+              this.collapseCard();
+            })
+          }
+        }
+        MacFloat({ radius: 15 }) {
           Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.xmark_circle'))
+            SymbolGlyph($r('sys.symbol.trash'))
               .fontSize(13)
               .fontColor([$r('app.color.gnx_text_tertiary')])
-            Text('取消日程')
+            Text('删除日程')
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_tertiary'))
           }
@@ -1803,43 +1853,8 @@ export struct SchedulePage {
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.cancelSchedule(s.id);
-            this.collapseCard();
-          })
-        } else {
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.clock'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_accent')])
-            Text('恢复进行中')
-              .fontSize(12)
-              .fontColor($r('app.color.gnx_accent'))
-          }
-          .padding({ left: 14, right: 14 })
-          .height(30)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.restoreStatus(s.id);
-            this.collapseCard();
-          })
+          .onClick(() => this.confirmRemove(s))
         }
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(13)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
-          Text('删除日程')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-        }
-        .padding({ left: 14, right: 14 })
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(15)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.confirmRemove(s))
       }
       .width('100%')
     }
@@ -2026,41 +2041,47 @@ export struct SchedulePage {
             .onClick(() => this.openMap(prop.location))
           }
           Row({ space: 8 }) {
-            Row() {
-              Text('编辑')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_primary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('编辑')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_primary'))
+              }
+              .padding({ left: 12, right: 12 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.beginProposalEdit(prop))
             }
-            .padding({ left: 12, right: 12 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.beginProposalEdit(prop))
             Blank()
-            Row() {
-              Text('拒绝')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('拒绝')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+              }
+              .padding({ left: 12, right: 12 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.rejectProposal(prop.id))
             }
-            .padding({ left: 12, right: 12 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.rejectProposal(prop.id))
-            Row() {
-              Text('批准并加入日程')
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_success'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('批准并加入日程')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_success'))
+              }
+              .padding({ left: 12, right: 12 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.approveProposal(prop))
             }
-            .padding({ left: 12, right: 12 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.approveProposal(prop))
           }
           .width('100%')
         }
@@ -2989,32 +3010,36 @@ export struct SchedulePage {
 
         Row({ space: 10 }) {
           Blank()
-          Row() {
-            Text('取消')
-              .fontSize(13)
-              .fontColor($r('app.color.gnx_text_secondary'))
+          MacFloat({ radius: 16 }) {
+            Row() {
+              Text('取消')
+                .fontSize(13)
+                .fontColor($r('app.color.gnx_text_secondary'))
+            }
+            .padding({ left: 16, right: 16 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.resetForm();
+              this.showForm = false;
+            })
           }
-          .padding({ left: 16, right: 16 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.resetForm();
-            this.showForm = false;
-          })
-          Row() {
-            Text('添加')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+          MacFloat({ radius: 16 }) {
+            Row() {
+              Text('添加')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+            }
+            .padding({ left: 16, right: 16 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_accent'))
+            .onClick(() => this.addSchedule())
           }
-          .padding({ left: 16, right: 16 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_accent'))
-          .onClick(() => this.addSchedule())
         }
         .width('100%')
       }
@@ -3044,78 +3069,90 @@ export struct SchedulePage {
             Text('已选 ' + this.selectedIds.length)
               .fontSize(11)
               .fontColor($r('app.color.gnx_text_secondary'))
-            Row() {
-              Text('全选')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_primary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('全选')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_primary'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.selectAllActive())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.selectAllActive())
-            Row() {
-              Text('取消全选')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_primary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('取消全选')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_primary'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.deselectAll())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.deselectAll())
-            Row() {
-              Text('完成')
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_success'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('完成')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_success'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.batchComplete())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.batchComplete())
-            Row() {
-              Text('删除')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('删除')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.confirmBatchDelete())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.confirmBatchDelete())
           }
         } else {
           Row({ space: 6 }) {
-            Row() {
-              SymbolGlyph($r('sys.symbol.clock'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_text_secondary')])
+            MacFloat({ radius: 15 }) {
+              Row() {
+                SymbolGlyph($r('sys.symbol.clock'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_text_secondary')])
+              }
+              .width(30)
+              .height(30)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(15)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.syncToSystemCalendar())
             }
-            .width(30)
-            .height(30)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.syncToSystemCalendar())
-            Row() {
-              SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_text_secondary')])
+            MacFloat({ radius: 15 }) {
+              Row() {
+                SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_text_secondary')])
+              }
+              .width(30)
+              .height(30)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(15)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                this.showForm = !this.showForm;
+              })
             }
-            .width(30)
-            .height(30)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              this.showForm = !this.showForm;
-            })
           }
         }
       }

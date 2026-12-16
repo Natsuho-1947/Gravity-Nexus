@@ -1,4 +1,5 @@
 import { GlassCard } from '../components/GlassCard';
+import { MacFloat } from '../components/MacFloat';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
@@ -778,59 +779,67 @@ export struct ProjectsPage {
       this.detailField('版本', 'v' + p.revision)
       Row({ space: 8 }) {
         if (!p.done) {
-          Row() {
-            Text('标记完成')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_success'))
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('标记完成')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => {
+              this.markDone(p.id);
+              this.sectionDetailId = '';
+              this.refresh();
+            })
           }
-          .padding({ left: 10, right: 10 })
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => {
-            this.markDone(p.id);
-            this.sectionDetailId = '';
-            this.refresh();
-          })
-          Row() {
-            Text('恢复（顺延至今日）')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_accent'))
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('恢复（顺延至今日）')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_accent'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => this.confirmRestoreOverdue(p))
           }
-          .padding({ left: 10, right: 10 })
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => this.confirmRestoreOverdue(p))
         } else {
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('恢复')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_accent'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => {
+              this.restoreDone(p.id);
+              this.sectionDetailId = '';
+            })
+          }
+        }
+        MacFloat({ radius: 13 }) {
           Row() {
-            Text('恢复')
+            Text('删除')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor($r('app.color.gnx_text_tertiary'))
           }
           .padding({ left: 10, right: 10 })
           .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
           .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => {
-            this.restoreDone(p.id);
-            this.sectionDetailId = '';
-          })
+          .onClick(() => this.confirmRemove(p))
         }
-        Row() {
-          Text('删除')
-            .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-        }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_glass_border'))
-        .onClick(() => this.confirmRemove(p))
       }
       .width('100%')
       .margin({ top: 4 })
@@ -845,7 +854,7 @@ export struct ProjectsPage {
   // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）
   @Builder
   projectCard(p: Project) {
-    GlassCard() {
+    GlassCard({ interactive: this.expandedId !== p.id }) {
       if (this.expandedId === p.id) {
         this.expandedCard(p)
       } else {
@@ -1196,42 +1205,46 @@ export struct ProjectsPage {
       }
       .width('100%')
 
-      Row() {
+      Row({ space: 8 }) {
         Blank()
         if (!p.done) {
+          MacFloat({ radius: 15 }) {
+            Row({ space: 5 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_success')])
+              Text('完成')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.markDone(p.id);
+              this.expandedId = '';
+              this.refresh();
+            })
+          }
+        }
+        MacFloat({ radius: 15 }) {
           Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle'))
+            SymbolGlyph($r('sys.symbol.trash'))
               .fontSize(13)
-              .fontColor([$r('app.color.gnx_success')])
-            Text('完成')
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+            Text('删除项目')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_success'))
+              .fontColor($r('app.color.gnx_text_tertiary'))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.markDone(p.id);
-            this.expandedId = '';
-            this.refresh();
-          })
+          .onClick(() => this.confirmRemove(p))
         }
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(13)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
-          Text('删除项目')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-        }
-        .padding({ left: 14, right: 14 })
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(15)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.confirmRemove(p))
       }
       .width('100%')
     }
@@ -1513,61 +1526,69 @@ export struct ProjectsPage {
           Text('日期')
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_secondary'))
-          Row() {
-            Text(this.newStart === '' ? '开始日期' : formatShort(this.newStart))
-              .fontSize(12)
-              .fontColor(this.newStart === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+          MacFloat({ radius: 16 }) {
+            Row() {
+              Text(this.newStart === '' ? '开始日期' : formatShort(this.newStart))
+                .fontSize(12)
+                .fontColor(this.newStart === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.pickDate(true))
           }
-          .padding({ left: 12, right: 12 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickDate(true))
           Text('至')
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_tertiary'))
-          Row() {
-            Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
-              .fontSize(12)
-              .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+          MacFloat({ radius: 16 }) {
+            Row() {
+              Text(this.newEnd === '' ? '结束日期' : formatShort(this.newEnd))
+                .fontSize(12)
+                .fontColor(this.newEnd === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => this.pickDate(false))
           }
-          .padding({ left: 12, right: 12 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => this.pickDate(false))
         }
         .width('100%')
 
         Row({ space: 10 }) {
           Blank()
-          Row() {
-            Text('取消')
-              .fontSize(13)
-              .fontColor($r('app.color.gnx_text_secondary'))
+          MacFloat({ radius: 16 }) {
+            Row() {
+              Text('取消')
+                .fontSize(13)
+                .fontColor($r('app.color.gnx_text_secondary'))
+            }
+            .padding({ left: 16, right: 16 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.showForm = false;
+            })
           }
-          .padding({ left: 16, right: 16 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.showForm = false;
-          })
-          Row() {
-            Text('添加')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+          MacFloat({ radius: 16 }) {
+            Row() {
+              Text('添加')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+            }
+            .padding({ left: 16, right: 16 })
+            .height(32)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(16)
+            .backgroundColor($r('app.color.gnx_accent'))
+            .onClick(() => this.addProject())
           }
-          .padding({ left: 16, right: 16 })
-          .height(32)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_accent'))
-          .onClick(() => this.addProject())
         }
         .width('100%')
       }
@@ -1589,66 +1610,76 @@ export struct ProjectsPage {
             Text('已选 ' + this.selectedIds.length)
               .fontSize(11)
               .fontColor($r('app.color.gnx_text_secondary'))
-            Row() {
-              Text('全选')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_primary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('全选')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_primary'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.selectAllActive())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.selectAllActive())
-            Row() {
-              Text('取消全选')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_primary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('取消全选')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_primary'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.deselectAll())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.deselectAll())
-            Row() {
-              Text('完成')
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_success'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('完成')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_success'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.batchComplete())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.batchComplete())
-            Row() {
-              Text('删除')
-                .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+            MacFloat({ radius: 14 }) {
+              Row() {
+                Text('删除')
+                  .fontSize(11)
+                  .fontColor($r('app.color.gnx_text_tertiary'))
+              }
+              .padding({ left: 10, right: 10 })
+              .height(28)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(14)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => this.confirmBatchDelete())
             }
-            .padding({ left: 10, right: 10 })
-            .height(28)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => this.confirmBatchDelete())
           }
         } else {
-          Row({ space: 6 }) {
-            SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
-              .fontSize(13)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+          MacFloat({ radius: 15 }) {
+            Row({ space: 6 }) {
+              SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width(30)
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.showForm = !this.showForm;
+            })
           }
-          .width(30)
-          .height(30)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.showForm = !this.showForm;
-          })
         }
       }
       .width('100%')

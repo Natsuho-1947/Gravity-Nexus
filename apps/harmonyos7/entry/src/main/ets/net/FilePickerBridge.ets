@@ -63,6 +63,7 @@ export class FilePickerHook {
   // 返回 null 表示用户取消
   static pickImpl: ((context: common.Context | undefined) => Promise<PickedFile | null>) | null = null;
   static saveImpl: ((context: common.Context | undefined, name: string, bytes: Uint8Array) => Promise<string>) | null = null;
+  static saveAsImpl: ((context: common.Context | undefined, name: string, bytes: Uint8Array) => Promise<string | null>) | null = null;
   static streamImpl: ((context: common.Context | undefined) => Promise<FileStream | null>) | null = null;
 }
 
@@ -172,6 +173,23 @@ export class FilePickerBridge {
     }
   }
 
+  private static writeBytesToPath(targetPath: string, bytes: Uint8Array): void {
+    let file: fileIo.File | null = null;
+    try {
+      file = fileIo.openSync(targetPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      fileIo.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    } finally {
+      if (file !== null) {
+        try {
+          fileIo.closeSync(file);
+        } catch (e) {
+          // 关闭失败不覆盖原始异常
+        }
+      }
+    }
+  }
+
   // 保存下载内容到应用沙箱 filesDir（返回落地路径）
   static async saveBytes(context: common.Context | undefined, name: string, bytes: Uint8Array): Promise<string> {
     if (FilePickerHook.saveImpl !== null) {
@@ -188,22 +206,36 @@ export class FilePickerBridge {
     }
     const safe: string = FilePickerBridge.sanitizeName(name);
     const path: string = dir + '/' + safe;
-    let file: fileIo.File | null = null;
     try {
-      file = fileIo.openSync(path,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      FilePickerBridge.writeBytesToPath(path, bytes);
       return path;
     } catch (err) {
       throw new Error('写入下载文件失败');
-    } finally {
-      if (file !== null) {
-        try {
-          fileIo.closeSync(file);
-        } catch (e) {
-          // 关闭失败不覆盖原始异常
-        }
-      }
+    }
+  }
+
+  // 另存为：弹出系统 DocumentViewPicker 保存目录选择（用户取消返回 null）
+  static async saveAs(context: common.Context | undefined, name: string, bytes: Uint8Array): Promise<string | null> {
+    if (FilePickerHook.saveAsImpl !== null) {
+      return await FilePickerHook.saveAsImpl(context, name, bytes);
+    }
+    if (context === undefined) {
+      throw new Error('缺少上下文，无法另存文件');
+    }
+    const safe: string = FilePickerBridge.sanitizeName(name);
+    const viewPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+    const saveOpts: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+    saveOpts.newFileNames = [safe];
+    const uris: string[] = await viewPicker.save(saveOpts);
+    if (uris.length === 0) {
+      return null;
+    }
+    const destUri: string = uris[0];
+    try {
+      FilePickerBridge.writeBytesToPath(destUri, bytes);
+      return destUri;
+    } catch (err) {
+      throw new Error('另存为写入失败');
     }
   }
 

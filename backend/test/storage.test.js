@@ -415,3 +415,33 @@ test('chunked: cancel removes upload session', async () => {
   const after = await request('GET', '/files/uploads/' + uploadId);
   assert.equal(after.status, 404);
 });
+
+test('folder-sync: nested relative path round-trips via chunked upload and list', async () => {
+  const payload = Buffer.from('nested folder sync content', 'utf8');
+  const fullSha = crypto.createHash('sha256').update(payload).digest('hex');
+  const relPath = 'docs/子目录/readme.md';
+  const init = await initUpload({
+    name: relPath,
+    mimeType: 'text/markdown',
+    totalSize: payload.length,
+    chunkSize: 64,
+    expectedSha256: fullSha
+  });
+  assert.equal(init.status, 201);
+  const put = await request('PUT', '/files/uploads/' + init.json.uploadId + '/chunks/0', {
+    body: payload,
+    headers: { 'X-Chunk-Sha256': fullSha }
+  });
+  assert.equal(put.status, 200);
+  const fin = await request('POST', '/files/uploads/' + init.json.uploadId + '/complete', { json: {} });
+  assert.equal(fin.status, 201);
+  assert.equal(fin.json.name, relPath);
+  const list = await request('GET', '/files');
+  assert.equal(list.status, 200);
+  const found = list.json.files.find((f) => f.id === fin.json.id);
+  assert.equal(found.name, relPath);
+  const dl = await request('GET', '/files/' + fin.json.id + '/content');
+  assert.equal(dl.status, 200);
+  assert.equal(dl.buffer.equals(payload), true);
+  await request('DELETE', '/files/' + fin.json.id);
+});

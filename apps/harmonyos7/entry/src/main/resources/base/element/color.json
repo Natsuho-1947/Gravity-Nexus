@@ -65,6 +65,10 @@
       "value": "#CCF4F4F6"
     },
     {
+      "name": "gnx_sidebar_solid",
+      "value": "#F4F4F6"
+    },
+    {
       "name": "gnx_nav_active_bg",
       "value": "#14B8860B"
     },
