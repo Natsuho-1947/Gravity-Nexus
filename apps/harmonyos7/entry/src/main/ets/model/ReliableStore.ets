@@ -50,7 +50,8 @@ export class ReliableStore {
     'gnx_sync_folder_config', 'gnx_file_sync_state', 'gnx_file_outbox', 'gnx_file_conflicts',
     'gnx_chat_messages',
     'gnx_theme_id', 'gnx_glass_style', 'gnx_glass_blur', 'gnx_glass_opacity',
-    'gnx_wallpaper_uri', 'gnx_wallpaper_scrim', 'gnx_wallpaper_blur', 'gnx_reduce_motion',
+    'gnx_wallpaper_uri', 'gnx_wallpaper_scrim', 'gnx_wallpaper_blur', 'gnx_wallpaper_luma_dark',
+    'gnx_text_contrast_mode', 'gnx_reduce_motion',
     'gnx_profile_name', 'gnx_profile_avatar', 'gnx_profile_device_label',
     'gnx_server_url', 'gnx_server_token', 'gnx_calendar_sync_enabled',
     'gnx_notify_enabled', 'gnx_notify_proposals', 'gnx_notify_lead_minutes'];

@@ -9,6 +9,7 @@ import {
   DEFAULT_GLASS_STYLE,
   DEFAULT_SERVER_TOKEN,
   DEFAULT_SERVER_URL,
+  DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
   KEY_CALENDAR_SYNC_ENABLED,
   KEY_GLASS_BLUR,
@@ -18,11 +19,14 @@ import {
   KEY_REDUCE_MOTION,
   KEY_SERVER_TOKEN,
   KEY_SERVER_URL,
+  KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
+  KEY_WALLPAPER_LUMA_DARK,
   KEY_WALLPAPER_URI,
   THEME_PALETTES,
   ThemePalette,
   ThemeStore,
+  isClearGlassStyle,
   rgbaHex
 } from '../../../main/ets/model/ThemeStore';
 
@@ -36,19 +40,34 @@ export default function themeStoreTest() {
       expect(ThemeStore.paletteById('nonexistent').id).assertEqual(DEFAULT_THEME_ID);
     });
 
-    it('buildsDistinctFrostedAndLiquidGlassEffectsWithClamping', 0, () => {
-      const frosted: BackgroundEffectOptions = ThemeStore.buildGlassEffect('minimal_aluminum', 'frosted', '20', '30');
-      const liquid: BackgroundEffectOptions = ThemeStore.buildGlassEffect('obsidian_violet', 'liquid', '20', '30');
-      expect(frosted.radius).assertEqual(20);
-      expect(frosted.saturation).assertEqual(1.05);
-      expect(liquid.radius).assertEqual(13);
-      expect(liquid.saturation).assertEqual(1.58);
-      expect(liquid.brightness).assertEqual(1.12);
+    it('buildsDistinctFrostedAndClearGlassEffectsAndGradients', 0, () => {
+      expect(isClearGlassStyle('clear')).assertTrue();
+      expect(isClearGlassStyle('liquid')).assertTrue();
+      expect(isClearGlassStyle('frosted')).assertFalse();
 
-      // Out-of-range clamp verification
+      const frosted: BackgroundEffectOptions = ThemeStore.buildGlassEffect('minimal_aluminum', 'frosted', '20', '34');
+      const clear: BackgroundEffectOptions = ThemeStore.buildGlassEffect('minimal_aluminum', 'clear', '20', '34');
+      expect(frosted.radius).assertEqual(20);
+      expect(frosted.saturation).assertEqual(1.02);
+      expect(clear.radius).assertEqual(4);
+      expect(clear.saturation).assertEqual(1.72);
+      expect(ThemeStore.glassGradient('frosted', 'minimal_aluminum') === undefined).assertTrue();
+      expect(ThemeStore.glassGradient('clear', 'minimal_aluminum') !== undefined).assertTrue();
+
       const clamped: BackgroundEffectOptions = ThemeStore.buildGlassEffect('warm_gold', 'frosted', '999', '1');
-      expect(clamped.radius).assertEqual(32);
-      expect(clamped.color).assertEqual(rgbaHex('FFFFFF', 10));
+      expect(clamped.radius).assertEqual(36);
+      expect(clamped.color).assertEqual(rgbaHex('FFFFFF', 20));
+    });
+
+    it('adaptsColorModeToWallpaperLuminanceAndManualContrastOverride', 0, () => {
+      // 浅色主题选深色壁纸或深色图库照片时，自动反转为深底浅字
+      expect(ThemeStore.effectiveIsDarkOf('warm_gold', 'preset:aurora', '', 'auto')).assertTrue();
+      expect(ThemeStore.effectiveIsDarkOf('obsidian_violet', 'preset:linen', '', 'auto')).assertFalse();
+      expect(ThemeStore.effectiveIsDarkOf('warm_gold', 'file:///tmp/night.jpg', '1', 'auto')).assertTrue();
+      expect(ThemeStore.effectiveIsDarkOf('obsidian_violet', 'file:///tmp/snow.jpg', '0', 'auto')).assertFalse();
+      // 手动覆盖优先于自动识别
+      expect(ThemeStore.effectiveIsDarkOf('warm_gold', 'preset:linen', '', 'light_text')).assertTrue();
+      expect(ThemeStore.effectiveIsDarkOf('obsidian_violet', 'preset:aurora', '', 'dark_text')).assertFalse();
     });
 
     it('normalizesServerConfigAndRoundTripsThroughReliableStore', 0, () => {
@@ -64,10 +83,11 @@ export default function themeStoreTest() {
       ReliableStore.initForTest(storePath);
 
       ThemeStore.setThemeId('obsidian_violet');
-      ThemeStore.setGlassStyle('liquid');
+      ThemeStore.setGlassStyle('clear');
       ThemeStore.setGlassBlur(18);
       ThemeStore.setGlassOpacity(32);
-      ThemeStore.setWallpaperUri('preset:aurora');
+      ThemeStore.setWallpaperUri('file:///tmp/custom.jpg', undefined, true);
+      ThemeStore.setTextContrastMode('light_text');
       ThemeStore.setReduceMotion(true);
       ThemeStore.setProfileName('  哈基米开发机  ');
       ThemeStore.setServerConfig('http://192.168.1.25:8765///', 'secret-xyz');
@@ -78,12 +98,13 @@ export default function themeStoreTest() {
       expect(ThemeStore.calendarSyncEnabled()).assertFalse();
       expect(ThemeStore.isReduceMotion()).assertTrue();
 
-      // Clear AppStorage keys and reload from disk to prove persistence registration
       AppStorage.setOrCreate<string>(KEY_THEME_ID, DEFAULT_THEME_ID);
       AppStorage.setOrCreate<string>(KEY_GLASS_STYLE, DEFAULT_GLASS_STYLE);
       AppStorage.setOrCreate<string>(KEY_GLASS_BLUR, DEFAULT_GLASS_BLUR);
       AppStorage.setOrCreate<string>(KEY_GLASS_OPACITY, DEFAULT_GLASS_OPACITY);
       AppStorage.setOrCreate<string>(KEY_WALLPAPER_URI, '');
+      AppStorage.setOrCreate<string>(KEY_WALLPAPER_LUMA_DARK, '');
+      AppStorage.setOrCreate<string>(KEY_TEXT_CONTRAST_MODE, DEFAULT_TEXT_CONTRAST_MODE);
       AppStorage.setOrCreate<string>(KEY_REDUCE_MOTION, '0');
       AppStorage.setOrCreate<string>(KEY_PROFILE_NAME, '');
       AppStorage.setOrCreate<string>(KEY_SERVER_URL, DEFAULT_SERVER_URL);
@@ -93,10 +114,12 @@ export default function themeStoreTest() {
       ReliableStore.initForTest(storePath);
 
       expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('obsidian_violet');
-      expect(AppStorage.get<string>(KEY_GLASS_STYLE)).assertEqual('liquid');
+      expect(AppStorage.get<string>(KEY_GLASS_STYLE)).assertEqual('clear');
       expect(AppStorage.get<string>(KEY_GLASS_BLUR)).assertEqual('18');
       expect(AppStorage.get<string>(KEY_GLASS_OPACITY)).assertEqual('32');
-      expect(AppStorage.get<string>(KEY_WALLPAPER_URI)).assertEqual('preset:aurora');
+      expect(AppStorage.get<string>(KEY_WALLPAPER_URI)).assertEqual('file:///tmp/custom.jpg');
+      expect(AppStorage.get<string>(KEY_WALLPAPER_LUMA_DARK)).assertEqual('1');
+      expect(AppStorage.get<string>(KEY_TEXT_CONTRAST_MODE)).assertEqual('light_text');
       expect(AppStorage.get<string>(KEY_REDUCE_MOTION)).assertEqual('1');
       expect(AppStorage.get<string>(KEY_PROFILE_NAME)).assertEqual('哈基米开发机');
       expect(AppStorage.get<string>(KEY_SERVER_URL)).assertEqual('http://192.168.1.25:8765');

@@ -1,5 +1,5 @@
 /**
- * 应用主题、玻璃质感、自定义壁纸、账号资料与全局设置状态中心。
+ * 应用主题、玻璃质感（磨砂 / 清透）、自定义壁纸与背景亮度自适应状态中心。
  * 所有持久化键均注册于 ReliableStore.STRING_KEYS，支持实时 @StorageLink 响应与原子落盘。
  */
 import { ConfigurationConstant, common } from '@kit.AbilityKit';
@@ -16,6 +16,8 @@ export const KEY_GLASS_OPACITY = 'gnx_glass_opacity';
 export const KEY_WALLPAPER_URI = 'gnx_wallpaper_uri';
 export const KEY_WALLPAPER_SCRIM = 'gnx_wallpaper_scrim';
 export const KEY_WALLPAPER_BLUR = 'gnx_wallpaper_blur';
+export const KEY_WALLPAPER_LUMA_DARK = 'gnx_wallpaper_luma_dark';
+export const KEY_TEXT_CONTRAST_MODE = 'gnx_text_contrast_mode'; // 'auto' | 'light_text' | 'dark_text'
 export const KEY_REDUCE_MOTION = 'gnx_reduce_motion';
 
 export const KEY_PROFILE_NAME = 'gnx_profile_name';
@@ -31,12 +33,14 @@ export const KEY_NOTIFY_PROPOSALS = 'gnx_notify_proposals';
 export const KEY_NOTIFY_LEAD_MINUTES = 'gnx_notify_lead_minutes';
 
 export const DEFAULT_THEME_ID = 'warm_gold';
-export const DEFAULT_GLASS_STYLE = 'frosted'; // 'frosted' | 'liquid'
-export const DEFAULT_GLASS_BLUR = '16';
-export const DEFAULT_GLASS_OPACITY = '28';
+export const DEFAULT_GLASS_STYLE = 'frosted'; // 'frosted'(磨砂) | 'clear'(清透)
+export const DEFAULT_GLASS_BLUR = '20';
+export const DEFAULT_GLASS_OPACITY = '34';
 export const DEFAULT_WALLPAPER_URI = '';
-export const DEFAULT_WALLPAPER_SCRIM = '32';
-export const DEFAULT_WALLPAPER_BLUR = '8';
+export const DEFAULT_WALLPAPER_SCRIM = '22';
+export const DEFAULT_WALLPAPER_BLUR = '4';
+export const DEFAULT_WALLPAPER_LUMA_DARK = '';
+export const DEFAULT_TEXT_CONTRAST_MODE = 'auto';
 export const DEFAULT_REDUCE_MOTION = '0';
 
 export const DEFAULT_PROFILE_NAME = 'Natsuho';
@@ -116,6 +120,7 @@ export class WallpaperPreset {
   id: string;
   name: string;
   desc: string;
+  isDarkBg: boolean;
   topColor: string;
   midColor: string;
   bottomColor: string;
@@ -126,6 +131,7 @@ export class WallpaperPreset {
     id: string,
     name: string,
     desc: string,
+    isDarkBg: boolean,
     topColor: string,
     midColor: string,
     bottomColor: string,
@@ -135,6 +141,7 @@ export class WallpaperPreset {
     this.id = id;
     this.name = name;
     this.desc = desc;
+    this.isDarkBg = isDarkBg;
     this.topColor = topColor;
     this.midColor = midColor;
     this.bottomColor = bottomColor;
@@ -157,11 +164,11 @@ export const THEME_PALETTES: ThemePalette[] = [
     '#B8860B',
     '#14B8860B',
     'FFFFFF',
-    '#1A000000',
-    '#B8FFFFFF',
-    '#78FFFFFF',
-    '#24000000',
-    '#34000000',
+    '#1E000000',
+    '#D8FFFFFF',
+    '#99FFFFFF',
+    '#2E000000',
+    '#3B000000',
     '#FFFFFF'
   ),
   new ThemePalette(
@@ -177,11 +184,11 @@ export const THEME_PALETTES: ThemePalette[] = [
     '#475569',
     '#14475569',
     'FFFFFF',
-    '#1F000000',
-    '#CCFFFFFF',
-    '#88FFFFFF',
-    '#22475569',
-    '#300F172A',
+    '#22000000',
+    '#E0FFFFFF',
+    '#AAFFFFFF',
+    '#2C475569',
+    '#380F172A',
     '#F8FAFC'
   ),
   new ThemePalette(
@@ -197,11 +204,11 @@ export const THEME_PALETTES: ThemePalette[] = [
     '#2563EB',
     '#142563EB',
     'FFFFFF',
-    '#1A1E3A8A',
-    '#CCFFFFFF',
-    '#88E0F2FE',
-    '#262563EB',
-    '#2E1E3A8A',
+    '#1F1E3A8A',
+    '#E0FFFFFF',
+    '#A8E0F2FE',
+    '#2E2563EB',
+    '#361E3A8A',
     '#F8FBFF'
   ),
   new ThemePalette(
@@ -217,11 +224,11 @@ export const THEME_PALETTES: ThemePalette[] = [
     '#A78BFA',
     '#268B6CF6',
     '1E1C2B',
-    '#28FFFFFF',
-    '#66C4B5FD',
-    '#44A78BFA',
-    '#22FFFFFF',
-    '#18000000',
+    '#2AFFFFFF',
+    '#88C4B5FD',
+    '#55A78BFA',
+    '#2CFFFFFF',
+    '#24000000',
     '#232133'
   ),
   new ThemePalette(
@@ -237,11 +244,11 @@ export const THEME_PALETTES: ThemePalette[] = [
     '#34D399',
     '#2234D399',
     '172420',
-    '#24FFFFFF',
-    '#556EE7B7',
-    '#3B34D399',
-    '#20FFFFFF',
-    '#18000000',
+    '#26FFFFFF',
+    '#776EE7B7',
+    '#4A34D399',
+    '#28FFFFFF',
+    '#24000000',
     '#1A2824'
   ),
   new ThemePalette(
@@ -257,11 +264,11 @@ export const THEME_PALETTES: ThemePalette[] = [
     '#D1D5DB',
     '#1FFFFFFF',
     '25272C',
-    '#2AFFFFFF',
-    '#70FFFFFF',
-    '#48E5E7EB',
-    '#26FFFFFF',
-    '#18000000',
+    '#2CFFFFFF',
+    '#88FFFFFF',
+    '#5CE5E7EB',
+    '#2EFFFFFF',
+    '#24000000',
     '#2A2C32'
   )
 ];
@@ -271,31 +278,34 @@ export const WALLPAPER_PRESETS: WallpaperPreset[] = [
     'preset:horizon',
     '晨雾地平线',
     '冷调微光层叠',
+    true,
     '#0F172A',
     '#1E293B',
     '#334155',
-    '#3838BDF8',
-    '#2B818CF8'
+    '#4838BDF8',
+    '#36818CF8'
   ),
   new WallpaperPreset(
     'preset:aurora',
     '静谧极光',
     '曜石深空与紫青极光',
+    true,
     '#0B1020',
     '#1B1738',
     '#111827',
-    '#40A78BFA',
-    '#302DD4BF'
+    '#52A78BFA',
+    '#3B2DD4BF'
   ),
   new WallpaperPreset(
     'preset:linen',
     '极简铝箔',
     'Mac 银灰漫反射光面',
+    false,
     '#F8FAFC',
     '#E2E8F0',
     '#CBD5E1',
-    '#30FFFFFF',
-    '#2864748B'
+    '#38FFFFFF',
+    '#2E64748B'
   )
 ];
 
@@ -321,6 +331,10 @@ export function clampInt(raw: string | undefined, fallback: number, min: number,
   return Math.max(min, Math.min(max, n));
 }
 
+export function isClearGlassStyle(style: string | undefined): boolean {
+  return style === 'clear' || style === 'liquid';
+}
+
 export class ThemeStore {
   static initDefaults(): void {
     AppStorage.setOrCreate<string>(KEY_THEME_ID, DEFAULT_THEME_ID);
@@ -330,6 +344,8 @@ export class ThemeStore {
     AppStorage.setOrCreate<string>(KEY_WALLPAPER_URI, DEFAULT_WALLPAPER_URI);
     AppStorage.setOrCreate<string>(KEY_WALLPAPER_SCRIM, DEFAULT_WALLPAPER_SCRIM);
     AppStorage.setOrCreate<string>(KEY_WALLPAPER_BLUR, DEFAULT_WALLPAPER_BLUR);
+    AppStorage.setOrCreate<string>(KEY_WALLPAPER_LUMA_DARK, DEFAULT_WALLPAPER_LUMA_DARK);
+    AppStorage.setOrCreate<string>(KEY_TEXT_CONTRAST_MODE, DEFAULT_TEXT_CONTRAST_MODE);
     AppStorage.setOrCreate<string>(KEY_REDUCE_MOTION, DEFAULT_REDUCE_MOTION);
     AppStorage.setOrCreate<string>(KEY_PROFILE_NAME, DEFAULT_PROFILE_NAME);
     AppStorage.setOrCreate<string>(KEY_PROFILE_AVATAR, DEFAULT_PROFILE_AVATAR);
@@ -367,13 +383,70 @@ export class ThemeStore {
     return null;
   }
 
+  static effectiveIsDarkOf(
+    themeId: string | undefined,
+    wallpaperUri: string | undefined,
+    lumaDark: string | undefined,
+    contrastMode: string | undefined
+  ): boolean {
+    if (contrastMode === 'light_text') {
+      return true;
+    }
+    if (contrastMode === 'dark_text') {
+      return false;
+    }
+    if (wallpaperUri !== undefined && wallpaperUri.startsWith('preset:')) {
+      const preset: WallpaperPreset | null = ThemeStore.presetById(wallpaperUri);
+      if (preset !== null) {
+        return preset.isDarkBg;
+      }
+    }
+    if (wallpaperUri !== undefined && wallpaperUri.startsWith('file://') && lumaDark !== undefined && lumaDark !== '') {
+      return lumaDark === '1';
+    }
+    return ThemeStore.paletteById(themeId).isDark;
+  }
+
+  static effectiveIsDark(): boolean {
+    return ThemeStore.effectiveIsDarkOf(
+      AppStorage.get<string>(KEY_THEME_ID),
+      AppStorage.get<string>(KEY_WALLPAPER_URI),
+      AppStorage.get<string>(KEY_WALLPAPER_LUMA_DARK),
+      AppStorage.get<string>(KEY_TEXT_CONTRAST_MODE)
+    );
+  }
+
+  static adaptiveSidebarSolid(
+    themeId: string | undefined,
+    wallpaperUri: string | undefined,
+    lumaDark: string | undefined,
+    contrastMode: string | undefined
+  ): string {
+    const palette: ThemePalette = ThemeStore.paletteById(themeId);
+    const darkBg: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    if (darkBg === palette.isDark) {
+      return palette.sidebarSolid;
+    }
+    return darkBg ? '#15161B' : '#F3F4F7';
+  }
+
+  static adaptiveScrimRgb(
+    themeId: string | undefined,
+    wallpaperUri: string | undefined,
+    lumaDark: string | undefined,
+    contrastMode: string | undefined
+  ): string {
+    const darkBg: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    return darkBg ? '0D0F14' : 'F5F6FA';
+  }
+
   static applyColorMode(context: common.Context | undefined): void {
     if (context === undefined) {
       return;
     }
-    const palette: ThemePalette = ThemeStore.currentPalette();
+    const dark: boolean = ThemeStore.effectiveIsDark();
     try {
-      const mode: ConfigurationConstant.ColorMode = palette.isDark
+      const mode: ConfigurationConstant.ColorMode = dark
         ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
         : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
       context.getApplicationContext().setColorMode(mode);
@@ -389,22 +462,34 @@ export class ThemeStore {
   }
 
   static setGlassStyle(style: string): void {
-    const clean: string = style === 'liquid' ? 'liquid' : 'frosted';
+    const clean: string = isClearGlassStyle(style) ? 'clear' : 'frosted';
     ReliableStore.setString(KEY_GLASS_STYLE, clean);
   }
 
   static setGlassBlur(radius: number): void {
-    const clamped: number = Math.max(4, Math.min(32, Math.round(radius)));
+    const clamped: number = Math.max(4, Math.min(36, Math.round(radius)));
     ReliableStore.setString(KEY_GLASS_BLUR, String(clamped));
   }
 
   static setGlassOpacity(pct: number): void {
-    const clamped: number = Math.max(10, Math.min(55, Math.round(pct)));
+    const clamped: number = Math.max(8, Math.min(55, Math.round(pct)));
     ReliableStore.setString(KEY_GLASS_OPACITY, String(clamped));
   }
 
-  static setWallpaperUri(uri: string): void {
+  static setWallpaperUri(uri: string, context?: common.Context, lumaDark?: boolean): void {
     ReliableStore.setString(KEY_WALLPAPER_URI, uri);
+    if (lumaDark !== undefined) {
+      ReliableStore.setString(KEY_WALLPAPER_LUMA_DARK, lumaDark ? '1' : '0');
+    } else if (!uri.startsWith('file://')) {
+      ReliableStore.setString(KEY_WALLPAPER_LUMA_DARK, '');
+    }
+    ThemeStore.applyColorMode(context);
+  }
+
+  static setTextContrastMode(mode: string, context?: common.Context): void {
+    const clean: string = (mode === 'light_text' || mode === 'dark_text') ? mode : 'auto';
+    ReliableStore.setString(KEY_TEXT_CONTRAST_MODE, clean);
+    ThemeStore.applyColorMode(context);
   }
 
   static setWallpaperScrim(pct: number): void {
@@ -486,27 +571,93 @@ export class ThemeStore {
     themeId: string,
     glassStyle: string,
     glassBlurRaw: string,
-    glassOpacityRaw: string
+    glassOpacityRaw: string,
+    wallpaperUri?: string,
+    lumaDark?: string,
+    contrastMode?: string
   ): BackgroundEffectOptions {
     const palette: ThemePalette = ThemeStore.paletteById(themeId);
-    const baseBlur: number = clampInt(glassBlurRaw, 16, 4, 32);
-    const baseOpacity: number = clampInt(glassOpacityRaw, 28, 10, 55);
-    const isLiquid: boolean = glassStyle === 'liquid';
-    if (isLiquid) {
-      const liquidRadius: number = Math.max(4, Math.round(baseBlur * 0.65));
-      const liquidAlpha: number = Math.max(8, Math.round(baseOpacity * 0.58));
+    const darkSurface: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    const baseBlur: number = clampInt(glassBlurRaw, 20, 4, 36);
+    const baseOpacity: number = clampInt(glassOpacityRaw, 34, 8, 55);
+    const tintRgb: string = darkSurface === palette.isDark
+      ? palette.glassRgb
+      : (darkSurface ? '1B1D24' : 'FFFFFF');
+
+    if (isClearGlassStyle(glassStyle)) {
+      const clearRadius: number = Math.max(2, Math.round(baseBlur * 0.2));
+      const clearAlpha: number = Math.max(6, Math.round(baseOpacity * 0.3));
       return {
-        radius: liquidRadius,
-        saturation: 1.58,
-        brightness: palette.isDark ? 1.12 : 1.07,
-        color: rgbaHex(palette.glassRgb, liquidAlpha)
+        radius: clearRadius,
+        saturation: 1.72,
+        brightness: darkSurface ? 1.15 : 1.08,
+        color: rgbaHex(tintRgb, clearAlpha)
+      };
+    }
+
+    const frostedRadius: number = Math.max(14, Math.min(36, baseBlur));
+    const frostedAlpha: number = Math.max(20, Math.min(72, baseOpacity + 12));
+    return {
+      radius: frostedRadius,
+      saturation: 1.02,
+      brightness: darkSurface ? 0.94 : 1.02,
+      color: rgbaHex(tintRgb, frostedAlpha)
+    };
+  }
+
+  static glassGradient(
+    glassStyle: string,
+    themeId: string,
+    wallpaperUri?: string,
+    lumaDark?: string,
+    contrastMode?: string
+  ): LinearGradientOptions | undefined {
+    if (!isClearGlassStyle(glassStyle)) {
+      return undefined;
+    }
+    const darkSurface: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    if (darkSurface) {
+      return {
+        angle: 145,
+        colors: [['#26FFFFFF', 0], ['#0AFFFFFF', 0.45], ['#14000000', 1]]
       };
     }
     return {
-      radius: baseBlur,
-      saturation: 1.05,
-      brightness: palette.isDark ? 0.96 : 1.02,
-      color: rgbaHex(palette.glassRgb, baseOpacity)
+      angle: 145,
+      colors: [['#54FFFFFF', 0], ['#16FFFFFF', 0.48], ['#06FFFFFF', 1]]
+    };
+  }
+
+  static glassBorder(
+    glassStyle: string,
+    themeId: string,
+    wallpaperUri?: string,
+    lumaDark?: string,
+    contrastMode?: string
+  ): BorderOptions {
+    const palette: ThemePalette = ThemeStore.paletteById(themeId);
+    const darkSurface: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    if (isClearGlassStyle(glassStyle)) {
+      return {
+        width: { top: 1.2, left: 1.0, right: 0.7, bottom: 0.7 },
+        color: darkSurface
+          ? {
+              top: palette.isDark ? palette.liquidSpecularTop : '#78FFFFFF',
+              left: palette.isDark ? palette.liquidSpecularLeft : '#4DFFFFFF',
+              right: '#2CFFFFFF',
+              bottom: '#20000000'
+            }
+          : {
+              top: !palette.isDark ? palette.liquidSpecularTop : '#D8FFFFFF',
+              left: !palette.isDark ? palette.liquidSpecularLeft : '#99FFFFFF',
+              right: '#2E000000',
+              bottom: '#38000000'
+            }
+      };
+    }
+    return {
+      width: 0.6,
+      color: darkSurface ? '#26FFFFFF' : '#22000000'
     };
   }
 }

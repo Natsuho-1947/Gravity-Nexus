@@ -13,6 +13,23 @@ import { folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath, resolveSync
 import { FileOpener, FileOpenResult } from '../model/FileOpener';
 import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, FileClipboardItem,
   FileClipboardStore, WorkspaceItem } from '../model/FileWorkspace';
+import {
+  DEFAULT_GLASS_BLUR,
+  DEFAULT_GLASS_OPACITY,
+  DEFAULT_GLASS_STYLE,
+  DEFAULT_TEXT_CONTRAST_MODE,
+  DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_URI,
+  KEY_GLASS_BLUR,
+  KEY_GLASS_OPACITY,
+  KEY_GLASS_STYLE,
+  KEY_TEXT_CONTRAST_MODE,
+  KEY_THEME_ID,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_URI,
+  ThemeStore
+} from '../model/ThemeStore';
 
 @Component
 struct FinderTileView {
@@ -160,6 +177,13 @@ struct FinderRowView {
 export struct FilesPage {
   @StorageLink('gnx_files_tick') @Watch('onFilesTick') filesTick: number = 0;
   @StorageLink('gnx_file_clipboard') @Watch('onGlobalClipboardChange') clipboardRaw: string = '';
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
+  @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
+  @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
 
   @State files: FileMeta[] = [];
   @State localFiles: LocalFileEntry[] = [];
@@ -2063,8 +2087,13 @@ export struct FilesPage {
       .width('100%')
       .layoutWeight(1)
       .borderRadius(12)
-      .backgroundColor($r('app.color.gnx_glass_surface'))
-      .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+      .backgroundEffect(ThemeStore.buildGlassEffect(
+        this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
+        this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+      .linearGradient(ThemeStore.glassGradient(
+        this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+      .border(ThemeStore.glassBorder(
+        this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
     }
     .width('100%')
     .height('100%')

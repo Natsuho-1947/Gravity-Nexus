@@ -4,6 +4,23 @@ import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkD
 import { common } from '@kit.AbilityKit';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { MacFloat } from '../components/MacFloat';
+import {
+  DEFAULT_GLASS_BLUR,
+  DEFAULT_GLASS_OPACITY,
+  DEFAULT_GLASS_STYLE,
+  DEFAULT_TEXT_CONTRAST_MODE,
+  DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_URI,
+  KEY_GLASS_BLUR,
+  KEY_GLASS_OPACITY,
+  KEY_GLASS_STYLE,
+  KEY_TEXT_CONTRAST_MODE,
+  KEY_THEME_ID,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_URI,
+  ThemeStore
+} from '../model/ThemeStore';
 
 class WeekRow {
   days: number[] = [];
@@ -19,6 +36,13 @@ class MonthItem {
 
 @Component
 export struct CalendarPage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
+  @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
+  @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
   @State viewYear: number = 2026; // 浏览中的月份（拨动后头部显示）
   @State viewMonth: number = 11; // 1-12
   @State showPlan: boolean = true;
@@ -583,10 +607,13 @@ export struct CalendarPage {
       .height(this.CARD_H)
       .padding(16)
       .borderRadius(16)
-      .backgroundColor($r('app.color.gnx_glass_surface'))
-      .backdropBlur(30)
-      .borderWidth(0.5)
-      .borderColor($r('app.color.gnx_glass_border'))
+      .backgroundEffect(ThemeStore.buildGlassEffect(
+        this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
+        this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+      .linearGradient(ThemeStore.glassGradient(
+        this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+      .border(ThemeStore.glassBorder(
+        this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
       .transition(TransitionEffect.scale(this.cardScaleOpts())
         .combine(TransitionEffect.OPACITY)
         .animation({ duration: 250, curve: Curve.Smooth }))
@@ -1426,8 +1453,8 @@ export struct CalendarPage {
     }
     .width(this.questExpanded ? 264 : 52)
     .height('100%')
-    .backgroundColor($r('app.color.gnx_sidebar_bg'))
-    .backdropBlur(30)
+    .backgroundColor(ThemeStore.adaptiveSidebarSolid(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
     .animation({ duration: 250, curve: Curve.Smooth })
   }
 
@@ -1565,28 +1592,7 @@ export struct CalendarPage {
               .onScrollStop(() => {
                 this.snapToNearest();
               })
-
-              // 顶缘渐隐：月份滚出卡片顶部时被遮罩丝滑渐隐
-              Column()
-                .width('100%')
-                .height(this.fadeH())
-                .linearGradient({
-                  angle: 180,
-                  colors: [[$r('app.color.gnx_calendar_fade_solid'), 0], [$r('app.color.gnx_calendar_fade_clear'), 1]]
-                })
-                .hitTestBehavior(HitTestMode.None)
-
-              // 底缘渐隐：月份滚出卡片底部时被遮罩丝滑渐隐
-              Column()
-                .width('100%')
-                .height(this.fadeH())
-                .linearGradient({
-                  angle: 180,
-                  colors: [[$r('app.color.gnx_calendar_fade_clear'), 0], [$r('app.color.gnx_calendar_fade_solid'), 1]]
-                })
-                .hitTestBehavior(HitTestMode.None)
-                .position({ x: 0, y: '100%' })
-                .markAnchor({ x: 0, y: '100%' })
+              .fadingEdge(true)
             }
             .width('100%')
             .layoutWeight(1)
@@ -1595,9 +1601,13 @@ export struct CalendarPage {
           .layoutWeight(1)
           .padding(16)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_glass_surface'))
-          .backdropBlur(8)
-          .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+          .backgroundEffect(ThemeStore.buildGlassEffect(
+            this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
+            this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+          .linearGradient(ThemeStore.glassGradient(
+            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+          .border(ThemeStore.glassBorder(
+            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
           .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
         }
         .width('100%')

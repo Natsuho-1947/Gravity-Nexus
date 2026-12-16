@@ -25,16 +25,20 @@ import {
   DEFAULT_PROFILE_DEVICE_LABEL,
   DEFAULT_PROFILE_NAME,
   DEFAULT_REDUCE_MOTION,
+  DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_BLUR,
+  DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_SCRIM,
   DEFAULT_WALLPAPER_URI,
   KEY_PROFILE_AVATAR,
   KEY_PROFILE_DEVICE_LABEL,
   KEY_PROFILE_NAME,
   KEY_REDUCE_MOTION,
+  KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
   KEY_WALLPAPER_BLUR,
+  KEY_WALLPAPER_LUMA_DARK,
   KEY_WALLPAPER_SCRIM,
   KEY_WALLPAPER_URI,
   ThemePalette,
@@ -187,6 +191,8 @@ struct Index {
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_SCRIM) private wallpaperScrim: string = DEFAULT_WALLPAPER_SCRIM;
   @StorageLink(KEY_WALLPAPER_BLUR) private wallpaperBlur: string = DEFAULT_WALLPAPER_BLUR;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
   @StorageLink(KEY_PROFILE_NAME) private profileName: string = DEFAULT_PROFILE_NAME;
   @StorageLink(KEY_PROFILE_AVATAR) private profileAvatar: string = DEFAULT_PROFILE_AVATAR;
@@ -270,6 +276,19 @@ struct Index {
 
   private activePalette(): ThemePalette {
     return ThemeStore.paletteById(this.themeId);
+  }
+
+  private effectiveSidebarSolid(): string {
+    return ThemeStore.adaptiveSidebarSolid(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode
+    );
+  }
+
+  private effectiveScrimColor(): string {
+    const rgb: string = ThemeStore.adaptiveScrimRgb(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode
+    );
+    return rgbaHex(rgb, clampInt(this.wallpaperScrim, 22, 0, 80));
   }
 
   private avatarInitial(): string {
@@ -558,11 +577,11 @@ struct Index {
         .width('100%')
         .height('100%')
         .objectFit(ImageFit.Cover)
-        .blur(clampInt(this.wallpaperBlur, 8, 0, 28))
+        .blur(clampInt(this.wallpaperBlur, 4, 0, 28))
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(rgbaHex(this.activePalette().bgTop, clampInt(this.wallpaperScrim, 32, 0, 80)))
+        .backgroundColor(this.effectiveScrimColor())
     } else if (ThemeStore.presetById(this.wallpaperUri) !== null) {
       Column()
         .width('100%')
@@ -602,7 +621,7 @@ struct Index {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(rgbaHex(this.activePalette().bgTop, clampInt(this.wallpaperScrim, 32, 0, 80)))
+        .backgroundColor(this.effectiveScrimColor())
     } else {
       Column()
         .width('100%')
@@ -691,11 +710,11 @@ struct Index {
         }
         .width(this.sidebarExpanded ? 208 : 64)
         .height('100%')
-        .backgroundColor(this.activePalette().sidebarSolid)
+        .backgroundColor(this.effectiveSidebarSolid())
 
         SidebarEdgeHandle({
           expanded: this.sidebarExpanded,
-          sidebarSolid: this.activePalette().sidebarSolid,
+          sidebarSolid: this.effectiveSidebarSolid(),
           accentColor: this.activePalette().accent,
           reduceMotion: this.reduceMotion === '1',
           onToggle: (): void => {
@@ -706,6 +725,16 @@ struct Index {
         if (this.currentTab === 12) {
           Column() {
             FilesPage()
+          }
+          .layoutWeight(1)
+          .height('100%')
+        } else if (this.currentTab === 15) {
+          Column() {
+            SettingsPage({
+              onOpenTab: (tab: number): void => {
+                this.currentTab = tab;
+              }
+            })
           }
           .layoutWeight(1)
           .height('100%')
@@ -748,12 +777,6 @@ struct Index {
                 SkillsPage()
               } else if (this.currentTab === 11) {
                 TerminalPage()
-              } else if (this.currentTab === 15) {
-                SettingsPage({
-                  onOpenTab: (tab: number): void => {
-                    this.currentTab = tab;
-                  }
-                })
               } else {
                 ActivityPage()
               }

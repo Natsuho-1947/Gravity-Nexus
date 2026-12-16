@@ -4,13 +4,18 @@ import {
   DEFAULT_GLASS_OPACITY,
   DEFAULT_GLASS_STYLE,
   DEFAULT_REDUCE_MOTION,
+  DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_URI,
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
   KEY_GLASS_STYLE,
   KEY_REDUCE_MOTION,
+  KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
-  ThemePalette,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_URI,
   ThemeStore
 } from '../model/ThemeStore';
 
@@ -23,6 +28,9 @@ export struct GlassCard {
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
   @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
   @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
 
   private activeLift(): number {
@@ -30,22 +38,6 @@ export struct GlassCard {
       return 0;
     }
     return -1.5;
-  }
-
-  private cardBorder(): BorderOptions {
-    const palette: ThemePalette = ThemeStore.paletteById(this.themeId);
-    if (this.glassStyle === 'liquid') {
-      return {
-        width: { top: 1, left: 0.85, right: 0.65, bottom: 0.6 },
-        color: {
-          top: palette.liquidSpecularTop,
-          left: palette.liquidSpecularLeft,
-          right: palette.liquidSpecularEdge,
-          bottom: palette.liquidSpecularBottom
-        }
-      };
-    }
-    return { width: 0.6, color: palette.frostedBorder };
   }
 
   build() {
@@ -60,9 +52,29 @@ export struct GlassCard {
     .width('100%')
     .padding(16)
     .borderRadius(16)
-    .backgroundColor(Color.Transparent)
-    .backgroundEffect(ThemeStore.buildGlassEffect(this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity))
-    .border(this.cardBorder())
+    .backgroundEffect(ThemeStore.buildGlassEffect(
+      this.themeId,
+      this.glassStyle,
+      this.glassBlur,
+      this.glassOpacity,
+      this.wallpaperUri,
+      this.wallpaperLumaDark,
+      this.textContrastMode
+    ))
+    .linearGradient(ThemeStore.glassGradient(
+      this.glassStyle,
+      this.themeId,
+      this.wallpaperUri,
+      this.wallpaperLumaDark,
+      this.textContrastMode
+    ))
+    .border(ThemeStore.glassBorder(
+      this.glassStyle,
+      this.themeId,
+      this.wallpaperUri,
+      this.wallpaperLumaDark,
+      this.textContrastMode
+    ))
     .onHover((isHover: boolean) => {
       if (this.interactive) {
         this.hovered = isHover;

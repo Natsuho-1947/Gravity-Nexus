@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   DEFAULT_CALENDAR_SYNC_ENABLED,
   DEFAULT_GLASS_BLUR,
@@ -15,8 +16,10 @@ import {
   DEFAULT_REDUCE_MOTION,
   DEFAULT_SERVER_TOKEN,
   DEFAULT_SERVER_URL,
+  DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_BLUR,
+  DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_SCRIM,
   DEFAULT_WALLPAPER_URI,
   KEY_CALENDAR_SYNC_ENABLED,
@@ -32,8 +35,10 @@ import {
   KEY_REDUCE_MOTION,
   KEY_SERVER_TOKEN,
   KEY_SERVER_URL,
+  KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
   KEY_WALLPAPER_BLUR,
+  KEY_WALLPAPER_LUMA_DARK,
   KEY_WALLPAPER_SCRIM,
   KEY_WALLPAPER_URI,
   THEME_PALETTES,
@@ -41,11 +46,64 @@ import {
   ThemeStore,
   WALLPAPER_PRESETS,
   WallpaperPreset,
-  clampInt
+  clampInt,
+  isClearGlassStyle
 } from '../model/ThemeStore';
-import { PhotoImportBridge } from '../net/PhotoImportBridge';
+import { PhotoImportBridge, PhotoImportResult } from '../net/PhotoImportBridge';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { ScheduleProposalStore } from '../model/Schedule';
+
+@Component
+struct SettingsSidebarItem {
+  label: string = '';
+  icon: Resource = $r('sys.symbol.wand_and_stars');
+  @Prop active: boolean = false;
+  @Prop accentColor: string = '#B8860B';
+  @Prop activeBgColor: string = '#14B8860B';
+  @Prop reduceMotion: boolean = false;
+  onSelect: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+  @State private pressed: boolean = false;
+
+  build() {
+    Row({ space: 10 }) {
+      SymbolGlyph(this.icon)
+        .fontSize(16)
+        .fontColor([this.active ? this.accentColor : $r('app.color.gnx_text_secondary')])
+      Text(this.label)
+        .fontSize(13)
+        .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.active ? this.accentColor : $r('app.color.gnx_text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+    }
+    .translate({ y: this.reduceMotion ? 0 : (this.pressed ? 0.5 : (this.hovered ? -1 : 0)) })
+    .shadow(this.hovered && !this.pressed && !this.reduceMotion
+      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+      : { radius: 0, color: Color.Transparent, offsetY: 0 })
+    .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .width('100%')
+    .height(38)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(9)
+    .backgroundColor(this.active ? this.activeBgColor : Color.Transparent)
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    })
+    .onClick(() => {
+      this.onSelect();
+    })
+  }
+}
 
 @Component
 export struct SettingsPage {
@@ -59,6 +117,8 @@ export struct SettingsPage {
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_SCRIM) private wallpaperScrim: string = DEFAULT_WALLPAPER_SCRIM;
   @StorageLink(KEY_WALLPAPER_BLUR) private wallpaperBlur: string = DEFAULT_WALLPAPER_BLUR;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
 
   @StorageLink(KEY_PROFILE_NAME) private profileName: string = DEFAULT_PROFILE_NAME;
@@ -75,7 +135,7 @@ export struct SettingsPage {
 
   @StorageLink('gnx_schedule_proposals') private proposalsJson: string = '';
 
-  @State private activeCategory: string = 'all'; // all | appearance | account | sync | notify
+  @State private activeCategory: string = 'appearance'; // appearance | account | sync | notify
   @State private draftName: string = '';
   @State private draftDevice: string = '';
   @State private draftUrl: string = '';
@@ -86,9 +146,17 @@ export struct SettingsPage {
   @State private connOk: boolean = false;
   @State private pickingImage: boolean = false;
 
-  private readonly categories: string[] = ['all', 'appearance', 'account', 'sync', 'notify'];
-  private readonly categoryLabels: string[] = ['全部', '外观与玻璃', '账号资料', '连接与同步', '提醒'];
+  private readonly categories: string[] = ['appearance', 'account', 'sync', 'notify'];
+  private readonly categoryLabels: string[] = ['外观与壁纸', '账号与资料', '连接与同步', '提醒与通知'];
+  private readonly categoryIcons: Resource[] = [
+    $r('sys.symbol.wand_and_stars'),
+    $r('sys.symbol.person'),
+    $r('sys.symbol.arrow_2_circlepath'),
+    $r('sys.symbol.clock')
+  ];
   private readonly leadOptions: number[] = [0, 5, 15, 30, 60];
+  private readonly contrastModes: string[] = ['auto', 'light_text', 'dark_text'];
+  private readonly contrastLabels: string[] = ['自动识别', '浅色文字', '深色文字'];
 
   aboutToAppear(): void {
     this.draftName = this.profileName;
@@ -106,19 +174,19 @@ export struct SettingsPage {
   }
 
   private blurValue(): number {
-    return clampInt(this.glassBlur, 16, 4, 32);
+    return clampInt(this.glassBlur, 20, 4, 36);
   }
 
   private opacityValue(): number {
-    return clampInt(this.glassOpacity, 28, 10, 55);
+    return clampInt(this.glassOpacity, 34, 8, 55);
   }
 
   private wallpaperScrimValue(): number {
-    return clampInt(this.wallpaperScrim, 32, 0, 80);
+    return clampInt(this.wallpaperScrim, 22, 0, 80);
   }
 
   private wallpaperBlurValue(): number {
-    return clampInt(this.wallpaperBlur, 8, 0, 28);
+    return clampInt(this.wallpaperBlur, 4, 0, 28);
   }
 
   private pendingProposalCount(): number {
@@ -148,13 +216,25 @@ export struct SettingsPage {
 
   private wallpaperSummary(): string {
     if (this.wallpaperUri === '') {
-      return '默认随配色主题渐变';
+      return '当前：主题原生渐变';
     }
     const preset: WallpaperPreset | null = ThemeStore.presetById(this.wallpaperUri);
     if (preset !== null) {
-      return '内置预设 · ' + preset.name;
+      return '当前：内置预设 · ' + preset.name;
     }
-    return '自定义图库壁纸（已缩放缓存）';
+    return '当前：自定义图库壁纸';
+  }
+
+  private contrastHint(): string {
+    const isDark: boolean = ThemeStore.effectiveIsDarkOf(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode
+    );
+    const prefix: string = this.textContrastMode === 'auto' ? '自动适配：' : '手动锁定：';
+    return prefix + (isDark ? '深色背景 · 浅色文字' : '浅色背景 · 深色文字');
+  }
+
+  private isGlassClear(): boolean {
+    return isClearGlassStyle(this.glassStyle);
   }
 
   private async pickAvatar(): Promise<void> {
@@ -187,10 +267,12 @@ export struct SettingsPage {
     }
     this.pickingImage = true;
     try {
-      const uri: string | null = await PhotoImportBridge.pickAndImportImage(this.hostContext(), 'wallpaper');
-      if (uri !== null) {
-        ThemeStore.setWallpaperUri(uri);
-        this.statusMsg = '壁纸已更新';
+      const res: PhotoImportResult | null = await PhotoImportBridge.pickAndImportWithLuminance(
+        this.hostContext(), 'wallpaper'
+      );
+      if (res !== null) {
+        ThemeStore.setWallpaperUri(res.uri, this.hostContext(), res.isDark);
+        this.statusMsg = res.isDark ? '已换壁纸（深背景·自动切为浅色字）' : '已换壁纸（浅背景·自动切为深色字）';
       }
     } catch (err) {
       this.statusMsg = '壁纸导入失败：' + (err as Error).message;
@@ -203,8 +285,8 @@ export struct SettingsPage {
     if (this.wallpaperUri.startsWith('file://')) {
       PhotoImportBridge.deleteManagedImageUri(this.hostContext(), this.wallpaperUri);
     }
-    ThemeStore.setWallpaperUri(uri);
-    this.statusMsg = uri === '' ? '已恢复主题默认背景' : '已切换背景预设';
+    ThemeStore.setWallpaperUri(uri, this.hostContext());
+    this.statusMsg = uri === '' ? '已恢复主题渐变' : '已切换背景预设';
   }
 
   private saveProfile(): void {
@@ -251,23 +333,6 @@ export struct SettingsPage {
   }
 
   @Builder
-  categoryChip(id: string, label: string) {
-    MacFloat({ radius: 14 }) {
-      Text(label)
-        .fontSize(12)
-        .fontWeight(this.activeCategory === id ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.activeCategory === id ? this.palette().accent : $r('app.color.gnx_text_secondary'))
-        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-        .borderRadius(14)
-        .backgroundColor(this.activeCategory === id ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
-        .border({ width: 0.5, color: this.activeCategory === id ? this.palette().accent : $r('app.color.gnx_glass_border') })
-        .onClick(() => {
-          this.activeCategory = id;
-        })
-    }
-  }
-
-  @Builder
   sectionTitle(title: string, subtitle: string) {
     Column({ space: 2 }) {
       Text(title)
@@ -286,11 +351,10 @@ export struct SettingsPage {
   paletteCard(p: ThemePalette) {
     MacFloat({ radius: 12 }) {
       Column({ space: 8 }) {
-        // 缩略桌面预览窗：真实展示背景渐变 + 玻璃块 + 强调色锚点
         Stack({ alignContent: Alignment.BottomStart }) {
           Column()
             .width('100%')
-            .height(54)
+            .height(50)
             .borderRadius(8)
             .linearGradient({
               angle: 145,
@@ -299,20 +363,20 @@ export struct SettingsPage {
 
           Row({ space: 6 }) {
             Column()
-              .width(14)
-              .height(34)
+              .width(12)
+              .height(30)
               .borderRadius(4)
               .backgroundColor(p.sidebarSolid)
               .border({ width: 0.5, color: p.frostedBorder })
             Column({ space: 4 }) {
               Row()
-                .width(24)
+                .width(22)
                 .height(6)
                 .borderRadius(3)
                 .backgroundColor(p.accent)
               Row()
                 .width('72%')
-                .height(18)
+                .height(16)
                 .borderRadius(5)
                 .backgroundColor(p.previewSurface)
                 .border({ width: 0.5, color: p.frostedBorder })
@@ -321,7 +385,7 @@ export struct SettingsPage {
             .layoutWeight(1)
           }
           .width('100%')
-          .padding({ left: 8, right: 8, bottom: 8 })
+          .padding({ left: 8, right: 8, bottom: 7 })
         }
         .width('100%')
         .borderRadius(8)
@@ -371,9 +435,10 @@ export struct SettingsPage {
   glassOptionCard(id: string, title: string, desc: string) {
     MacFloat({ radius: 12 }) {
       Row({ space: 10 }) {
-        SymbolGlyph(id === 'liquid' ? $r('sys.symbol.drop_fill') : $r('sys.symbol.wand_and_stars'))
+        SymbolGlyph(id === 'clear' ? $r('sys.symbol.drop_fill') : $r('sys.symbol.square_grid_2x2'))
           .fontSize(18)
-          .fontColor([this.glassStyle === id ? this.palette().accent : $r('app.color.gnx_text_secondary')])
+          .fontColor([(id === 'clear' ? this.isGlassClear() : !this.isGlassClear())
+            ? this.palette().accent : $r('app.color.gnx_text_secondary')])
         Column({ space: 2 }) {
           Text(title)
             .fontSize(13)
@@ -385,7 +450,7 @@ export struct SettingsPage {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        if (this.glassStyle === id) {
+        if ((id === 'clear' && this.isGlassClear()) || (id === 'frosted' && !this.isGlassClear())) {
           SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
             .fontSize(16)
             .fontColor([this.palette().accent])
@@ -394,31 +459,26 @@ export struct SettingsPage {
       .width('100%')
       .padding(12)
       .borderRadius(12)
-      .backgroundColor(this.glassStyle === id ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
+      .backgroundColor(((id === 'clear' && this.isGlassClear()) || (id === 'frosted' && !this.isGlassClear()))
+        ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
       .border({
-        width: this.glassStyle === id ? 1.2 : 0.6,
-        color: this.glassStyle === id ? this.palette().accent : $r('app.color.gnx_glass_border')
+        width: ((id === 'clear' && this.isGlassClear()) || (id === 'frosted' && !this.isGlassClear())) ? 1.2 : 0.6,
+        color: ((id === 'clear' && this.isGlassClear()) || (id === 'frosted' && !this.isGlassClear()))
+          ? this.palette().accent : $r('app.color.gnx_glass_border')
       })
       .onClick(() => {
         ThemeStore.setGlassStyle(id);
-        this.statusMsg = '已切换卡片材质：' + title;
+        this.statusMsg = '已切换玻璃材质：' + title;
       })
     }
   }
 
   @Builder
   appearanceSection() {
-    GlassCard() {
-      Column({ space: 16 }) {
-        this.sectionTitle('配色方案、玻璃质感与桌面壁纸', '6 款克制简约科技风配色，支持毛玻璃与液态玻璃材质切换')
-
-        // 1. 配色网格（3x2 on wide screen, wraps cleanly on narrow screen）
-        Column({ space: 8 }) {
-          Text('主题配色')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_secondary'))
-            .width('100%')
+    Column({ space: 16 }) {
+      GlassCard() {
+        Column({ space: 14 }) {
+          this.sectionTitle('主题配色', '6 套克制简约科技风配色，切换即刻同步全应用卡片与深浅模式')
 
           Grid() {
             ForEach(THEME_PALETTES, (p: ThemePalette) => {
@@ -433,30 +493,25 @@ export struct SettingsPage {
           .width('100%')
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
 
-        Divider().color($r('app.color.gnx_separator'))
-
-        // 2. 玻璃质感：仅保留经典毛玻璃 & 液态玻璃
-        Column({ space: 10 }) {
-          Text('玻璃质感')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_secondary'))
-            .width('100%')
+      GlassCard() {
+        Column({ space: 12 }) {
+          this.sectionTitle('玻璃质感与动态', '磨砂适合密集阅读，清透让首页、日历、日程与项目卡片透出背景光影')
 
           Row({ space: 10 }) {
             Column() {
-              this.glassOptionCard('frosted', '经典毛玻璃', '细腻磨砂雾化，均匀柔和漫反射')
+              this.glassOptionCard('frosted', '磨砂', '柔和漫反射雾面，稳重静谧')
             }
             .layoutWeight(1)
             Column() {
-              this.glassOptionCard('liquid', '液态玻璃', '高通透高饱和折射 + 光学高光镶边')
+              this.glassOptionCard('clear', '清透', '低雾高透微折射 + 高光光泽')
             }
             .layoutWeight(1)
           }
           .width('100%')
 
-          // 模糊强度滑块
           Row({ space: 12 }) {
             Text('模糊强度')
               .fontSize(12)
@@ -465,7 +520,7 @@ export struct SettingsPage {
             Slider({
               value: this.blurValue(),
               min: 4,
-              max: 32,
+              max: 36,
               step: 1,
               style: SliderStyle.OutSet
             })
@@ -484,7 +539,6 @@ export struct SettingsPage {
           }
           .width('100%')
 
-          // 面板浓度滑块
           Row({ space: 12 }) {
             Text('面板浓度')
               .fontSize(12)
@@ -492,7 +546,7 @@ export struct SettingsPage {
               .width(72)
             Slider({
               value: this.opacityValue(),
-              min: 10,
+              min: 8,
               max: 55,
               step: 1,
               style: SliderStyle.OutSet
@@ -512,7 +566,6 @@ export struct SettingsPage {
           }
           .width('100%')
 
-          // 减弱动效
           Row() {
             Column({ space: 2 }) {
               Text('减弱悬浮与侧栏动效')
@@ -534,27 +587,27 @@ export struct SettingsPage {
           .width('100%')
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
 
-        Divider().color($r('app.color.gnx_separator'))
-
-        // 3. 自定义壁纸与预设
-        Column({ space: 10 }) {
+      GlassCard() {
+        Column({ space: 12 }) {
           Row() {
             Column({ space: 2 }) {
-              Text('自定义壁纸')
-                .fontSize(12)
+              Text('桌面壁纸与文字自适应')
+                .fontSize(16)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_secondary'))
-              Text(this.wallpaperSummary())
+                .fontColor($r('app.color.gnx_text_primary'))
+              Text(this.wallpaperSummary() + ' · ' + this.contrastHint())
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor($r('app.color.gnx_text_secondary'))
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
             Row({ space: 8 }) {
               MacFloat({ radius: 10 }) {
-                Text(this.pickingImage ? '导入中…' : '从图库选择壁纸')
+                Text(this.pickingImage ? '导入中…' : '图库选图')
                   .fontSize(12)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Color.White)
@@ -618,6 +671,37 @@ export struct SettingsPage {
           }
           .width('100%')
 
+          // 文字颜色自适应开关
+          Row({ space: 8 }) {
+            Text('文字颜色')
+              .fontSize(12)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .width(72)
+            ForEach(this.contrastModes, (mode: string, idx: number) => {
+              MacFloat({ radius: 10 }) {
+                Text(this.contrastLabels[idx])
+                  .fontSize(11)
+                  .fontWeight(this.textContrastMode === mode ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.textContrastMode === mode
+                    ? this.palette().accent : $r('app.color.gnx_text_secondary'))
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .borderRadius(10)
+                  .backgroundColor(this.textContrastMode === mode
+                    ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
+                  .border({
+                    width: 0.6,
+                    color: this.textContrastMode === mode
+                      ? this.palette().accent : $r('app.color.gnx_glass_border')
+                  })
+                  .onClick(() => {
+                    ThemeStore.setTextContrastMode(mode, this.hostContext());
+                    this.statusMsg = '已切换文字适配：' + this.contrastLabels[idx];
+                  })
+              }
+            }, (mode: string) => mode)
+          }
+          .width('100%')
+
           if (this.wallpaperUri !== '') {
             Row({ space: 12 }) {
               Text('背景柔化')
@@ -647,7 +731,7 @@ export struct SettingsPage {
             .width('100%')
 
             Row({ space: 12 }) {
-              Text('可读性遮罩')
+              Text('遮罩浓度')
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_text_secondary'))
                 .width(72)
@@ -675,10 +759,10 @@ export struct SettingsPage {
           }
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
     }
+    .width('100%')
   }
 
   @Builder
@@ -1030,54 +1114,79 @@ export struct SettingsPage {
   }
 
   build() {
-    Column({ space: 16 }) {
-      Row() {
-        Column({ space: 4 }) {
-          Text('设置')
-            .fontSize(26)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.gnx_text_primary'))
-          Text('配色风格 · 毛玻璃 / 液态玻璃 · 自定义壁纸 · 账号与连接')
-            .fontSize(13)
-            .fontColor($r('app.color.gnx_text_secondary'))
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
+    Row() {
+      // 左侧二级分类导航栏（macOS 系统设置风格，随时一点即切，无需回滚顶部）
+      Column({ space: 6 }) {
+        Text('设置')
+          .fontSize(22)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.gnx_text_primary'))
+          .width('100%')
+          .padding({ left: 8, bottom: 8 })
+
+        ForEach(this.categories, (id: string, idx: number) => {
+          SettingsSidebarItem({
+            label: this.categoryLabels[idx],
+            icon: this.categoryIcons[idx],
+            active: this.activeCategory === id,
+            accentColor: this.palette().accent,
+            activeBgColor: this.palette().navActiveBg,
+            reduceMotion: this.reduceMotion === '1',
+            onSelect: (): void => {
+              this.activeCategory = id;
+            }
+          })
+        }, (id: string) => id)
+
+        Blank()
 
         if (this.statusMsg !== '') {
           Text(this.statusMsg)
-            .fontSize(12)
+            .fontSize(11)
             .fontColor(this.palette().accent)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .borderRadius(10)
+            .width('100%')
+            .padding(8)
+            .borderRadius(8)
             .backgroundColor(this.palette().navActiveBg)
+            .maxLines(3)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
-      .width('100%')
+      .width(176)
+      .height('100%')
+      .padding({ left: 16, right: 12, top: 24, bottom: 20 })
+      .alignItems(HorizontalAlign.Start)
 
-      Row({ space: 8 }) {
-        ForEach(this.categories, (id: string, idx: number) => {
-          this.categoryChip(id, this.categoryLabels[idx])
-        }, (id: string) => id)
-      }
-      .width('100%')
+      Divider()
+        .vertical(true)
+        .height('100%')
+        .color($r('app.color.gnx_separator'))
 
-      if (this.activeCategory === 'all' || this.activeCategory === 'appearance') {
-        this.appearanceSection()
+      // 右侧独立滚动详情区
+      Scroll() {
+        Column() {
+          if (this.activeCategory === 'appearance') {
+            this.appearanceSection()
+          } else if (this.activeCategory === 'account') {
+            this.accountSection()
+          } else if (this.activeCategory === 'sync') {
+            this.syncSection()
+          } else {
+            this.notifySection()
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 740 })
+        .padding({ left: 24, right: 28, top: 24, bottom: 32 })
+        .alignItems(HorizontalAlign.Start)
       }
-      if (this.activeCategory === 'all' || this.activeCategory === 'account') {
-        this.accountSection()
-      }
-      if (this.activeCategory === 'all' || this.activeCategory === 'sync') {
-        this.syncSection()
-      }
-      if (this.activeCategory === 'all' || this.activeCategory === 'notify') {
-        this.notifySection()
-      }
+      .layoutWeight(1)
+      .height('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
-    .constraintSize({ maxWidth: 820 })
-    .padding({ left: 28, right: 28, top: 24, bottom: 32 })
-    .alignItems(HorizontalAlign.Start)
+    .height('100%')
   }
 }
