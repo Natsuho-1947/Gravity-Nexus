@@ -717,8 +717,8 @@ export class ThemeStore {
       const clearAlpha: number = Math.max(6, Math.round(baseOpacity * 0.3));
       return {
         radius: clearRadius,
-        saturation: 1.72,
-        brightness: darkSurface ? 1.15 : 1.08,
+        saturation: darkSurface ? 1.38 : 1.65,
+        brightness: darkSurface ? 0.96 : 1.04,
         color: rgbaHex(tintRgb, clearAlpha)
       };
     }
@@ -746,7 +746,7 @@ export class ThemeStore {
     if (darkSurface) {
       return {
         angle: 145,
-        colors: [['#26FFFFFF', 0], ['#0AFFFFFF', 0.45], ['#14000000', 1]]
+        colors: [['#0DFFFFFF', 0], ['#00000000', 0.35], ['#1E000000', 1]]
       };
     }
     return {
@@ -784,6 +784,25 @@ export class ThemeStore {
     return {
       width: 0.6,
       color: darkSurface ? '#26FFFFFF' : '#22000000'
+    };
+  }
+
+  static rowBorder(
+    themeId: string,
+    glassStyle: string,
+    wallpaperUri?: string,
+    lumaDark?: string
+  ): BorderOptions {
+    const darkSurface: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
+    if (isClearGlassStyle(glassStyle)) {
+      return {
+        width: 0.75,
+        color: darkSurface ? '#38FFFFFF' : '#26000000'
+      };
+    }
+    return {
+      width: 0.5,
+      color: darkSurface ? '#1EFFFFFF' : '#14000000'
     };
   }
 }

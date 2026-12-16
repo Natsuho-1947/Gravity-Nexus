@@ -7,7 +7,19 @@ import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule }
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
-import { DEFAULT_TEXT_LIGHT, DEFAULT_THEME_ID, KEY_TEXT_LIGHT, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
+import {
+  DEFAULT_GLASS_STYLE,
+  DEFAULT_TEXT_LIGHT,
+  DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_URI,
+  KEY_GLASS_STYLE,
+  KEY_TEXT_LIGHT,
+  KEY_THEME_ID,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_URI,
+  ThemeStore
+} from '../model/ThemeStore';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -16,6 +28,9 @@ const TAG = 'GNX';
 export struct HomePage {
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
   onOpenTab: (tab: number) => void = (_: number) => {
   }; // 点击卡片跳转到指定侧栏页（由 Index 注入）
   @State connState: number = 0; // 0 connecting / 1 online / 2 offline
@@ -283,6 +298,7 @@ export struct HomePage {
       .padding({ left: 0, right: 8 })
       .borderRadius(10)
       .backgroundColor(ThemeStore.navBg(this.themeId))
+      .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
       .onHover((isHover: boolean) => {
         // 鼠标移入整行即展开地图侧边条
         this.hoverRowId = isHover ? rowKey : '';
@@ -453,6 +469,7 @@ export struct HomePage {
               .padding({ left: 0, right: 12 })
               .borderRadius(10)
               .backgroundColor(ThemeStore.navBg(this.themeId))
+              .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
               .onClick(() => {
                 // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
                 this.onOpenTab(isSchedule(p) ? 14 : 3);

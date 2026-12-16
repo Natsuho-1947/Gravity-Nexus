@@ -52,10 +52,12 @@ export default function themeStoreTest() {
 
       const frosted: BackgroundEffectOptions = ThemeStore.buildGlassEffect('minimal_aluminum', 'frosted', '20', '34');
       const clear: BackgroundEffectOptions = ThemeStore.buildGlassEffect('minimal_aluminum', 'clear', '20', '34');
+      const darkClear: BackgroundEffectOptions = ThemeStore.buildGlassEffect('obsidian_violet', 'clear', '20', '34');
       expect(frosted.radius).assertEqual(20);
       expect(frosted.saturation).assertEqual(1.02);
       expect(clear.radius).assertEqual(4);
-      expect(clear.saturation).assertEqual(1.72);
+      expect(clear.saturation).assertEqual(1.65);
+      expect(darkClear.brightness !== undefined && darkClear.brightness <= 1.0).assertTrue();
       expect(ThemeStore.glassGradient('frosted', 'minimal_aluminum') === undefined).assertTrue();
       expect(ThemeStore.glassGradient('clear', 'minimal_aluminum') !== undefined).assertTrue();
 
