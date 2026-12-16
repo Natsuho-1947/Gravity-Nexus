@@ -22,6 +22,7 @@ import {
   KEY_REDUCE_MOTION,
   KEY_SERVER_TOKEN,
   KEY_SERVER_URL,
+  KEY_SYSTEM_DARK,
   KEY_TEAM_SIDEBAR_WIDTH,
   KEY_TEXT_CONTRAST_MODE,
   KEY_TEXT_LIGHT,
@@ -120,6 +121,7 @@ export default function themeStoreTest() {
       ReliableStore.initForTest(storePath);
 
       ThemeStore.setThemeId('obsidian_violet');
+      AppStorage.setOrCreate<string>(KEY_SYSTEM_DARK, '1');
       ThemeStore.setFollowSystem(true);
       ThemeStore.setGlassStyle('clear');
       ThemeStore.setGlassBlur(18);
@@ -173,6 +175,36 @@ export default function themeStoreTest() {
       try {
         fs.unlinkSync(storePath);
       } catch (e) {}
+    });
+
+    it('preventsRecursiveColorModeUpdatesUnderFollowSystem', 0, () => {
+      // Issue #33 回归守护：跟随系统 + 无壁纸下，连续触发配置回调与 syncResolvedStates 不得栈溢出
+      const ctx: common.Context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      ThemeStore.initDefaults();
+      ThemeStore.setThemeId('minimal_aluminum');
+      ThemeStore.setThemeId('obsidian_violet');
+      ThemeStore.setWallpaperUri('');
+      AppStorage.setOrCreate<string>(KEY_SYSTEM_DARK, '0');
+      ThemeStore.setFollowSystem(true, ctx);
+
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('minimal_aluminum');
+      expect(AppStorage.get<string>(KEY_TEXT_LIGHT)).assertEqual('0');
+
+      // 模拟系统连续下发相同的浅色配置及深浅切换，不应递归调用 setColorMode 或崩溃
+      for (let i: number = 0; i < 40; i++) {
+        ThemeStore.handleSystemColorModeChange(false, ctx);
+        ThemeStore.syncResolvedStates(ctx);
+      }
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('minimal_aluminum');
+      expect(AppStorage.get<string>(KEY_TEXT_LIGHT)).assertEqual('0');
+
+      ThemeStore.handleSystemColorModeChange(true, ctx);
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('obsidian_violet');
+      expect(AppStorage.get<string>(KEY_TEXT_LIGHT)).assertEqual('1');
+
+      ThemeStore.handleSystemColorModeChange(false, ctx);
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('minimal_aluminum');
+      expect(AppStorage.get<string>(KEY_TEXT_LIGHT)).assertEqual('0');
     });
   });
 }

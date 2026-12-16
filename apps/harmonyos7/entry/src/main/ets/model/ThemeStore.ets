@@ -353,7 +353,13 @@ export function isClearGlassStyle(style: string | undefined): boolean {
 }
 
 export class ThemeStore {
+  // 防止 setColorMode -> onConfigurationUpdate -> handleSystemColorModeChange -> syncResolvedStates 递归栈溢出（Issue #33）
+  private static applyingColorMode: boolean = false;
+  private static lastAppliedColorMode: number = -999;
+
   static initDefaults(): void {
+    ThemeStore.applyingColorMode = false;
+    ThemeStore.lastAppliedColorMode = -999;
     AppStorage.setOrCreate<string>(KEY_THEME_ID, DEFAULT_THEME_ID);
     AppStorage.setOrCreate<string>(KEY_FOLLOW_SYSTEM_THEME, DEFAULT_FOLLOW_SYSTEM_THEME);
     AppStorage.setOrCreate<string>(KEY_LAST_LIGHT_THEME, DEFAULT_LAST_LIGHT_THEME);
@@ -516,7 +522,8 @@ export class ThemeStore {
     return darkBg ? '0D0F14' : 'F5F6FA';
   }
 
-  static syncResolvedStates(context?: common.Context): void {
+  // 仅同步 AppStorage 中的派生状态（不调用 appCtx.setColorMode），供系统配置变更回调使用
+  static syncStateOnly(): void {
     if (ThemeStore.isFollowSystem()) {
       const sysDark: boolean = AppStorage.get<string>(KEY_SYSTEM_DARK) === '1';
       const targetId: string = ThemeStore.resolveFollowSystemThemeId(sysDark);
@@ -530,25 +537,47 @@ export class ThemeStore {
     const lumaDark: string | undefined = AppStorage.get<string>(KEY_WALLPAPER_LUMA_DARK);
     const contrastMode: string | undefined = AppStorage.get<string>(KEY_TEXT_CONTRAST_MODE);
 
-    const surfaceDark: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     const textLight: boolean = ThemeStore.textIsLightOf(themeId, wallpaperUri, lumaDark, contrastMode);
     AppStorage.setOrCreate<string>(KEY_TEXT_LIGHT, textLight ? '1' : '0');
+  }
 
-    if (context === undefined) {
+  private static applyAppColorMode(context?: common.Context): void {
+    if (context === undefined || ThemeStore.applyingColorMode) {
       return;
     }
-    try {
-      const appCtx = context.getApplicationContext();
-      if (ThemeStore.isFollowSystem() && (wallpaperUri === undefined || wallpaperUri === '')) {
-        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
-      } else {
-        appCtx.setColorMode(surfaceDark
+    const themeId: string | undefined = AppStorage.get<string>(KEY_THEME_ID);
+    const wallpaperUri: string | undefined = AppStorage.get<string>(KEY_WALLPAPER_URI);
+    const lumaDark: string | undefined = AppStorage.get<string>(KEY_WALLPAPER_LUMA_DARK);
+    const surfaceDark: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
+
+    const targetMode: ConfigurationConstant.ColorMode =
+      (ThemeStore.isFollowSystem() && (wallpaperUri === undefined || wallpaperUri === ''))
+        ? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET
+        : (surfaceDark
           ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
           : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
-      }
-    } catch (err) {
-      hilog.error(DOMAIN, TAG, 'ThemeStore.syncResolvedStates failed: %{public}s', JSON.stringify(err));
+
+    // 幂等去重：相同 ColorMode 不重复下发（避免 COLOR_MODE_NOT_SET 触发系统连续回调）
+    if (ThemeStore.lastAppliedColorMode === targetMode) {
+      return;
     }
+
+    ThemeStore.applyingColorMode = true;
+    try {
+      const appCtx = context.getApplicationContext();
+      // 先记录 lastAppliedColorMode，即使 setColorMode 同步触发回调也能拦截再次下发
+      ThemeStore.lastAppliedColorMode = targetMode;
+      appCtx.setColorMode(targetMode);
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'ThemeStore.applyAppColorMode failed: %{public}s', JSON.stringify(err));
+    } finally {
+      ThemeStore.applyingColorMode = false;
+    }
+  }
+
+  static syncResolvedStates(context?: common.Context): void {
+    ThemeStore.syncStateOnly();
+    ThemeStore.applyAppColorMode(context);
   }
 
   static applyColorMode(context: common.Context | undefined): void {
@@ -565,14 +594,21 @@ export class ThemeStore {
     ThemeStore.syncResolvedStates(context);
   }
 
-  static handleSystemColorModeChange(isSysDark: boolean, context?: common.Context): void {
+  static handleSystemColorModeChange(isSysDark: boolean, _context?: common.Context): void {
     if (!ThemeStore.isFollowSystem()) {
       return;
     }
-    AppStorage.setOrCreate<string>(KEY_SYSTEM_DARK, isSysDark ? '1' : '0');
+    const prevSysDark: boolean = AppStorage.get<string>(KEY_SYSTEM_DARK) === '1';
     const targetId: string = ThemeStore.resolveFollowSystemThemeId(isSysDark);
-    ReliableStore.setString(KEY_THEME_ID, targetId);
-    ThemeStore.syncResolvedStates(context);
+    if (prevSysDark === isSysDark && AppStorage.get<string>(KEY_THEME_ID) === targetId) {
+      return;
+    }
+    AppStorage.setOrCreate<string>(KEY_SYSTEM_DARK, isSysDark ? '1' : '0');
+    if (AppStorage.get<string>(KEY_THEME_ID) !== targetId) {
+      ReliableStore.setString(KEY_THEME_ID, targetId);
+    }
+    // 系统已主动通知深浅变化：只更新派生主题/文字状态，严禁再向 appCtx 回写 setColorMode
+    ThemeStore.syncStateOnly();
   }
 
   static setThemeId(id: string, context?: common.Context): void {
