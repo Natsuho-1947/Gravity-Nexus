@@ -2,12 +2,14 @@ import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ActivityEvent, ActivityExportOptions, SyncStore } from '../model/Sync';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
+import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 // D-021 ④：操作历史时间线——按时间倒序的审计日志（非调试控制台），
 // 支持按操作者/操作/时间筛选与名称/ID 搜索；点击条目展开详情并可筛选该实体的关联事件。
 // 数据源 gnx_activity（环形 500 条，PersistentStorage），@StorageLink 联动实时刷新。
 @Component
 export struct ActivityPage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink('gnx_activity') activityJson: string = '';
   @State actorFilter: string = 'all'; // all | user | agent | system
   @State actionFilter: string = 'all'; // all | create | update | delete | restore | sync
@@ -303,7 +305,7 @@ export struct ActivityPage {
             .fontColor(this.isChipOn(title, values[idx]) ? Color.White : $r('app.color.gnx_text_secondary'))
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(this.isChipOn(title, values[idx]) ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(this.isChipOn(title, values[idx]) ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
             .onClick(() => {
               if (title === '操作者') {
                 this.actorFilter = values[idx];
@@ -350,7 +352,7 @@ export struct ActivityPage {
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(10)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .backgroundColor(ThemeStore.navBg(this.themeId))
   }
 
   @Builder
@@ -380,7 +382,7 @@ export struct ActivityPage {
             // PR #14 P1-3：实体类型徽标（日程审计事件与项目事件视觉区分）
             Text(this.entityTypeLabel(e.entityType))
               .fontSize(9)
-              .fontColor(e.entityType === 'schedule' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+              .fontColor(e.entityType === 'schedule' ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary'))
               .padding({ left: 5, right: 5, top: 1, bottom: 1 })
               .borderRadius(6)
               .backgroundColor($r('app.color.gnx_glass_border'))
@@ -389,7 +391,7 @@ export struct ActivityPage {
               .fontColor($r('app.color.gnx_text_secondary'))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           .width('100%')
 
@@ -401,7 +403,7 @@ export struct ActivityPage {
                   .fontColor($r('app.color.gnx_text_secondary'))
                   .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                   .borderRadius(8)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
                   .margin({ right: 5, bottom: 3 })
               }, (f: string) => f)
             }
@@ -473,7 +475,7 @@ export struct ActivityPage {
         Text('筛选此实体的关联事件')
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.gnx_accent'))
+          .fontColor(ThemeStore.accent(this.themeId))
           .onClick(() => {
             this.query = e.entityId;
             this.expandedId = '';
@@ -518,13 +520,13 @@ export struct ActivityPage {
               .fontColor($r('app.color.gnx_text_primary'))
             Text(this.redactOn ? '已开启：设备 ID 截前 8 位，项目名与搜索词打码' : '已关闭：导出完整设备 ID、项目名与搜索词')
               .fontSize(10)
-              .fontColor(this.redactOn ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_accent'))
+              .fontColor(this.redactOn ? $r('app.color.gnx_text_tertiary') : ThemeStore.accent(this.themeId))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
           Toggle({ type: ToggleType.Switch, isOn: this.redactOn })
-            .selectedColor($r('app.color.gnx_accent'))
+            .selectedColor(ThemeStore.accent(this.themeId))
             .width(34)
             .height(19)
             .onChange((isOn: boolean) => {
@@ -555,7 +557,7 @@ export struct ActivityPage {
         .width('100%')
         .height(96)
         .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .padding(8)
         .align(Alignment.TopStart)
         Text('预览与最终导出同数据、同筛选、同脱敏、同序列化，仅 exportedAt 以实际导出时刻为准。')
@@ -574,7 +576,7 @@ export struct ActivityPage {
             Button('取消')
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_secondary'))
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .height(32)
               .onClick(() => {
                 this.showExportPanel = false;
@@ -585,7 +587,7 @@ export struct ActivityPage {
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
-              .backgroundColor($r('app.color.gnx_accent'))
+              .backgroundColor(ThemeStore.accent(this.themeId))
               .height(32)
               .enabled(!this.exporting)
               .onClick(() => {

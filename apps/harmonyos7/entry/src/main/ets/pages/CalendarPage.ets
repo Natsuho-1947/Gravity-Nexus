@@ -359,7 +359,7 @@ export struct CalendarPage {
             .height(this.todayDiameter())
             .textAlign(TextAlign.Center)
             .borderRadius(this.todayDiameter() / 2)
-            .backgroundColor(this.isToday(y, m, day) ? $r('app.color.gnx_accent') : Color.Transparent)
+            .backgroundColor(this.isToday(y, m, day) ? ThemeStore.accent(this.themeId) : Color.Transparent)
         }
       }
     }
@@ -483,7 +483,7 @@ export struct CalendarPage {
               .fontColor(Color.White)
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_accent'))
+              .backgroundColor(ThemeStore.accent(this.themeId))
           }
           Blank()
           MacFloat({ radius: 13 }) {
@@ -496,7 +496,7 @@ export struct CalendarPage {
             .height(26)
             .justifyContent(FlexAlign.Center)
             .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.closeDay();
             })
@@ -543,19 +543,19 @@ export struct CalendarPage {
                           .layoutWeight(1)
                         Text(isSchedule(p) ? '日程' : '项目')
                           .fontSize(8)
-                          .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+                          .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary'))
                           .padding({ left: 4, right: 4, top: 1, bottom: 1 })
                           .borderRadius(6)
                           .backgroundColor($r('app.color.gnx_glass_border'))
                         if (p.byAgent) {
                         Text('Agent')
                           .fontSize(8)
-                          .fontColor($r('app.color.gnx_accent'))
+                          .fontColor(ThemeStore.accent(this.themeId))
                       }
                       if (p.ccSent.length > 0) {
                         SymbolGlyph($r('sys.symbol.paperplane'))
                           .fontSize(10)
-                          .fontColor([$r('app.color.gnx_accent')])
+                          .fontColor([ThemeStore.accent(this.themeId)])
                       }
                     }
                     .width('100%')
@@ -563,16 +563,16 @@ export struct CalendarPage {
                       Row({ space: 3 }) {
                         SymbolGlyph($r('sys.symbol.map'))
                           .fontSize(10)
-                          .fontColor([$r('app.color.gnx_accent')])
+                          .fontColor([ThemeStore.accent(this.themeId)])
                         Text(p.location)
                           .fontSize(10)
-                          .fontColor($r('app.color.gnx_accent'))
+                          .fontColor(ThemeStore.accent(this.themeId))
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
                         Text('地图')
                           .fontSize(10)
-                          .fontColor($r('app.color.gnx_accent'))
+                          .fontColor(ThemeStore.accent(this.themeId))
                       }
                       .width('100%')
                       .onClick(() => this.openMap(p.location))
@@ -659,7 +659,7 @@ export struct CalendarPage {
                 Text(m + ' 月')
                   .fontSize(this.monthLabelFont())
                   .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.gnx_accent'))
+                  .fontColor(ThemeStore.accent(this.themeId))
               }
             }
             .layoutWeight(1)
@@ -779,7 +779,7 @@ export struct CalendarPage {
       },
       secondaryButton: {
         value: '删除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.removeProject(p.id);
         }
@@ -898,7 +898,7 @@ export struct CalendarPage {
       },
       secondaryButton: {
         value: '删除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.batchRemove();
         }
@@ -911,8 +911,8 @@ export struct CalendarPage {
   selectBox(p: Project) {
     Stack() {
       Circle({ width: 16, height: 16 })
-        .fill(this.isSelected(p.id) ? $r('app.color.gnx_accent') : Color.Transparent)
-        .stroke(this.isSelected(p.id) ? $r('app.color.gnx_accent') : $r('app.color.gnx_glass_border'))
+        .fill(this.isSelected(p.id) ? ThemeStore.accent(this.themeId) : Color.Transparent)
+        .stroke(this.isSelected(p.id) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_glass_border'))
         .strokeWidth(1.5)
       if (this.isSelected(p.id)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
@@ -957,7 +957,7 @@ export struct CalendarPage {
       .height(28)
       .justifyContent(FlexAlign.Center)
       .borderRadius(14)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
       .onClick(() => {
         this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
       })
@@ -979,7 +979,7 @@ export struct CalendarPage {
             if (p.ccSent.indexOf(c.name) >= 0) {
               Text('已发送')
                 .fontSize(8)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
             } else {
               Text(c.title)
                 .fontSize(9)
@@ -988,14 +988,14 @@ export struct CalendarPage {
             if (p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0) {
               SymbolGlyph($r('sys.symbol.checkmark'))
                 .fontSize(11)
-                .fontColor([$r('app.color.gnx_accent')])
+                .fontColor([ThemeStore.accent(this.themeId)])
             }
           }
           .width('100%')
           .height(28)
           .padding({ left: 10, right: 10 })
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             if (p.ccSent.indexOf(c.name) < 0) {
               this.toggleCc(p, c.name);
@@ -1023,7 +1023,7 @@ export struct CalendarPage {
           if (p.byAgent) {
             Text('Agent')
               .fontSize(8)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           Blank()
           MacFloat({ radius: 11 }) {
@@ -1036,7 +1036,7 @@ export struct CalendarPage {
             .height(22)
             .justifyContent(FlexAlign.Center)
             .borderRadius(11)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.collapseCard(p);
             })
@@ -1069,7 +1069,7 @@ export struct CalendarPage {
           .height(32)
           .padding({ left: 10, right: 10 })
           .fontColor($r('app.color.gnx_text_primary'))
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(8)
           .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
             t.name = v;
@@ -1088,7 +1088,7 @@ export struct CalendarPage {
           .height(28)
           .justifyContent(FlexAlign.Center)
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.pickProjectDate(p, true))
           if (!isSchedule(p)) {
             Text('截止')
@@ -1103,7 +1103,7 @@ export struct CalendarPage {
             .height(28)
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.pickProjectDate(p, false))
           }
         }
@@ -1115,7 +1115,7 @@ export struct CalendarPage {
             .fontColor($r('app.color.gnx_text_secondary'))
             .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: p.hidden })
-            .selectedColor($r('app.color.gnx_accent'))
+            .selectedColor(ThemeStore.accent(this.themeId))
             .width(30)
             .height(17)
             .onChange((isOn: boolean) => this.setHidden(p.id, isOn))
@@ -1128,7 +1128,7 @@ export struct CalendarPage {
           .constraintSize({ minHeight: 32, maxHeight: 120 })
           .padding({ left: 10, right: 10 })
           .fontColor($r('app.color.gnx_text_primary'))
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(8)
           .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
             t.desc = v;
@@ -1147,7 +1147,7 @@ export struct CalendarPage {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.paperplane'))
               .fontSize(10)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text('已抄送 ' + ccSentLabel(p))
               .fontSize(10)
               .fontColor($r('app.color.gnx_text_primary'))
@@ -1156,13 +1156,13 @@ export struct CalendarPage {
               .layoutWeight(1)
             Text('已发送')
               .fontSize(8)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           .width('100%')
           .padding({ left: 10, right: 10 })
           .height(28)
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
 
           this.ccPickerRows(p)
         } else {
@@ -1185,7 +1185,7 @@ export struct CalendarPage {
               .height(26)
               .justifyContent(FlexAlign.Center)
               .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => {
                 this.markDone(p.id);
                 this.projects = loadProjectsAndSchedules();
@@ -1205,7 +1205,7 @@ export struct CalendarPage {
             .height(26)
             .justifyContent(FlexAlign.Center)
             .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.confirmRemove(p))
           }
         }
@@ -1214,7 +1214,7 @@ export struct CalendarPage {
       .width('100%')
       .padding(10)
       .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
     } else {
       // 紧凑态：复选框 + 色点 + 名称 + 日程/项目角标 + 日期
       MacFloat({ lift: -1, radius: 10 }) {
@@ -1230,7 +1230,7 @@ export struct CalendarPage {
             .layoutWeight(1)
           Text(isSchedule(p) ? '日程' : '项目')
             .fontSize(8)
-            .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+            .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary'))
             .padding({ left: 4, right: 4, top: 1, bottom: 1 })
             .borderRadius(6)
             .backgroundColor($r('app.color.gnx_glass_border'))
@@ -1241,7 +1241,7 @@ export struct CalendarPage {
             Row() {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(11)
-                .fontColor([$r('app.color.gnx_accent')])
+                .fontColor([ThemeStore.accent(this.themeId)])
             }
             .width(22)
             .height(22)
@@ -1253,14 +1253,14 @@ export struct CalendarPage {
           if (p.ccSent.length > 0) {
             SymbolGlyph($r('sys.symbol.paperplane'))
               .fontSize(10)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
           }
         }
         .width('100%')
         .constraintSize({ minHeight: 36 })
         .padding({ left: 10, right: 10 })
         .borderRadius(10)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.questExpandedId = p.id;
         })
@@ -1285,7 +1285,7 @@ export struct CalendarPage {
         .height(26)
         .padding({ left: 10, right: 10 })
         .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.showHidden = !this.showHidden;
         })
@@ -1320,7 +1320,7 @@ export struct CalendarPage {
           .constraintSize({ minHeight: 30 })
           .padding({ left: 10, right: 6 })
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
         }, (p: Project) => p.id + '-' + p.name)
       }
     }
@@ -1348,7 +1348,7 @@ export struct CalendarPage {
           .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.questExpanded = !this.questExpanded;
           })
@@ -1378,7 +1378,7 @@ export struct CalendarPage {
               .height(24)
               .justifyContent(FlexAlign.Center)
               .borderRadius(12)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.selectAllVisible())
             }
             MacFloat({ radius: 12 }) {
@@ -1391,7 +1391,7 @@ export struct CalendarPage {
               .height(24)
               .justifyContent(FlexAlign.Center)
               .borderRadius(12)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.deselectAll())
             }
             MacFloat({ radius: 12 }) {
@@ -1405,7 +1405,7 @@ export struct CalendarPage {
               .height(24)
               .justifyContent(FlexAlign.Center)
               .borderRadius(12)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.batchComplete())
             }
             MacFloat({ radius: 12 }) {
@@ -1418,7 +1418,7 @@ export struct CalendarPage {
               .height(24)
               .justifyContent(FlexAlign.Center)
               .borderRadius(12)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.confirmBatchDelete())
             }
           }
@@ -1473,7 +1473,7 @@ export struct CalendarPage {
                 .fontSize(12)
                 .fontColor($r('app.color.gnx_text_secondary'))
               Toggle({ type: ToggleType.Switch, isOn: this.showPlan })
-                .selectedColor($r('app.color.gnx_accent'))
+                .selectedColor(ThemeStore.accent(this.themeId))
                 .width(34)
                 .height(19)
                 .onChange((isOn: boolean) => {
@@ -1500,13 +1500,13 @@ export struct CalendarPage {
                     Row() {
                       Text('返回今日')
                         .fontSize(this.backTodayFont())
-                        .fontColor($r('app.color.gnx_accent'))
+                        .fontColor(ThemeStore.accent(this.themeId))
                     }
                     .padding({ left: this.isWide() ? 14 : 10, right: this.isWide() ? 14 : 10 })
                     .height(this.headerBtnSize())
                     .justifyContent(FlexAlign.Center)
                     .borderRadius(this.headerBtnSize() / 2)
-                    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                    .backgroundColor(ThemeStore.navBg(this.themeId))
                     .onClick(() => {
                       this.scrollToListIndex(this.centerIndex);
                     })
@@ -1522,7 +1522,7 @@ export struct CalendarPage {
                   .height(this.headerBtnSize())
                   .justifyContent(FlexAlign.Center)
                   .borderRadius(this.headerBtnSize() / 2)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
                   .onClick(() => {
                     this.scrollToListIndex(this.viewIndex - 1);
                   })
@@ -1537,7 +1537,7 @@ export struct CalendarPage {
                   .height(this.headerBtnSize())
                   .justifyContent(FlexAlign.Center)
                   .borderRadius(this.headerBtnSize() / 2)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
                   .onClick(() => {
                     this.scrollToListIndex(this.viewIndex + 1);
                   })

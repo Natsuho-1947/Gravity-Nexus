@@ -4,9 +4,11 @@ import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccS
 import { Contact, ContactStore } from '../model/Contact';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
+import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 @Component
 export struct ProjectsPage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @State projects: Project[] = [];
   @State contacts: Contact[] = [];
   @State showForm: boolean = false;
@@ -282,7 +284,7 @@ export struct ProjectsPage {
       },
       secondaryButton: {
         value: '删除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.removeProject(p.id);
         }
@@ -360,7 +362,7 @@ export struct ProjectsPage {
       },
       secondaryButton: {
         value: '恢复',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.restoreOverdue(p.id);
         }
@@ -414,7 +416,7 @@ export struct ProjectsPage {
       },
       secondaryButton: {
         value: '删除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.batchRemove();
         }
@@ -436,7 +438,7 @@ export struct ProjectsPage {
       },
       secondaryButton: {
         value: '清空',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.clearDone();
         }
@@ -471,7 +473,7 @@ export struct ProjectsPage {
       },
       secondaryButton: {
         value: '清除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.clearOverdue();
         }
@@ -540,8 +542,8 @@ export struct ProjectsPage {
   selectBox(p: Project) {
     Stack() {
       Circle({ width: 18, height: 18 })
-        .fill(this.isSelected(p.id) ? $r('app.color.gnx_accent') : Color.Transparent)
-        .stroke(this.isSelected(p.id) ? $r('app.color.gnx_accent') : $r('app.color.gnx_glass_border'))
+        .fill(this.isSelected(p.id) ? ThemeStore.accent(this.themeId) : Color.Transparent)
+        .stroke(this.isSelected(p.id) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_glass_border'))
         .strokeWidth(1.5)
       if (this.isSelected(p.id)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
@@ -575,14 +577,14 @@ export struct ProjectsPage {
         .height(26)
         .justifyContent(FlexAlign.Center)
         .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.confirmClearOverdue())
       }
       .width('100%')
       .height(34)
       .padding({ left: 12, right: 12 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
       .onClick(() => {
         this.showOverdue = !this.showOverdue;
       })
@@ -609,7 +611,7 @@ export struct ProjectsPage {
               Row() {
                 Text('删除')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
+                  .fontColor(ThemeStore.accent(this.themeId))
               }
               .padding({ left: 10, right: 10 })
               .height(26)
@@ -622,7 +624,7 @@ export struct ProjectsPage {
             .constraintSize({ minHeight: 34 })
             .padding({ left: 12, right: 6 })
             .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
             })
@@ -658,14 +660,14 @@ export struct ProjectsPage {
         .height(26)
         .justifyContent(FlexAlign.Center)
         .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.confirmClearDone())
       }
       .width('100%')
       .height(34)
       .padding({ left: 12, right: 12 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
       .onClick(() => {
         this.showDone = !this.showDone;
       })
@@ -689,7 +691,7 @@ export struct ProjectsPage {
               Row() {
                 Text('恢复')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
+                  .fontColor(ThemeStore.accent(this.themeId))
               }
               .padding({ left: 10, right: 10 })
               .height(26)
@@ -702,7 +704,7 @@ export struct ProjectsPage {
             .constraintSize({ minHeight: 34 })
             .padding({ left: 12, right: 6 })
             .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
             })
@@ -800,7 +802,7 @@ export struct ProjectsPage {
             Row() {
               Text('恢复（顺延至今日）')
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
             }
             .padding({ left: 10, right: 10 })
             .height(26)
@@ -814,7 +816,7 @@ export struct ProjectsPage {
             Row() {
               Text('恢复')
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
             }
             .padding({ left: 10, right: 10 })
             .height(26)
@@ -889,7 +891,7 @@ export struct ProjectsPage {
                 .fontColor('#FF3B30')
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
             if (this.isOverdue(p)) {
               Text('超时 ' + this.overdueDays(p) + ' 天')
@@ -897,28 +899,28 @@ export struct ProjectsPage {
                 .fontColor($r('app.color.gnx_error'))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
             if (p.byAgent) {
               Text('Agent 分配')
                 .fontSize(9)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
             if (p.ccSent.length > 0) {
               Row({ space: 3 }) {
                 SymbolGlyph($r('sys.symbol.paperplane'))
                   .fontSize(9)
-                  .fontColor([$r('app.color.gnx_accent')])
+                  .fontColor([ThemeStore.accent(this.themeId)])
                 Text('已抄送')
                   .fontSize(9)
-                  .fontColor($r('app.color.gnx_accent'))
+                  .fontColor(ThemeStore.accent(this.themeId))
               }
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
             }
             if (p.hidden) {
               Text('已隐藏')
@@ -926,7 +928,7 @@ export struct ProjectsPage {
                 .fontColor($r('app.color.gnx_text_tertiary'))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
           }
           .width('100%')
@@ -985,7 +987,7 @@ export struct ProjectsPage {
               .fontColor('#FF3B30')
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           if (this.isOverdue(p)) {
             Text('超时 ' + this.overdueDays(p) + ' 天')
@@ -993,15 +995,15 @@ export struct ProjectsPage {
               .fontColor($r('app.color.gnx_error'))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           if (p.byAgent) {
             Text('Agent 分配')
               .fontSize(9)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           Row() {
             SymbolGlyph($r('sys.symbol.chevron_up'))
@@ -1012,7 +1014,7 @@ export struct ProjectsPage {
           .height(28)
           .justifyContent(FlexAlign.Center)
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.collapseCard(p);
           })
@@ -1047,7 +1049,7 @@ export struct ProjectsPage {
         .height(38)
         .padding({ left: 12, right: 12 })
         .fontColor($r('app.color.gnx_text_primary'))
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .borderRadius(10)
         .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
           t.name = v;
@@ -1058,7 +1060,7 @@ export struct ProjectsPage {
         .constraintSize({ minHeight: 38, maxHeight: 160 })
         .padding({ left: 12, right: 12 })
         .fontColor($r('app.color.gnx_text_primary'))
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .borderRadius(10)
         .onChange((v: string) => this.mutateProject(p.id, (t: Project) => {
           t.desc = v;
@@ -1077,7 +1079,7 @@ export struct ProjectsPage {
         .height(32)
         .justifyContent(FlexAlign.Center)
         .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.pickProjectDate(p, true))
         Text('至')
           .fontSize(12)
@@ -1091,7 +1093,7 @@ export struct ProjectsPage {
         .height(32)
         .justifyContent(FlexAlign.Center)
         .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.pickProjectDate(p, false))
       }
       .width('100%')
@@ -1101,7 +1103,7 @@ export struct ProjectsPage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.paperplane'))
             .fontSize(12)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('已抄送 ' + ccSentLabel(p))
             .fontSize(12)
             .fontColor($r('app.color.gnx_text_primary'))
@@ -1110,13 +1112,13 @@ export struct ProjectsPage {
             .layoutWeight(1)
           Text('已发送 · 不可撤回')
             .fontSize(9)
-            .fontColor($r('app.color.gnx_accent'))
+            .fontColor(ThemeStore.accent(this.themeId))
         }
         .width('100%')
         .padding({ left: 12, right: 12 })
         .height(34)
         .borderRadius(10)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
       }
 
       Row({ space: 8 }) {
@@ -1138,7 +1140,7 @@ export struct ProjectsPage {
         .height(32)
         .justifyContent(FlexAlign.Center)
         .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .layoutWeight(1)
         .onClick(() => {
           this.ccPickerId = this.ccPickerId === p.id ? '' : p.id;
@@ -1161,7 +1163,7 @@ export struct ProjectsPage {
               if (p.ccSent.indexOf(c.name) >= 0) {
                 Text('已发送')
                   .fontSize(9)
-                  .fontColor($r('app.color.gnx_accent'))
+                  .fontColor(ThemeStore.accent(this.themeId))
               } else {
                 Text(c.title)
                   .fontSize(10)
@@ -1170,14 +1172,14 @@ export struct ProjectsPage {
               if (p.cc.indexOf(c.name) >= 0 || p.ccSent.indexOf(c.name) >= 0) {
                 SymbolGlyph($r('sys.symbol.checkmark'))
                   .fontSize(13)
-                  .fontColor([$r('app.color.gnx_accent')])
+                  .fontColor([ThemeStore.accent(this.themeId)])
               }
             }
             .width('100%')
             .height(34)
             .padding({ left: 12, right: 12 })
             .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               if (p.ccSent.indexOf(c.name) < 0) {
                 this.toggleCc(p, c.name);
@@ -1198,7 +1200,7 @@ export struct ProjectsPage {
           .fontColor($r('app.color.gnx_text_secondary'))
           .layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: p.hidden })
-          .selectedColor($r('app.color.gnx_accent'))
+          .selectedColor(ThemeStore.accent(this.themeId))
           .width(34)
           .height(19)
           .onChange((isOn: boolean) => this.setHidden(p.id, isOn))
@@ -1221,7 +1223,7 @@ export struct ProjectsPage {
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.markDone(p.id);
               this.expandedId = '';
@@ -1242,7 +1244,7 @@ export struct ProjectsPage {
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.confirmRemove(p))
         }
       }
@@ -1259,7 +1261,7 @@ export struct ProjectsPage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
             .fontSize(14)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text(this.conflictTitle(c))
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
@@ -1291,7 +1293,7 @@ export struct ProjectsPage {
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_accent'))
+          .backgroundColor(ThemeStore.accent(this.themeId))
           .layoutWeight(1)
           .onClick(() => this.resolveKeep(c))
 
@@ -1304,7 +1306,7 @@ export struct ProjectsPage {
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => this.resolveTake(c))
         }
@@ -1321,7 +1323,7 @@ export struct ProjectsPage {
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .layoutWeight(1)
             .onClick(() => this.resolveMerge(c))
           }
@@ -1334,7 +1336,7 @@ export struct ProjectsPage {
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => this.resolveLater())
         }
@@ -1362,7 +1364,7 @@ export struct ProjectsPage {
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .borderRadius(10)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .backgroundColor(ThemeStore.navBg(this.themeId))
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -1482,7 +1484,7 @@ export struct ProjectsPage {
           .fontSize(13)
           .placeholderFont({ size: 12 })
           .height(38)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(10)
           .onChange((v: string) => {
             this.newName = v;
@@ -1491,7 +1493,7 @@ export struct ProjectsPage {
         TextInput({ placeholder: '任务内容（可选）', text: this.newDesc })
           .fontSize(13)
           .height(38)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(10)
           .onChange((v: string) => {
             this.newDesc = v;
@@ -1536,7 +1538,7 @@ export struct ProjectsPage {
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.pickDate(true))
           }
           Text('至')
@@ -1552,7 +1554,7 @@ export struct ProjectsPage {
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.pickDate(false))
           }
         }
@@ -1570,7 +1572,7 @@ export struct ProjectsPage {
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.showForm = false;
             })
@@ -1586,7 +1588,7 @@ export struct ProjectsPage {
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_accent'))
+            .backgroundColor(ThemeStore.accent(this.themeId))
             .onClick(() => this.addProject())
           }
         }
@@ -1620,7 +1622,7 @@ export struct ProjectsPage {
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.selectAllActive())
             }
             MacFloat({ radius: 14 }) {
@@ -1633,7 +1635,7 @@ export struct ProjectsPage {
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.deselectAll())
             }
             MacFloat({ radius: 14 }) {
@@ -1647,7 +1649,7 @@ export struct ProjectsPage {
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.batchComplete())
             }
             MacFloat({ radius: 14 }) {
@@ -1660,7 +1662,7 @@ export struct ProjectsPage {
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.confirmBatchDelete())
             }
           }
@@ -1675,7 +1677,7 @@ export struct ProjectsPage {
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.showForm = !this.showForm;
             })
@@ -1696,7 +1698,7 @@ export struct ProjectsPage {
           Row({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
               .fontSize(15)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text(this.conflictList().length + ' 条同步冲突待处理')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
@@ -1704,7 +1706,7 @@ export struct ProjectsPage {
               .layoutWeight(1)
             Text(this.conflictPanelOpen ? '收起' : '处理')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           .width('100%')
           .onClick(() => {

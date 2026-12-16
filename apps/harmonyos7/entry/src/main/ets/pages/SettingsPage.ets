@@ -625,7 +625,7 @@ export struct SettingsPage {
                     .fontColor($r('app.color.gnx_text_secondary'))
                     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                     .borderRadius(10)
-                    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                    .backgroundColor(ThemeStore.navBg(this.themeId))
                     .onClick(() => {
                       this.selectWallpaperPreset('');
                     })
@@ -822,7 +822,7 @@ export struct SettingsPage {
                     .fontColor($r('app.color.gnx_text_secondary'))
                     .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                     .borderRadius(9)
-                    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                    .backgroundColor(ThemeStore.navBg(this.themeId))
                     .onClick(() => {
                       this.clearAvatar();
                     })
@@ -844,7 +844,7 @@ export struct SettingsPage {
               .fontSize(13)
               .height(36)
               .borderRadius(9)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .fontColor($r('app.color.gnx_text_primary'))
               .onChange((v: string) => {
                 this.draftName = v;
@@ -861,7 +861,7 @@ export struct SettingsPage {
               .fontSize(13)
               .height(36)
               .borderRadius(9)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .fontColor($r('app.color.gnx_text_primary'))
               .onChange((v: string) => {
                 this.draftDevice = v;
@@ -911,7 +911,7 @@ export struct SettingsPage {
             .fontSize(13)
             .height(36)
             .borderRadius(9)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .fontColor($r('app.color.gnx_text_primary'))
             .onChange((v: string) => {
               this.draftUrl = v;
@@ -929,7 +929,7 @@ export struct SettingsPage {
             .fontSize(13)
             .height(36)
             .borderRadius(9)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .fontColor($r('app.color.gnx_text_primary'))
             .onChange((v: string) => {
               this.draftToken = v;

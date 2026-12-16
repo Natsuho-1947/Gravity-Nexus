@@ -14,6 +14,7 @@ import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
   DEFAULT_GLASS_STYLE,
+  DEFAULT_TEAM_SIDEBAR_WIDTH,
   DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_LUMA_DARK,
@@ -21,6 +22,7 @@ import {
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
   KEY_GLASS_STYLE,
+  KEY_TEAM_SIDEBAR_WIDTH,
   KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
   KEY_WALLPAPER_LUMA_DARK,
@@ -36,12 +38,13 @@ struct ContactRowView {
   onSelect: () => void = () => {
   };
   @State private hovered: boolean = false;
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
 
   build() {
     Row({ space: 10 }) {
       Stack() {
         Circle({ width: 32, height: 32 })
-          .fill(this.selected ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+          .fill(this.selected ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
         Text(this.name.substring(0, 1))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
@@ -75,11 +78,63 @@ struct ContactRowView {
     .height(48)
     .padding({ left: 12, right: 12 })
     .borderRadius(10)
-    .backgroundColor(this.selected ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .backgroundColor(this.selected ? ThemeStore.navBg(this.themeId) : Color.Transparent)
     .onHover((isHover: boolean) => {
       this.hovered = isHover;
     })
     .onClick(() => this.onSelect())
+  }
+}
+
+@Component
+struct TeamSplitHandle {
+  @Prop accentColor: string = '#B8860B';
+  onResizeStart: () => void = () => {
+  };
+  onResizeUpdate: (deltaX: number) => void = (_: number) => {
+  };
+  onResizeEnd: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+  @State private dragging: boolean = false;
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Divider()
+        .vertical(true)
+        .height('100%')
+        .color(this.dragging || this.hovered ? this.accentColor : $r('app.color.gnx_separator'))
+
+      Column()
+        .width(4)
+        .height(36)
+        .borderRadius(2)
+        .backgroundColor(this.dragging || this.hovered ? this.accentColor : $r('app.color.gnx_text_tertiary'))
+        .opacity(this.dragging ? 0.95 : (this.hovered ? 0.75 : 0.3))
+    }
+    .width(10)
+    .height('100%')
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+    .gesture(
+      PanGesture({ direction: PanDirection.Horizontal, distance: 1 })
+        .onActionStart(() => {
+          this.dragging = true;
+          this.onResizeStart();
+        })
+        .onActionUpdate((ev: GestureEvent) => {
+          this.onResizeUpdate(ev.offsetX);
+        })
+        .onActionEnd(() => {
+          this.dragging = false;
+          this.onResizeEnd();
+        })
+        .onActionCancel(() => {
+          this.dragging = false;
+          this.onResizeEnd();
+        })
+    )
   }
 }
 
@@ -93,6 +148,9 @@ export struct TeamPage {
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
   @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
+  @StorageLink(KEY_TEAM_SIDEBAR_WIDTH) private storedSidebarWidth: string = DEFAULT_TEAM_SIDEBAR_WIDTH;
+  @State private contactPanelWidth: number = 240;
+  private dragStartWidth: number = 240;
   @State contacts: Contact[] = [];
   @State selectedId: string = '';
   @State messages: ChatMsg[] = [];
@@ -112,6 +170,7 @@ export struct TeamPage {
   private static chatsRestored: boolean = false;
 
   aboutToAppear(): void {
+    this.contactPanelWidth = ThemeStore.teamSidebarWidth();
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
     TeamPage.restoreChats();
@@ -445,7 +504,7 @@ export struct TeamPage {
         .height(34)
         .padding({ left: 10, right: 10 })
         .fontColor($r('app.color.gnx_text_primary'))
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .borderRadius(8)
         .onChange((v: string) => {
           this.newName = v;
@@ -455,7 +514,7 @@ export struct TeamPage {
         .height(34)
         .padding({ left: 10, right: 10 })
         .fontColor($r('app.color.gnx_text_primary'))
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .borderRadius(8)
         .onChange((v: string) => {
           this.newTitle = v;
@@ -472,7 +531,7 @@ export struct TeamPage {
           .height(28)
           .justifyContent(FlexAlign.Center)
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.showAdd = false;
           })
@@ -488,7 +547,7 @@ export struct TeamPage {
           .height(28)
           .justifyContent(FlexAlign.Center)
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_accent'))
+          .backgroundColor(ThemeStore.accent(this.themeId))
           .onClick(() => this.addContact())
         }
       }
@@ -497,7 +556,7 @@ export struct TeamPage {
     .width('100%')
     .padding(10)
     .borderRadius(10)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .backgroundColor(ThemeStore.navBg(this.themeId))
   }
 
   @Builder
@@ -505,7 +564,7 @@ export struct TeamPage {
     Menu() {
       if (this.pendingClip !== null) {
         MenuItem({ content: '粘贴并发送「' + this.pendingClip.name + '」' })
-          .contentFontColor($r('app.color.gnx_accent'))
+          .contentFontColor(ThemeStore.accent(this.themeId))
           .onClick(() => this.pasteAndSendFile())
         MenuItem({ content: '清空文件剪贴板' })
           .onClick(() => {
@@ -548,7 +607,7 @@ export struct TeamPage {
           Row({ space: 8 }) {
             SymbolGlyph(this.kindIcon(m.fileKind))
               .fontSize(24)
-              .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_accent')])
+              .fontColor([m.fromMe ? Color.White : ThemeStore.accent(this.themeId)])
               .flexShrink(0)
             Column({ space: 2 }) {
               Text(m.fileName)
@@ -595,7 +654,7 @@ export struct TeamPage {
                   Text('下载')
                     .fontSize(12)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_accent'))
+                    .fontColor(m.fromMe ? Color.White : ThemeStore.accent(this.themeId))
                     .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                     .borderRadius(10)
                     .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
@@ -621,7 +680,7 @@ export struct TeamPage {
         .padding({ left: 12, right: 12, top: 9, bottom: 9 })
         .borderRadius(12)
         .clip(true)
-        .backgroundColor(m.fromMe ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(m.fromMe ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
         .onClick(() => {
           const now: number = Date.now();
           const isDoubleTap: boolean = this.lastBubbleTapIdx === idx && (now - this.lastBubbleTapTime) < 350;
@@ -656,7 +715,7 @@ export struct TeamPage {
           .padding({ left: 10, right: 10, top: 7, bottom: 7 })
           .borderRadius(12)
           .constraintSize({ maxWidth: '72%' })
-          .backgroundColor(m.fromMe ? $r('app.color.gnx_accent') : $r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(m.fromMe ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
       }
     }
     .width('100%')
@@ -671,7 +730,7 @@ export struct TeamPage {
           Column({ space: 12 }) {
             SymbolGlyph($r('sys.symbol.person_2'))
               .fontSize(34)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text('选择一位联系人')
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
@@ -693,7 +752,7 @@ export struct TeamPage {
         Row({ space: 10 }) {
           Stack() {
             Circle({ width: 30, height: 30 })
-              .fill($r('app.color.gnx_accent'))
+              .fill(ThemeStore.accent(this.themeId))
             Text(this.findContactName(this.selectedId).substring(0, 1))
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
@@ -746,7 +805,7 @@ export struct TeamPage {
           Row({ space: 8 }) {
             SymbolGlyph(this.kindIcon(this.pendingClip.kind))
               .fontSize(15)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text(this.pendingClip.name + ' · ' + formatFileSize(this.pendingClip.size))
               .fontSize(12)
               .fontColor($r('app.color.gnx_text_primary'))
@@ -757,7 +816,7 @@ export struct TeamPage {
               Text(this.sendingFile ? '上传中…' : '粘贴发送')
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
                 .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                 .borderRadius(10)
                 .backgroundColor($r('app.color.gnx_surface'))
@@ -778,7 +837,7 @@ export struct TeamPage {
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
           .margin({ top: 8 })
           .borderRadius(10)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
         }
 
         Row({ space: 8 }) {
@@ -787,7 +846,7 @@ export struct TeamPage {
             .height(36)
             .padding({ left: 12, right: 12 })
             .fontColor($r('app.color.gnx_text_primary'))
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .borderRadius(17)
             .layoutWeight(1)
             .onChange((v: string) => {
@@ -801,13 +860,13 @@ export struct TeamPage {
               Row() {
                 SymbolGlyph($r('sys.symbol.text_clipboard'))
                   .fontSize(15)
-                  .fontColor([$r('app.color.gnx_accent')])
+                  .fontColor([ThemeStore.accent(this.themeId)])
               }
               .width(34)
               .height(34)
               .justifyContent(FlexAlign.Center)
               .borderRadius(17)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.pasteAndSendFile())
             }
           }
@@ -822,7 +881,7 @@ export struct TeamPage {
             .height(34)
             .justifyContent(FlexAlign.Center)
             .borderRadius(17)
-            .backgroundColor($r('app.color.gnx_accent'))
+            .backgroundColor(ThemeStore.accent(this.themeId))
             .onClick(() => this.sendMessage())
           }
         }
@@ -869,7 +928,7 @@ export struct TeamPage {
             .height(26)
             .justifyContent(FlexAlign.Center)
             .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.showAdd = !this.showAdd;
             })
@@ -903,14 +962,23 @@ export struct TeamPage {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
       }
-      .width(264)
+      .width(this.contactPanelWidth)
       .height('100%')
-      .backgroundColor($r('app.color.gnx_sidebar_solid'))
+      .backgroundColor(ThemeStore.adaptiveSidebarSolid(
+        this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
 
-      Divider()
-        .vertical(true)
-        .height('100%')
-        .color($r('app.color.gnx_separator'))
+      TeamSplitHandle({
+        accentColor: ThemeStore.accent(this.themeId),
+        onResizeStart: (): void => {
+          this.dragStartWidth = this.contactPanelWidth;
+        },
+        onResizeUpdate: (deltaX: number): void => {
+          this.contactPanelWidth = Math.max(168, Math.min(420, Math.round(this.dragStartWidth + deltaX)));
+        },
+        onResizeEnd: (): void => {
+          ThemeStore.setTeamSidebarWidth(this.contactPanelWidth);
+        }
+      })
 
       // 右：聊天卡片（同页）
       Column() {

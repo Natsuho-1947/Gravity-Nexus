@@ -463,7 +463,7 @@ struct Index {
         .height(28)
         .padding({ left: 8, right: 8 })
         .borderRadius(9)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .alignItems(VerticalAlign.Center)
 
         if (this.searchQuery.trim() !== '') {
@@ -490,7 +490,7 @@ struct Index {
                   .height(32)
                   .padding({ left: 10, right: 10 })
                   .borderRadius(8)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
                   .onClick(() => this.openResult(r))
                 }
               }, (r: SearchResult) => r.kind + '-' + r.label + '-' + r.contactId)
@@ -526,7 +526,7 @@ struct Index {
           .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.toggleSidebar(true);
           })

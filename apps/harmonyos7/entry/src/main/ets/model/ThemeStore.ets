@@ -23,6 +23,7 @@ export const KEY_REDUCE_MOTION = 'gnx_reduce_motion';
 export const KEY_PROFILE_NAME = 'gnx_profile_name';
 export const KEY_PROFILE_AVATAR = 'gnx_profile_avatar';
 export const KEY_PROFILE_DEVICE_LABEL = 'gnx_profile_device_label';
+export const KEY_TEAM_SIDEBAR_WIDTH = 'gnx_team_sidebar_width';
 
 export const KEY_SERVER_URL = 'gnx_server_url';
 export const KEY_SERVER_TOKEN = 'gnx_server_token';
@@ -46,6 +47,7 @@ export const DEFAULT_REDUCE_MOTION = '0';
 export const DEFAULT_PROFILE_NAME = 'Natsuho';
 export const DEFAULT_PROFILE_AVATAR = '';
 export const DEFAULT_PROFILE_DEVICE_LABEL = 'Fold S 工作台';
+export const DEFAULT_TEAM_SIDEBAR_WIDTH = '240';
 
 export const DEFAULT_SERVER_URL = 'http://127.0.0.1:8765';
 export const DEFAULT_SERVER_TOKEN = 'gnx-dev-token';
@@ -350,6 +352,7 @@ export class ThemeStore {
     AppStorage.setOrCreate<string>(KEY_PROFILE_NAME, DEFAULT_PROFILE_NAME);
     AppStorage.setOrCreate<string>(KEY_PROFILE_AVATAR, DEFAULT_PROFILE_AVATAR);
     AppStorage.setOrCreate<string>(KEY_PROFILE_DEVICE_LABEL, DEFAULT_PROFILE_DEVICE_LABEL);
+    AppStorage.setOrCreate<string>(KEY_TEAM_SIDEBAR_WIDTH, DEFAULT_TEAM_SIDEBAR_WIDTH);
     AppStorage.setOrCreate<string>(KEY_SERVER_URL, DEFAULT_SERVER_URL);
     AppStorage.setOrCreate<string>(KEY_SERVER_TOKEN, DEFAULT_SERVER_TOKEN);
     AppStorage.setOrCreate<string>(KEY_CALENDAR_SYNC_ENABLED, DEFAULT_CALENDAR_SYNC_ENABLED);
@@ -369,6 +372,23 @@ export class ThemeStore {
 
   static currentPalette(): ThemePalette {
     return ThemeStore.paletteById(AppStorage.get<string>(KEY_THEME_ID));
+  }
+
+  static accent(themeId: string | undefined): string {
+    return ThemeStore.paletteById(themeId).accent;
+  }
+
+  static navBg(themeId: string | undefined): string {
+    return ThemeStore.paletteById(themeId).navActiveBg;
+  }
+
+  static teamSidebarWidth(): number {
+    return clampInt(AppStorage.get<string>(KEY_TEAM_SIDEBAR_WIDTH), 240, 168, 420);
+  }
+
+  static setTeamSidebarWidth(width: number): void {
+    const clamped: number = Math.max(168, Math.min(420, Math.round(width)));
+    ReliableStore.setString(KEY_TEAM_SIDEBAR_WIDTH, String(clamped));
   }
 
   static presetById(uri: string | undefined): WallpaperPreset | null {

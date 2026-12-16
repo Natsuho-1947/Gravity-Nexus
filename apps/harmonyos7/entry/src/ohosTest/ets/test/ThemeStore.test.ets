@@ -19,6 +19,7 @@ import {
   KEY_REDUCE_MOTION,
   KEY_SERVER_TOKEN,
   KEY_SERVER_URL,
+  KEY_TEAM_SIDEBAR_WIDTH,
   KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
   KEY_WALLPAPER_LUMA_DARK,
@@ -90,9 +91,11 @@ export default function themeStoreTest() {
       ThemeStore.setTextContrastMode('light_text');
       ThemeStore.setReduceMotion(true);
       ThemeStore.setProfileName('  哈基米开发机  ');
+      ThemeStore.setTeamSidebarWidth(328);
       ThemeStore.setServerConfig('http://192.168.1.25:8765///', 'secret-xyz');
       ThemeStore.setCalendarSyncEnabled(false);
 
+      expect(ThemeStore.teamSidebarWidth()).assertEqual(328);
       expect(ThemeStore.serverUrl()).assertEqual('http://192.168.1.25:8765');
       expect(ThemeStore.serverToken()).assertEqual('secret-xyz');
       expect(ThemeStore.calendarSyncEnabled()).assertFalse();
@@ -107,6 +110,7 @@ export default function themeStoreTest() {
       AppStorage.setOrCreate<string>(KEY_TEXT_CONTRAST_MODE, DEFAULT_TEXT_CONTRAST_MODE);
       AppStorage.setOrCreate<string>(KEY_REDUCE_MOTION, '0');
       AppStorage.setOrCreate<string>(KEY_PROFILE_NAME, '');
+      AppStorage.setOrCreate<string>(KEY_TEAM_SIDEBAR_WIDTH, '240');
       AppStorage.setOrCreate<string>(KEY_SERVER_URL, DEFAULT_SERVER_URL);
       AppStorage.setOrCreate<string>(KEY_SERVER_TOKEN, DEFAULT_SERVER_TOKEN);
       AppStorage.setOrCreate<string>(KEY_CALENDAR_SYNC_ENABLED, '1');
@@ -122,6 +126,7 @@ export default function themeStoreTest() {
       expect(AppStorage.get<string>(KEY_TEXT_CONTRAST_MODE)).assertEqual('light_text');
       expect(AppStorage.get<string>(KEY_REDUCE_MOTION)).assertEqual('1');
       expect(AppStorage.get<string>(KEY_PROFILE_NAME)).assertEqual('哈基米开发机');
+      expect(AppStorage.get<string>(KEY_TEAM_SIDEBAR_WIDTH)).assertEqual('328');
       expect(AppStorage.get<string>(KEY_SERVER_URL)).assertEqual('http://192.168.1.25:8765');
       expect(AppStorage.get<string>(KEY_SERVER_TOKEN)).assertEqual('secret-xyz');
       expect(AppStorage.get<string>(KEY_CALENDAR_SYNC_ENABLED)).assertEqual('0');

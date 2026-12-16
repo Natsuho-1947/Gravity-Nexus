@@ -242,7 +242,7 @@ export struct AgentPage {
       Row({ space: 10 }) {
         SymbolGlyph($r('sys.symbol.message'))
           .fontSize(14)
-          .fontColor([s.sessionId === this.sessionId ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+          .fontColor([s.sessionId === this.sessionId ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_tertiary')])
         Column({ space: 2 }) {
           Text(this.sessionTimeLabel(s.createdAt))
             .fontSize(13)
@@ -258,7 +258,7 @@ export struct AgentPage {
       .height(50)
       .padding({ left: 10, right: 10 })
       .borderRadius(10)
-      .backgroundColor(s.sessionId === this.sessionId ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+      .backgroundColor(s.sessionId === this.sessionId ? ThemeStore.navBg(this.themeId) : Color.Transparent)
       .onClick(() => {
         this.switchSession(s.sessionId);
       })
@@ -275,7 +275,7 @@ export struct AgentPage {
           .fontColor($r('app.color.gnx_text_primary'))
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .constraintSize({ maxWidth: '78%' })
       }
       .width('100%')
@@ -312,7 +312,7 @@ export struct AgentPage {
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.paperplane'))
           .fontSize(14)
-          .fontColor([$r('app.color.gnx_accent')])
+          .fontColor([ThemeStore.accent(this.themeId)])
         Text('Provider: ' + (this.providerName === '' ? '—' : this.providerName))
           .fontSize(12)
           .fontColor($r('app.color.gnx_text_secondary'))
@@ -331,7 +331,7 @@ export struct AgentPage {
             .height(26)
             .justifyContent(FlexAlign.Center)
             .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.createNewSession();
             })
@@ -340,13 +340,13 @@ export struct AgentPage {
             Row() {
               SymbolGlyph($r('sys.symbol.list_bullet'))
                 .fontSize(14)
-                .fontColor([this.sessionsOpen ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+                .fontColor([this.sessionsOpen ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary')])
             }
             .width(26)
             .height(26)
             .justifyContent(FlexAlign.Center)
             .borderRadius(13)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.toggleSessions();
             })
@@ -466,12 +466,12 @@ export struct AgentPage {
           Button() {
             SymbolGlyph($r('sys.symbol.arrow_up_circle'))
               .fontSize(22)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
           }
           .width(40)
           .height(40)
           .borderRadius(20)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .enabled(this.canSend())
           .opacity(this.canSend() ? 1 : 0.4)
           .onClick(() => {

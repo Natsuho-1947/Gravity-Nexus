@@ -1,7 +1,9 @@
 import { GlassCard } from './GlassCard';
+import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 @Component
 export struct FeaturePlaceholder {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   icon: Resource = $r('sys.symbol.doc_plaintext');
   title: string = '';
   desc: string = '';
@@ -20,7 +22,7 @@ export struct FeaturePlaceholder {
           Column({ space: 12 }) {
             SymbolGlyph(this.icon)
               .fontSize(34)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text(this.title)
               .fontSize(16)
               .fontWeight(FontWeight.Medium)

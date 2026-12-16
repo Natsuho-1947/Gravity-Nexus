@@ -7,12 +7,14 @@ import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule }
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
+import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
 
 @Component
 export struct HomePage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   onOpenTab: (tab: number) => void = (_: number) => {
   }; // 点击卡片跳转到指定侧栏页（由 Index 注入）
   @State connState: number = 0; // 0 connecting / 1 online / 2 offline
@@ -151,7 +153,7 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.seal'))
             .fontSize(20)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('待审批')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
@@ -160,7 +162,7 @@ export struct HomePage {
         Blank()
         Text(this.approvalSummary())
           .fontSize(12)
-          .fontColor(this.proposals.length > 0 ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
+          .fontColor(this.proposals.length > 0 ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_tertiary'))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -180,7 +182,7 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph(icon)
             .fontSize(20)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text(title)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
@@ -206,7 +208,7 @@ export struct HomePage {
         .fontSize(9)
         .lineHeight(13)
         .textAlign(TextAlign.Center)
-        .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+        .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary'))
     }
     .width(16)
     .height(46)
@@ -222,11 +224,11 @@ export struct HomePage {
     Column({ space: 2 }) {
       SymbolGlyph($r('sys.symbol.map'))
         .fontSize(12)
-        .fontColor([$r('app.color.gnx_accent')])
+        .fontColor([ThemeStore.accent(this.themeId)])
       if (this.hoverRowId === rowKey) {
         Text('地图')
           .fontSize(9)
-          .fontColor($r('app.color.gnx_accent'))
+          .fontColor(ThemeStore.accent(this.themeId))
       }
     }
     .width(this.hoverRowId === rowKey ? 40 : 18)
@@ -235,7 +237,7 @@ export struct HomePage {
     .justifyContent(FlexAlign.Center)
     .borderRadius({ topRight: 10, bottomRight: 10 })
     .offset({ x: 11 })
-    .backgroundColor(this.hoverRowId === rowKey ? $r('app.color.gnx_nav_active_bg') : $r('app.color.gnx_glass_border'))
+    .backgroundColor(this.hoverRowId === rowKey ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
     .clip(true)
     .onClick(() => {
       // 鼠标：悬停整行已自动展开，点击即打开地图；
@@ -279,7 +281,7 @@ export struct HomePage {
       .constraintSize({ minHeight: 46 })
       .padding({ left: 0, right: 8 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
       .onHover((isHover: boolean) => {
         // 鼠标移入整行即展开地图侧边条
         this.hoverRowId = isHover ? rowKey : '';
@@ -302,7 +304,7 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.clock'))
             .fontSize(22)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('今日行程')
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
@@ -352,7 +354,7 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.list_checkmark'))
             .fontSize(22)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('待办任务')
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
@@ -449,7 +451,7 @@ export struct HomePage {
               .constraintSize({ minHeight: 46 })
               .padding({ left: 0, right: 12 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => {
                 // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
                 this.onOpenTab(isSchedule(p) ? 14 : 3);
