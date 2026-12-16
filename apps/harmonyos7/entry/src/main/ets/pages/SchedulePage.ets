@@ -2169,74 +2169,82 @@ export struct SchedulePage {
   @Builder
   overdueSection() {
     if (this.overdueSchedules().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([ThemeStore.textTertiary(this.textLight)])
-        Text('超时 ' + this.overdueSchedules().length + ' 项')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_error'))
-          .layoutWeight(1)
-        Row() {
-          Text('清除超时')
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
             .fontSize(11)
-            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('超时 ' + this.overdueSchedules().length + ' 项')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_error'))
+            .layoutWeight(1)
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('清除超时')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.confirmClearOverdue())
+          }
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
         .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => this.confirmClearOverdue())
+        .onClick(() => {
+          this.showOverdue = !this.showOverdue;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor(ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.showOverdue = !this.showOverdue;
-      })
 
       if (this.showOverdue) {
         ForEach(this.overdueSchedules(), (s: Schedule) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_error')])
-              Text(s.name)
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.dateLine(s))
-                .fontSize(10)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-              Text('超时 ' + this.overdueDays(s) + ' 天')
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_error'))
-              Row() {
-                Text('删除')
-                  .fontSize(11)
-                  .fontColor(ThemeStore.accent(this.themeId))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_error')])
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(this.dateLine(s))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                Text('超时 ' + this.overdueDays(s) + ' 天')
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_error'))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('删除')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.confirmRemove(s))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.confirmRemove(s))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
-            })
 
             if (this.sectionDetailId === s.id) {
               this.readOnlyDetail(s)
@@ -2252,71 +2260,79 @@ export struct SchedulePage {
   @Builder
   doneSection() {
     if (this.doneSchedules().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([ThemeStore.textTertiary(this.textLight)])
-        Text('已完成 ' + this.doneSchedules().length + ' 项')
-          .fontSize(12)
-          .fontColor(ThemeStore.textTertiary(this.textLight))
-          .layoutWeight(1)
-        Row() {
-          Text('清空已完成')
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
             .fontSize(11)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('已完成 ' + this.doneSchedules().length + ' 项')
+            .fontSize(12)
             .fontColor(ThemeStore.textTertiary(this.textLight))
+            .layoutWeight(1)
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('清空已完成')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.confirmClearDone())
+          }
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
         .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => this.confirmClearDone())
+        .onClick(() => {
+          this.showDone = !this.showDone;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor(ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.showDone = !this.showDone;
-      })
 
       if (this.showDone) {
         ForEach(this.doneSchedules(), (s: Schedule) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_success')])
-              Text(s.name)
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.dateLine(s))
-                .fontSize(10)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-              Row() {
-                Text('恢复')
-                  .fontSize(11)
-                  .fontColor(ThemeStore.accent(this.themeId))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_success')])
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(this.dateLine(s))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('恢复')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.restoreStatus(s.id))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.restoreStatus(s.id))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
-            })
 
             if (this.sectionDetailId === s.id) {
               this.readOnlyDetail(s)
@@ -2332,71 +2348,79 @@ export struct SchedulePage {
   @Builder
   cancelledSection() {
     if (this.cancelledSchedules().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showCancelled ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([ThemeStore.textTertiary(this.textLight)])
-        Text('已取消 ' + this.cancelledSchedules().length + ' 项')
-          .fontSize(12)
-          .fontColor(ThemeStore.textTertiary(this.textLight))
-          .layoutWeight(1)
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showCancelled ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+            .fontSize(11)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('已取消 ' + this.cancelledSchedules().length + ' 项')
+            .fontSize(12)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.showCancelled = !this.showCancelled;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor(ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.showCancelled = !this.showCancelled;
-      })
 
       if (this.showCancelled) {
         ForEach(this.cancelledSchedules(), (s: Schedule) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.xmark_circle'))
-                .fontSize(13)
-                .fontColor([ThemeStore.textTertiary(this.textLight)])
-              Text(s.name)
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.dateLine(s))
-                .fontSize(10)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-              Row() {
-                Text('恢复')
-                  .fontSize(11)
-                  .fontColor(ThemeStore.accent(this.themeId))
-              }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.restoreStatus(s.id))
-              Row() {
-                Text('删除')
-                  .fontSize(11)
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.xmark_circle'))
+                  .fontSize(13)
+                  .fontColor([ThemeStore.textTertiary(this.textLight)])
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(this.dateLine(s))
+                  .fontSize(10)
                   .fontColor(ThemeStore.textTertiary(this.textLight))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('恢复')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.restoreStatus(s.id))
+                }
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('删除')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.textTertiary(this.textLight))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.confirmRemove(s))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.confirmRemove(s))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
-            })
 
             if (this.sectionDetailId === s.id) {
               this.readOnlyDetail(s)
@@ -2470,59 +2494,67 @@ export struct SchedulePage {
       this.detailField('版本', 'v' + s.revision)
       Row({ space: 8 }) {
         if (s.status === 'planned') {
-          Row() {
-            Text('标记完成')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_success'))
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('标记完成')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => {
+              this.markDone(s.id);
+              this.sectionDetailId = '';
+              this.refresh();
+            })
           }
-          .padding({ left: 10, right: 10 })
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => {
-            this.markDone(s.id);
-            this.sectionDetailId = '';
-            this.refresh();
-          })
-          Row() {
-            Text('恢复（顺延至今日）')
-              .fontSize(11)
-              .fontColor(ThemeStore.accent(this.themeId))
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('恢复（顺延至今日）')
+                .fontSize(11)
+                .fontColor(ThemeStore.accent(this.themeId))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => this.confirmRestoreOverdue(s))
           }
-          .padding({ left: 10, right: 10 })
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => this.confirmRestoreOverdue(s))
         } else {
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('恢复')
+                .fontSize(11)
+                .fontColor(ThemeStore.accent(this.themeId))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => {
+              this.restoreStatus(s.id);
+              this.sectionDetailId = '';
+            })
+          }
+        }
+        MacFloat({ radius: 13 }) {
           Row() {
-            Text('恢复')
+            Text('删除')
               .fontSize(11)
-              .fontColor(ThemeStore.accent(this.themeId))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .padding({ left: 10, right: 10 })
           .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
           .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => {
-            this.restoreStatus(s.id);
-            this.sectionDetailId = '';
-          })
+          .onClick(() => this.confirmRemove(s))
         }
-        Row() {
-          Text('删除')
-            .fontSize(11)
-            .fontColor(ThemeStore.textTertiary(this.textLight))
-        }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_glass_border'))
-        .onClick(() => this.confirmRemove(s))
       }
       .width('100%')
       .margin({ top: 4 })

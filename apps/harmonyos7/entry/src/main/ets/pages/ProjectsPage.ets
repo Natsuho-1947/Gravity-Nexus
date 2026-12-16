@@ -561,74 +561,82 @@ export struct ProjectsPage {
   @Builder
   overdueSection() {
     if (this.overdueProjects().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([ThemeStore.textTertiary(this.textLight)])
-        Text('超时 ' + this.overdueProjects().length + ' 项')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_error'))
-          .layoutWeight(1)
-        Row() {
-          Text('清除超时')
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
             .fontSize(11)
-            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('超时 ' + this.overdueProjects().length + ' 项')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_error'))
+            .layoutWeight(1)
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('清除超时')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.confirmClearOverdue())
+          }
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
         .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => this.confirmClearOverdue())
+        .onClick(() => {
+          this.showOverdue = !this.showOverdue;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor(ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.showOverdue = !this.showOverdue;
-      })
 
       if (this.showOverdue) {
         ForEach(this.overdueProjects(), (p: Project) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_error')])
-              Text(p.name)
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
-                .fontSize(10)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-              Text('超时 ' + this.overdueDays(p) + ' 天')
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_error'))
-              Row() {
-                Text('删除')
-                  .fontSize(11)
-                  .fontColor(ThemeStore.accent(this.themeId))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_error')])
+                Text(p.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                Text('超时 ' + this.overdueDays(p) + ' 天')
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_error'))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('删除')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.confirmRemove(p))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.confirmRemove(p))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
-            })
 
             if (this.sectionDetailId === p.id) {
               this.readOnlyDetail(p)
@@ -644,71 +652,79 @@ export struct ProjectsPage {
   @Builder
   doneSection() {
     if (this.doneProjects().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([ThemeStore.textTertiary(this.textLight)])
-        Text('已完成 ' + this.doneProjects().length + ' 项')
-          .fontSize(12)
-          .fontColor(ThemeStore.textTertiary(this.textLight))
-          .layoutWeight(1)
-        Row() {
-          Text('清空已完成')
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
             .fontSize(11)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('已完成 ' + this.doneProjects().length + ' 项')
+            .fontSize(12)
             .fontColor(ThemeStore.textTertiary(this.textLight))
+            .layoutWeight(1)
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('清空已完成')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.confirmClearDone())
+          }
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
         .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => this.confirmClearDone())
+        .onClick(() => {
+          this.showDone = !this.showDone;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor(ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.showDone = !this.showDone;
-      })
 
       if (this.showDone) {
         ForEach(this.doneProjects(), (p: Project) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_success')])
-              Text(p.name)
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
-                .fontSize(10)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-              Row() {
-                Text('恢复')
-                  .fontSize(11)
-                  .fontColor(ThemeStore.accent(this.themeId))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_success')])
+                Text(p.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('恢复')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.restoreDone(p.id))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.restoreDone(p.id))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
-            })
 
             if (this.sectionDetailId === p.id) {
               this.readOnlyDetail(p)
