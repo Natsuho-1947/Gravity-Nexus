@@ -63,6 +63,15 @@ Do not repeat essentially the same failed fix with superficial variations. After
 Do not keep editing unrelated files while blocked. Preserve a clean checkpoint or branch so work can resume safely.
 陷入阻塞时不要继续修改无关文件。保留干净的检查点或分支，确保工作能够安全恢复。
 
+## Device screenshot & cache cleanup / 真机截图与缓存清理限制
+
+When performing real-device UI verification or capturing screenshots on Fold S (`devecocli ui screenshot`, layout dumps, or temporary image artifacts):
+在 Fold S 上执行真机 UI 验证或截图（`devecocli ui screenshot`、布局导出或临时图像产物）时，必须遵守以下限制：
+
+- Inspect only the minimum screenshots needed, then **clear the screenshot files and temporary cache immediately after inspection** so image payloads and temp files do not accumulate and crash the DevEco session. / 仅按需查看最少量的截图，并在核对完成后**立即清理截图文件与临时缓存**，防止图片载荷与缓存堆积导致 DevEco 会话崩溃。
+- Keep verification summaries textual on GitHub PR comments (window bounds, element text, exact observed behavior) rather than leaving stale screenshot artifacts in `PROJECT_ROOT`, `DOCS_ROOT`, or `/tmp`. / 在 GitHub PR 评论中以文字精炼记录坐标、组件状态与实测结果，不在 `PROJECT_ROOT`、`DOCS_ROOT` 或 `/tmp` 中遗留临时截图文件。
+- Never push raw verification screenshots or cache files to GitHub unless the user explicitly asks for them. / 未经用户明确要求，绝不将实测临时截图或缓存文件推送到 GitHub。
+
 ## Boundaries / 权限边界
 
 GLM must not silently change approved architecture, data contracts, security boundaries, permissions, or sync semantics. If implementation requires such a change, document the evidence and request review before proceeding.

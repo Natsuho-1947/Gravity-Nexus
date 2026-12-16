@@ -18,6 +18,61 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
+import { GNX_ANIM_FAST_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
+import { MacFloat } from '../components/MacFloat';
+
+@Component
+struct SidebarNavItem {
+  label: string = '';
+  iconActive: Resource = $r('sys.symbol.house_fill');
+  iconNormal: Resource = $r('sys.symbol.house');
+  @Prop active: boolean = false;
+  @Prop sidebarExpanded: boolean = true;
+  onSelect: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+  @State private pressed: boolean = false;
+
+  build() {
+    Row({ space: 10 }) {
+      SymbolGlyph(this.active ? this.iconActive : this.iconNormal)
+        .fontSize(20)
+        .fontColor([this.active ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+      if (this.sidebarExpanded) {
+        Text(this.label)
+          .fontSize(14)
+          .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.active ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+    }
+    .translate({ y: this.pressed ? 0 : (this.hovered ? -1 : 0) })
+    .shadow(this.hovered && !this.pressed
+      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+      : { radius: 0, color: Color.Transparent, offsetY: 0 })
+    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .width('100%')
+    .height(44)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(10)
+    .backgroundColor(this.active ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    })
+    .onClick(() => {
+      this.onSelect();
+    })
+  }
+}
 
 class SearchResult {
   label: string = '';
@@ -107,6 +162,12 @@ struct Index {
     return out.slice(0, 6);
   }
 
+  private toggleSidebar(expand: boolean): void {
+    this.getUIContext().animateTo({ duration: GNX_ANIM_SIDEBAR_MS, curve: Curve.Smooth }, () => {
+      this.sidebarExpanded = expand;
+    });
+  }
+
   private openResult(r: SearchResult): void {
     if (r.kind === '联系人') {
       AppStorage.setOrCreate<string>('gnx_pending_contact', r.contactId);
@@ -117,27 +178,15 @@ struct Index {
 
   @Builder
   navItem(label: string, iconActive: Resource, iconNormal: Resource, index: number) {
-    Row({ space: 10 }) {
-      SymbolGlyph(this.currentTab === index ? iconActive : iconNormal)
-        .fontSize(20)
-        .fontColor([this.currentTab === index ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
-      if (this.sidebarExpanded) {
-        Text(label)
-          .fontSize(14)
-          .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.currentTab === index ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+    SidebarNavItem({
+      label: label,
+      iconActive: iconActive,
+      iconNormal: iconNormal,
+      active: this.currentTab === index,
+      sidebarExpanded: this.sidebarExpanded,
+      onSelect: (): void => {
+        this.currentTab = index;
       }
-    }
-    .width('100%')
-    .height(44)
-    .padding({ left: 10, right: 10 })
-    .borderRadius(10)
-    .backgroundColor(this.currentTab === index ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
-    .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
-    .onClick(() => {
-      this.currentTab = index;
     })
   }
 
@@ -163,8 +212,8 @@ struct Index {
             .fontSize(10)
             .fontColor([$r('app.color.gnx_text_tertiary')])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
-            .fontSize(14)
-            .placeholderFont({ size: 10 })
+            .fontSize(11)
+            .placeholderFont({ size: 11 })
             .fontColor($r('app.color.gnx_text_primary'))
             .placeholderColor($r('app.color.gnx_text_tertiary'))
             .backgroundColor(Color.Transparent)
@@ -187,27 +236,29 @@ struct Index {
           Scroll() {
             Column({ space: 4 }) {
               ForEach(this.searchResults(), (r: SearchResult) => {
-                Row({ space: 8 }) {
-                  SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
-                    : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
-                    .fontSize(13)
-                    .fontColor([$r('app.color.gnx_text_secondary')])
-                  Text(r.label)
-                    .fontSize(12)
-                    .fontColor($r('app.color.gnx_text_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                  Text(r.kind)
-                    .fontSize(9)
-                    .fontColor($r('app.color.gnx_text_tertiary'))
+                MacFloat({ radius: 8 }) {
+                  Row({ space: 8 }) {
+                    SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
+                      : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
+                      .fontSize(13)
+                      .fontColor([$r('app.color.gnx_text_secondary')])
+                    Text(r.label)
+                      .fontSize(12)
+                      .fontColor($r('app.color.gnx_text_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    Text(r.kind)
+                      .fontSize(9)
+                      .fontColor($r('app.color.gnx_text_tertiary'))
+                  }
+                  .width('100%')
+                  .height(32)
+                  .padding({ left: 10, right: 10 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .onClick(() => this.openResult(r))
                 }
-                .width('100%')
-                .height(32)
-                .padding({ left: 10, right: 10 })
-                .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                .onClick(() => this.openResult(r))
               }, (r: SearchResult) => r.kind + '-' + r.label + '-' + r.contactId)
 
               if (this.searchResults().length === 0) {
@@ -230,20 +281,24 @@ struct Index {
       .width('100%')
       .padding({ left: 8, right: 8, top: 12, bottom: 12 })
     } else {
-      Row() {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(14)
-          .fontColor([$r('app.color.gnx_text_secondary')])
+      Column() {
+        MacFloat({ radius: 13 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(14)
+              .fontColor([$r('app.color.gnx_text_secondary')])
+          }
+          .width(26)
+          .height(26)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(13)
+          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .onClick(() => {
+            this.toggleSidebar(true);
+          })
+        }
       }
-      .width(26)
-      .height(26)
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(13)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
       .margin({ top: 10 })
-      .onClick(() => {
-        this.sidebarExpanded = true;
-      })
     }
   }
 
@@ -360,77 +415,87 @@ struct Index {
             .color($r('app.color.gnx_separator'))
             .margin({ left: 12, right: 12 })
 
-          Row() {
-            SymbolGlyph(this.sidebarExpanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
-              .fontSize(14)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+          MacFloat({ radius: 8 }) {
+            Row() {
+              SymbolGlyph(this.sidebarExpanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([$r('app.color.gnx_text_secondary')])
+            }
+            .width('100%')
+            .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
+            .padding({ left: 16, right: 16, top: 12, bottom: 16 })
+            .onClick(() => {
+              this.toggleSidebar(!this.sidebarExpanded);
+            })
           }
-          .width('100%')
-          .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
-          .padding({ left: 16, right: 16, top: 12, bottom: 16 })
-          .onClick(() => {
-            this.sidebarExpanded = !this.sidebarExpanded;
-          })
         }
         .width(this.sidebarExpanded ? 208 : 64)
         .height('100%')
-        .backgroundColor($r('app.color.gnx_sidebar_bg'))
-        .backdropBlur(30)
-        .animation({ duration: 250, curve: Curve.Smooth })
+        .backgroundColor($r('app.color.gnx_sidebar_solid'))
 
         Divider()
           .vertical(true)
           .height('100%')
           .color($r('app.color.gnx_separator'))
 
-        Scroll() {
+        if (this.currentTab === 12) {
           Column() {
-            if (this.currentTab === 0) {
-              HomePage({
-                onOpenTab: (tab: number): void => {
-                  this.currentTab = tab;
-                }
-              })
-            } else if (this.currentTab === 1) {
-              AgentPage()
-            } else if (this.currentTab === 2) {
-              CalendarPage()
-            } else if (this.currentTab === 3) {
-              ProjectsPage()
-            } else if (this.currentTab === 14) {
-              // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
-              // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
-              SchedulePage()
-            } else if (this.currentTab === 4) {
-              NotesPage()
-            } else if (this.currentTab === 5) {
-              ScheduledTasksPage()
-            } else if (this.currentTab === 6) {
-              TeamPage()
-            } else if (this.currentTab === 7) {
-              GroupsPage()
-            } else if (this.currentTab === 8) {
-              ModelsPage()
-            } else if (this.currentTab === 9) {
-              OpenClawPage()
-            } else if (this.currentTab === 10) {
-              SkillsPage()
-            } else if (this.currentTab === 11) {
-              TerminalPage()
-            } else if (this.currentTab === 13) {
-              ActivityPage()
-            } else {
-              FilesPage()
-            }
+            FilesPage()
           }
-          .width('100%')
-          .constraintSize({ minHeight: '100%' })
-          .alignItems(HorizontalAlign.Center)
+          .layoutWeight(1)
+          .height('100%')
+        } else {
+          Scroll() {
+            Column() {
+              if (this.currentTab === 0) {
+                HomePage({
+                  onOpenTab: (tab: number): void => {
+                    this.currentTab = tab;
+                  }
+                })
+              } else if (this.currentTab === 1) {
+                AgentPage()
+              } else if (this.currentTab === 2) {
+                CalendarPage()
+              } else if (this.currentTab === 3) {
+                ProjectsPage()
+              } else if (this.currentTab === 14) {
+                // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+                // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+                SchedulePage()
+              } else if (this.currentTab === 4) {
+                NotesPage()
+              } else if (this.currentTab === 5) {
+                ScheduledTasksPage()
+              } else if (this.currentTab === 6) {
+                Column() {
+                  TeamPage()
+                }
+                .width('100%')
+                .height('100%')
+              } else if (this.currentTab === 7) {
+                GroupsPage()
+              } else if (this.currentTab === 8) {
+                ModelsPage()
+              } else if (this.currentTab === 9) {
+                OpenClawPage()
+              } else if (this.currentTab === 10) {
+                SkillsPage()
+              } else if (this.currentTab === 11) {
+                TerminalPage()
+              } else {
+                ActivityPage()
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .alignItems(HorizontalAlign.Center)
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
-        .layoutWeight(1)
-        .height('100%')
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
       }
       .width('100%')
       .height('100%')
