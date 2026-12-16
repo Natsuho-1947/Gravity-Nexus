@@ -2,6 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
+import { MacFloat } from '../components/MacFloat';
 import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
@@ -251,38 +252,40 @@ export struct HomePage {
   // 今日行程 / 待办任务共用条目行：左侧竖排边条 + 色点 + 名称 + 日期/状态 + 右侧地图边条
   @Builder
   taskRow(p: Project, rowKey: string, dateText: string, onRowTap: () => void) {
-    Row({ space: 0 }) {
-      this.sideTag(p)
-      Row({ space: 10 }) {
-        Circle({ width: 10, height: 10 })
-          .fill(p.color)
-        Text(p.name)
-          .fontSize(15)
-          .fontColor($r('app.color.gnx_text_primary'))
-          .layoutWeight(1)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(dateText)
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-        if (p.location !== '') {
-          this.mapEdgeBar(p, rowKey)
+    MacFloat({ lift: -1, radius: 10 }) {
+      Row({ space: 0 }) {
+        this.sideTag(p)
+        Row({ space: 10 }) {
+          Circle({ width: 10, height: 10 })
+            .fill(p.color)
+          Text(p.name)
+            .fontSize(15)
+            .fontColor($r('app.color.gnx_text_primary'))
+            .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(dateText)
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+          if (p.location !== '') {
+            this.mapEdgeBar(p, rowKey)
+          }
         }
+        .layoutWeight(1)
+        .padding({ left: 10, right: 4 })
+        .alignItems(VerticalAlign.Center)
       }
-      .layoutWeight(1)
-      .padding({ left: 10, right: 4 })
-      .alignItems(VerticalAlign.Center)
+      .width('100%')
+      .constraintSize({ minHeight: 46 })
+      .padding({ left: 0, right: 8 })
+      .borderRadius(10)
+      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .onHover((isHover: boolean) => {
+        // 鼠标移入整行即展开地图侧边条
+        this.hoverRowId = isHover ? rowKey : '';
+      })
+      .onClick(onRowTap)
     }
-    .width('100%')
-    .constraintSize({ minHeight: 46 })
-    .padding({ left: 0, right: 8 })
-    .borderRadius(10)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
-    .onHover((isHover: boolean) => {
-      // 鼠标移入整行即展开地图侧边条
-      this.hoverRowId = isHover ? rowKey : '';
-    })
-    .onClick(onRowTap)
   }
 
   private openTodayCalendar(): void {
@@ -422,34 +425,36 @@ export struct HomePage {
           .width('100%')
 
           ForEach(this.overdueProjects.slice(0, 4), (p: Project) => {
-            Row({ space: 0 }) {
-              this.sideTag(p)
-              Row({ space: 10 }) {
-                Circle({ width: 10, height: 10 })
-                  .fill(p.color)
-                Text(p.name)
-                  .fontSize(15)
-                  .fontColor($r('app.color.gnx_text_primary'))
-                  .layoutWeight(1)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
-                  .fontSize(12)
-                  .fontColor($r('app.color.gnx_error'))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 0 }) {
+                this.sideTag(p)
+                Row({ space: 10 }) {
+                  Circle({ width: 10, height: 10 })
+                    .fill(p.color)
+                  Text(p.name)
+                    .fontSize(15)
+                    .fontColor($r('app.color.gnx_text_primary'))
+                    .layoutWeight(1)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.overdueDays(p) > 0 ? '超时 ' + this.overdueDays(p) + ' 天' : '今日截止')
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_error'))
+                }
+                .layoutWeight(1)
+                .padding({ left: 12, right: 12 })
+                .alignItems(VerticalAlign.Center)
               }
-              .layoutWeight(1)
-              .padding({ left: 12, right: 12 })
-              .alignItems(VerticalAlign.Center)
+              .width('100%')
+              .constraintSize({ minHeight: 46 })
+              .padding({ left: 0, right: 12 })
+              .borderRadius(10)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
+                this.onOpenTab(isSchedule(p) ? 14 : 3);
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 46 })
-            .padding({ left: 0, right: 12 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
-              this.onOpenTab(isSchedule(p) ? 14 : 3);
-            })
           }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.endDate + '-' + p.color)
           if (this.overdueProjects.length > 4) {
             Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')

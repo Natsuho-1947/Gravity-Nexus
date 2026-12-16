@@ -1549,31 +1549,42 @@ export struct FilesPage {
                   .fontSize(14)
                   .fontColor($r('app.color.gnx_text_tertiary'))
               }
-              Text(index === 0 ? '文件库' : seg.label)
-                .fontSize(seg.relPath === this.currentDir ? 20 : 14)
-                .fontWeight(seg.relPath === this.currentDir ? FontWeight.Bold : FontWeight.Normal)
-                .fontColor(seg.relPath === this.currentDir
-                  ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_secondary'))
-                .onClick(() => this.enterDir(seg.relPath))
+              if (seg.relPath === this.currentDir) {
+                Text(index === 0 ? '文件库' : seg.label)
+                  .fontSize(20)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('app.color.gnx_text_primary'))
+              } else {
+                MacFloat({ radius: 6 }) {
+                  Text(index === 0 ? '文件库' : seg.label)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Normal)
+                    .fontColor($r('app.color.gnx_text_secondary'))
+                    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                    .onClick(() => this.enterDir(seg.relPath))
+                }
+              }
             }
           }, (seg: BreadcrumbSegment) => seg.relPath + '-' + seg.label)
         }
         .layoutWeight(1)
 
         if (this.syncConflicts.length > 0 || this.syncOutbox.length > 0) {
-          Text(this.headerSyncPillText())
-            .fontSize(11)
-            .fontColor(this.headerSyncPillColor())
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              if (this.syncConflicts.length > 0) {
-                this.showConflicts = !this.showConflicts;
-              } else {
-                this.showSettings = !this.showSettings;
-              }
-            })
+          MacFloat({ radius: 10 }) {
+            Text(this.headerSyncPillText())
+              .fontSize(11)
+              .fontColor(this.headerSyncPillColor())
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(10)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .onClick(() => {
+                if (this.syncConflicts.length > 0) {
+                  this.showConflicts = !this.showConflicts;
+                } else {
+                  this.showSettings = !this.showSettings;
+                }
+              })
+          }
         }
 
         // macOS 分段视图切换

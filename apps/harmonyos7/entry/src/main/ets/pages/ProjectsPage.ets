@@ -1205,42 +1205,46 @@ export struct ProjectsPage {
       }
       .width('100%')
 
-      Row() {
+      Row({ space: 8 }) {
         Blank()
         if (!p.done) {
+          MacFloat({ radius: 15 }) {
+            Row({ space: 5 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(13)
+                .fontColor([$r('app.color.gnx_success')])
+              Text('完成')
+                .fontSize(12)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 14, right: 14 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .onClick(() => {
+              this.markDone(p.id);
+              this.expandedId = '';
+              this.refresh();
+            })
+          }
+        }
+        MacFloat({ radius: 15 }) {
           Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle'))
+            SymbolGlyph($r('sys.symbol.trash'))
               .fontSize(13)
-              .fontColor([$r('app.color.gnx_success')])
-            Text('完成')
+              .fontColor([$r('app.color.gnx_text_tertiary')])
+            Text('删除项目')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_success'))
+              .fontColor($r('app.color.gnx_text_tertiary'))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
           .backgroundColor($r('app.color.gnx_nav_active_bg'))
-          .onClick(() => {
-            this.markDone(p.id);
-            this.expandedId = '';
-            this.refresh();
-          })
+          .onClick(() => this.confirmRemove(p))
         }
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(13)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
-          Text('删除项目')
-            .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-        }
-        .padding({ left: 14, right: 14 })
-        .height(30)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(15)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.confirmRemove(p))
       }
       .width('100%')
     }
