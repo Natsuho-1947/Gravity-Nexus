@@ -378,6 +378,11 @@ export class ThemeStore {
     return ThemeStore.paletteById(themeId).accent;
   }
 
+  static onAccent(themeId: string | undefined): string {
+    const id: string = ThemeStore.paletteById(themeId).id;
+    return id === 'titanium_silver' ? '#111215' : '#FFFFFF';
+  }
+
   static navBg(themeId: string | undefined): string {
     return ThemeStore.paletteById(themeId).navActiveBg;
   }

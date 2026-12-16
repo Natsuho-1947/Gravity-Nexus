@@ -944,7 +944,7 @@ export struct SchedulePage {
       if (this.isSelected(s.id)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(11)
-          .fontColor([Color.White])
+          .fontColor([ThemeStore.onAccent(this.themeId)])
       }
     }
     .width(22)
@@ -1162,7 +1162,7 @@ export struct SchedulePage {
             Text('保留本地')
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontColor(ThemeStore.onAccent(this.themeId))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
@@ -3033,7 +3033,7 @@ export struct SchedulePage {
               Text('添加')
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Color.White)
+                .fontColor(ThemeStore.onAccent(this.themeId))
             }
             .padding({ left: 16, right: 16 })
             .height(32)

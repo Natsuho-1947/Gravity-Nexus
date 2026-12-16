@@ -95,7 +95,7 @@ export struct ActivityPage {
     if (action === 'overdue') {
       return '#FF9500'; // Issue #4：超时走警示橙，区别于删除红
     }
-    return '#B8860B'; // update / restore / 其他走品牌金
+    return ThemeStore.accent(this.themeId); // update / restore / 其他走当前主题强调色
   }
 
   private actorLabel(actor: string): string {
@@ -302,7 +302,7 @@ export struct ActivityPage {
           Text(label)
             .fontSize(11)
             .fontWeight(this.isChipOn(title, values[idx]) ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.isChipOn(title, values[idx]) ? Color.White : $r('app.color.gnx_text_secondary'))
+            .fontColor(this.isChipOn(title, values[idx]) ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_secondary'))
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .borderRadius(11)
             .backgroundColor(this.isChipOn(title, values[idx]) ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
@@ -586,7 +586,7 @@ export struct ActivityPage {
             Button(this.exporting ? '导出中…' : '导出')
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontColor(ThemeStore.onAccent(this.themeId))
               .backgroundColor(ThemeStore.accent(this.themeId))
               .height(32)
               .enabled(!this.exporting)

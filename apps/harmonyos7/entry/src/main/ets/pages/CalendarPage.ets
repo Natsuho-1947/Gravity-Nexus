@@ -354,7 +354,7 @@ export struct CalendarPage {
         MacFloat({ lift: -1, radius: this.todayDiameter() / 2 }) {
           Text(String(day))
             .fontSize(this.dayFont())
-            .fontColor(this.isToday(y, m, day) ? Color.White : $r('app.color.gnx_text_primary'))
+            .fontColor(this.isToday(y, m, day) ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_primary'))
             .width(this.todayDiameter())
             .height(this.todayDiameter())
             .textAlign(TextAlign.Center)
@@ -480,7 +480,7 @@ export struct CalendarPage {
           if (this.selectedIsToday()) {
             Text('今日')
               .fontSize(9)
-              .fontColor(Color.White)
+              .fontColor(ThemeStore.onAccent(this.themeId))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
               .backgroundColor(ThemeStore.accent(this.themeId))
@@ -917,7 +917,7 @@ export struct CalendarPage {
       if (this.isSelected(p.id)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(10)
-          .fontColor([Color.White])
+          .fontColor([ThemeStore.onAccent(this.themeId)])
       }
     }
     .width(20)

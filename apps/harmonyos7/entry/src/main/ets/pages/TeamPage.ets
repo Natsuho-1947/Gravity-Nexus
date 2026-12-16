@@ -48,7 +48,7 @@ struct ContactRowView {
         Text(this.name.substring(0, 1))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.selected ? Color.White : $r('app.color.gnx_text_secondary'))
+          .fontColor(this.selected ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_secondary'))
       }
       .width(32)
       .height(32)
@@ -541,7 +541,7 @@ export struct TeamPage {
             Text('添加')
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontColor(ThemeStore.onAccent(this.themeId))
           }
           .padding({ left: 12, right: 12 })
           .height(28)
@@ -607,13 +607,13 @@ export struct TeamPage {
           Row({ space: 8 }) {
             SymbolGlyph(this.kindIcon(m.fileKind))
               .fontSize(24)
-              .fontColor([m.fromMe ? Color.White : ThemeStore.accent(this.themeId)])
+              .fontColor([m.fromMe ? ThemeStore.onAccent(this.themeId) : ThemeStore.accent(this.themeId)])
               .flexShrink(0)
             Column({ space: 2 }) {
               Text(m.fileName)
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
+                .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_primary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
@@ -635,11 +635,11 @@ export struct TeamPage {
                   Row({ space: 3 }) {
                     SymbolGlyph($r('sys.symbol.checkmark'))
                       .fontSize(10)
-                      .fontColor([m.fromMe ? Color.White : $r('app.color.gnx_success')])
+                      .fontColor([m.fromMe ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_success')])
                     Text('已保存')
                       .fontSize(11)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_success'))
+                      .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_success'))
                   }
                   .padding({ left: 8, right: 8, top: 4, bottom: 4 })
                   .borderRadius(10)
@@ -654,7 +654,7 @@ export struct TeamPage {
                   Text('下载')
                     .fontSize(12)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor(m.fromMe ? Color.White : ThemeStore.accent(this.themeId))
+                    .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : ThemeStore.accent(this.themeId))
                     .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                     .borderRadius(10)
                     .backgroundColor(m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface'))
@@ -670,7 +670,7 @@ export struct TeamPage {
           if (m.text !== '') {
             Text(m.text)
               .fontSize(13)
-              .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
+              .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_primary'))
               .maxLines(6)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -711,7 +711,7 @@ export struct TeamPage {
       } else {
         Text(m.text)
           .fontSize(13)
-          .fontColor(m.fromMe ? Color.White : $r('app.color.gnx_text_primary'))
+          .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_primary'))
           .padding({ left: 10, right: 10, top: 7, bottom: 7 })
           .borderRadius(12)
           .constraintSize({ maxWidth: '72%' })
@@ -756,7 +756,7 @@ export struct TeamPage {
             Text(this.findContactName(this.selectedId).substring(0, 1))
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontColor(ThemeStore.onAccent(this.themeId))
           }
           .width(30)
           .height(30)
@@ -875,7 +875,7 @@ export struct TeamPage {
             Row() {
               SymbolGlyph($r('sys.symbol.paperplane'))
                 .fontSize(14)
-                .fontColor([Color.White])
+                .fontColor([ThemeStore.onAccent(this.themeId)])
             }
             .width(34)
             .height(34)
