@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
+import { ThemeStore } from '../model/ThemeStore';
 
 export interface AgentSessionInfo {
   sessionId: string;
@@ -104,19 +105,18 @@ export class AgentMessage {
 }
 
 export class AgentClient {
-  private static readonly baseUrl: string = 'http://127.0.0.1:8765';
-  private static readonly token: string = 'gnx-dev-token';
-
   private static request(method: http.RequestMethod, path: string, body?: string): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const client: http.HttpRequest = http.createHttp();
+      const baseUrl: string = ThemeStore.serverUrl();
+      const token: string = ThemeStore.serverToken();
       const header: Record<string, string> = {
-        'Authorization': 'Bearer ' + AgentClient.token
+        'Authorization': 'Bearer ' + token
       };
       if (body !== undefined) {
         header['Content-Type'] = 'application/json';
       }
-      client.request(AgentClient.baseUrl + path, {
+      client.request(baseUrl + path, {
         method: method,
         header: header,
         extraData: body,
@@ -212,10 +212,10 @@ export class AgentClient {
     client.on('dataEnd', () => {
       onClosed('事件流已关闭');
     });
-    client.requestInStream(AgentClient.baseUrl + '/agent/sessions/' + sessionId + '/events', {
+    client.requestInStream(ThemeStore.serverUrl() + '/agent/sessions/' + sessionId + '/events', {
       method: http.RequestMethod.GET,
       header: {
-        'Authorization': 'Bearer ' + AgentClient.token
+        'Authorization': 'Bearer ' + ThemeStore.serverToken()
       },
       connectTimeout: 5000,
       readTimeout: 60000

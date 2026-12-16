@@ -12,6 +12,7 @@ import { sha256Hex, Sha256Stream } from '../util/Sha256';
 import { FileStream } from './FilePickerBridge';
 import { util } from '@kit.ArkTS';
 import { ReliableStore } from '../model/ReliableStore';
+import { ThemeStore } from '../model/ThemeStore';
 
 export interface FileMeta {
   id: string;
@@ -45,14 +46,13 @@ export class StorageTransportHook {
 
 // 默认实现：@kit.NetworkKit http.HttpRequest（ArrayBuffer 传输）
 export class HttpStorageTransport implements StorageTransport {
-  private static readonly baseUrl: string = 'http://127.0.0.1:8765';
-  private static readonly token: string = 'gnx-dev-token';
-
   send(method: string, path: string, headers: Record<string, string>, body?: Uint8Array): Promise<StorageResponse> {
     return new Promise<StorageResponse>((resolve, reject) => {
       const client: http.HttpRequest = http.createHttp();
+      const baseUrl: string = ThemeStore.serverUrl();
+      const token: string = ThemeStore.serverToken();
       const header: Record<string, string> = {};
-      header['Authorization'] = 'Bearer ' + HttpStorageTransport.token;
+      header['Authorization'] = 'Bearer ' + token;
       for (const key of Object.keys(headers)) {
         header[key] = headers[key];
       }
@@ -64,7 +64,7 @@ export class HttpStorageTransport implements StorageTransport {
       } else if (method === 'DELETE') {
         methodEnum = http.RequestMethod.DELETE;
       }
-      client.request(HttpStorageTransport.baseUrl + path, {
+      client.request(baseUrl + path, {
         method: methodEnum,
         header: header,
         extraData: body !== undefined ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) : undefined,

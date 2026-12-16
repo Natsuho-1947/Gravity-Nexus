@@ -1,5 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { ThemeStore } from '../model/ThemeStore';
 
 export interface WorkspaceStatus {
   workspaceName: string;
@@ -9,16 +10,17 @@ export interface WorkspaceStatus {
 }
 
 export class WorkspaceClient {
-  static readonly baseUrl: string = 'http://127.0.0.1:8765';
-  private static readonly token: string = 'gnx-dev-token';
+  static baseUrl(): string {
+    return ThemeStore.serverUrl();
+  }
 
   static fetchStatus(): Promise<WorkspaceStatus> {
     return new Promise<WorkspaceStatus>((resolve, reject) => {
       const client: http.HttpRequest = http.createHttp();
       const header: Record<string, string> = {
-        'Authorization': 'Bearer ' + WorkspaceClient.token
+        'Authorization': 'Bearer ' + ThemeStore.serverToken()
       };
-      client.request(WorkspaceClient.baseUrl + '/workspace/status', {
+      client.request(ThemeStore.serverUrl() + '/workspace/status', {
         method: http.RequestMethod.GET,
         header: header,
         expectDataType: http.HttpDataType.STRING,
