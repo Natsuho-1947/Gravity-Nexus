@@ -1,7 +1,7 @@
 @Component
 export struct GlassCard {
   @BuilderParam content: () => void;
-  interactive: boolean = false;
+  @Prop interactive: boolean = false;
   @State private hovered: boolean = false;
 
   build() {

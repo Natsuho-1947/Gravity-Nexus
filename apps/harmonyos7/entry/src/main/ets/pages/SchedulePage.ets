@@ -1355,7 +1355,7 @@ export struct SchedulePage {
 
   @Builder
   scheduleCard(s: Schedule) {
-    GlassCard() {
+    GlassCard({ interactive: this.expandedId !== s.id }) {
       if (this.expandedId === s.id) {
         this.expandedCard(s)
       } else {
@@ -1433,20 +1433,22 @@ export struct SchedulePage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Row({ space: 3 }) {
-                SymbolGlyph($r('sys.symbol.map'))
-                  .fontSize(9)
-                  .fontColor([$r('app.color.gnx_accent')])
-                Text('地图')
-                  .fontSize(10)
-                  .fontColor($r('app.color.gnx_accent'))
+              MacFloat({ radius: 11 }) {
+                Row({ space: 3 }) {
+                  SymbolGlyph($r('sys.symbol.map'))
+                    .fontSize(9)
+                    .fontColor([$r('app.color.gnx_accent')])
+                  Text('地图')
+                    .fontSize(10)
+                    .fontColor($r('app.color.gnx_accent'))
+                }
+                .padding({ left: 8, right: 8 })
+                .height(22)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(11)
+                .backgroundColor($r('app.color.gnx_glass_border'))
+                .onClick(() => this.openMap(s.location))
               }
-              .padding({ left: 8, right: 8 })
-              .height(22)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(11)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.openMap(s.location))
             }
             .width('100%')
             .onClick(() => this.openMap(s.location))

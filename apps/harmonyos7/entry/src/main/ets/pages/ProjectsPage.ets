@@ -854,7 +854,7 @@ export struct ProjectsPage {
   // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）
   @Builder
   projectCard(p: Project) {
-    GlassCard() {
+    GlassCard({ interactive: this.expandedId !== p.id }) {
       if (this.expandedId === p.id) {
         this.expandedCard(p)
       } else {

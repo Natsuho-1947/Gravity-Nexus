@@ -355,75 +355,77 @@ export struct ActivityPage {
 
   @Builder
   eventRow(e: ActivityEvent) {
-    Row({ space: 12 }) {
-      // 左轨：动作色点。
-      // 注意不能用 layoutWeight(1) 连线：页面在 Scroll 的无界高度约束内，
-      // layoutWeight 会把行撑满整个剩余视口（每条占满一屏），后续行被推出屏外。
-      Column() {
-        Circle({ width: 8, height: 8 })
-          .fill(this.actionColor(e.action))
-          .margin({ top: 5 })
-      }
-      .width(16)
-      .alignItems(HorizontalAlign.Center)
-
-      Column({ space: 5 }) {
-        Row({ space: 8 }) {
-          Text(this.actionLabel(e.action) + '了 · ' + (e.entityName !== '' ? e.entityName : '未命名'))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          // PR #14 P1-3：实体类型徽标（日程审计事件与项目事件视觉区分）
-          Text(this.entityTypeLabel(e.entityType))
-            .fontSize(9)
-            .fontColor(e.entityType === 'schedule' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
-            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-            .borderRadius(6)
-            .backgroundColor($r('app.color.gnx_glass_border'))
-          Text('v' + e.revision)
-            .fontSize(10)
-            .fontColor($r('app.color.gnx_text_secondary'))
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(8)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    MacFloat({ lift: -1, radius: 8 }) {
+      Row({ space: 12 }) {
+        // 左轨：动作色点。
+        // 注意不能用 layoutWeight(1) 连线：页面在 Scroll 的无界高度约束内，
+        // layoutWeight 会把行撑满整个剩余视口（每条占满一屏），后续行被推出屏外。
+        Column() {
+          Circle({ width: 8, height: 8 })
+            .fill(this.actionColor(e.action))
+            .margin({ top: 5 })
         }
-        .width('100%')
+        .width(16)
+        .alignItems(HorizontalAlign.Center)
 
-        if (e.changedFields.length > 0) {
-          Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
-            ForEach(e.changedFields, (f: string) => {
-              Text(this.fieldLabel(f))
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_text_secondary'))
-                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-                .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
-                .margin({ right: 5, bottom: 3 })
-            }, (f: string) => f)
+        Column({ space: 5 }) {
+          Row({ space: 8 }) {
+            Text(this.actionLabel(e.action) + '了 · ' + (e.entityName !== '' ? e.entityName : '未命名'))
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.gnx_text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            // PR #14 P1-3：实体类型徽标（日程审计事件与项目事件视觉区分）
+            Text(this.entityTypeLabel(e.entityType))
+              .fontSize(9)
+              .fontColor(e.entityType === 'schedule' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .borderRadius(6)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+            Text('v' + e.revision)
+              .fontSize(10)
+              .fontColor($r('app.color.gnx_text_secondary'))
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor($r('app.color.gnx_nav_active_bg'))
           }
           .width('100%')
-        }
 
-        Text(this.fmtTime(e.ts) + ' · ' + this.actorLabel(e.actor) + ' · 设备 ' + this.deviceSuffix(e.deviceId))
-          .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          if (e.changedFields.length > 0) {
+            Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
+              ForEach(e.changedFields, (f: string) => {
+                Text(this.fieldLabel(f))
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .margin({ right: 5, bottom: 3 })
+              }, (f: string) => f)
+            }
+            .width('100%')
+          }
 
-        if (this.expandedId === e.id) {
-          this.eventDetail(e)
+          Text(this.fmtTime(e.ts) + ' · ' + this.actorLabel(e.actor) + ' · 设备 ' + this.deviceSuffix(e.deviceId))
+            .fontSize(11)
+            .fontColor($r('app.color.gnx_text_tertiary'))
+
+          if (this.expandedId === e.id) {
+            this.eventDetail(e)
+          }
         }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+      .padding({ top: 6, bottom: 5, left: 4, right: 4 })
+      .onClick(() => {
+        this.expandedId = this.expandedId === e.id ? '' : e.id;
+      })
     }
-    .width('100%')
-    .alignItems(VerticalAlign.Top)
-    .padding({ top: 6, bottom: 5, left: 4, right: 4 })
-    .onClick(() => {
-      this.expandedId = this.expandedId === e.id ? '' : e.id;
-    })
   }
 
   @Builder
