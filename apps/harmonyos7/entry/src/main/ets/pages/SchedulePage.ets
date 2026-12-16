@@ -9,6 +9,7 @@ import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } from '../model/UnifiedTasks';
+import { DEFAULT_TEXT_LIGHT, DEFAULT_THEME_ID, KEY_TEXT_LIGHT, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 /**
  * Issue #7（Schedule v8 阶段三）：独立日程页——数据源切换为 ScheduleStore（gnx_schedules），
@@ -25,6 +26,8 @@ import { resolveScheduleConflictKeepLocal, resolveScheduleConflictTakeRemote } f
 
 @Component
 export struct SchedulePage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @State schedules: Schedule[] = [];
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
@@ -327,7 +330,7 @@ export struct SchedulePage {
       },
       secondaryButton: {
         value: '删除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.removeSchedule(s.id);
         }
@@ -422,7 +425,7 @@ export struct SchedulePage {
       },
       secondaryButton: {
         value: '恢复',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.restoreOverdue(s.id);
         }
@@ -698,7 +701,7 @@ export struct SchedulePage {
       },
       secondaryButton: {
         value: '删除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.batchRemove();
         }
@@ -721,7 +724,7 @@ export struct SchedulePage {
       },
       secondaryButton: {
         value: '清除',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.clearOverdue();
         }
@@ -753,7 +756,7 @@ export struct SchedulePage {
       },
       secondaryButton: {
         value: '清空',
-        fontColor: $r('app.color.gnx_accent'),
+        fontColor: ThemeStore.accent(this.themeId),
         action: () => {
           this.clearDone();
         }
@@ -936,13 +939,13 @@ export struct SchedulePage {
   selectBox(s: Schedule) {
     Stack() {
       Circle({ width: 18, height: 18 })
-        .fill(this.isSelected(s.id) ? $r('app.color.gnx_accent') : Color.Transparent)
-        .stroke(this.isSelected(s.id) ? $r('app.color.gnx_accent') : $r('app.color.gnx_glass_border'))
+        .fill(this.isSelected(s.id) ? ThemeStore.accent(this.themeId) : Color.Transparent)
+        .stroke(this.isSelected(s.id) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_glass_border'))
         .strokeWidth(1.5)
       if (this.isSelected(s.id)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(11)
-          .fontColor([Color.White])
+          .fontColor([ThemeStore.onAccent(this.themeId)])
       }
     }
     .width(22)
@@ -956,13 +959,13 @@ export struct SchedulePage {
     Row({ space: 4 }) {
       Text(name)
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 120 })
       SymbolGlyph($r('sys.symbol.xmark'))
         .fontSize(9)
-        .fontColor([$r('app.color.gnx_text_tertiary')])
+        .fontColor([ThemeStore.textTertiary(this.textLight)])
     }
     .padding({ left: 8, right: 8, top: 4, bottom: 4 })
     .borderRadius(10)
@@ -979,7 +982,7 @@ export struct SchedulePage {
         .placeholderFont({ size: 12 })
         .height(30)
         .padding({ left: 10, right: 10 })
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .backgroundColor($r('app.color.gnx_glass_border'))
         .borderRadius(8)
         .layoutWeight(1)
@@ -989,7 +992,7 @@ export struct SchedulePage {
       Row() {
         Text('添加')
           .fontSize(11)
-          .fontColor($r('app.color.gnx_accent'))
+          .fontColor(ThemeStore.accent(this.themeId))
       }
       .padding({ left: 10, right: 10 })
       .height(30)
@@ -1027,23 +1030,23 @@ export struct SchedulePage {
               : (this.hasContactRef(s.cc, c.id) ? s.color : $r('app.color.gnx_glass_border')))
           Text(c.name)
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
             .maxLines(1)
           Text(c.title)
             .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
           if (isAttendee ? this.hasContactRef(s.attendees, c.id) : this.hasContactRef(s.cc, c.id)) {
             SymbolGlyph($r('sys.symbol.checkmark'))
               .fontSize(13)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
           }
         }
         .width('100%')
         .height(34)
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           if (isAttendee) {
             this.toggleAttendee(s, c);
@@ -1060,7 +1063,7 @@ export struct SchedulePage {
         })
         Text('外部联系人仅存显示名')
           .fontSize(9)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
       }
     }
@@ -1075,17 +1078,17 @@ export struct SchedulePage {
         Row({ space: 10 }) {
           SymbolGlyph($r('sys.symbol.xmark_circle'))
             .fontSize(13)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
           Text('无关联')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .layoutWeight(1)
         }
         .width('100%')
         .height(34)
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.toggleProjectLink(s, s.projectId);
         })
@@ -1096,31 +1099,31 @@ export struct SchedulePage {
             .fill(p.color)
           Text(p.name)
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
           Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
             .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
           if (s.projectId === p.id) {
             SymbolGlyph($r('sys.symbol.checkmark'))
               .fontSize(13)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
           }
         }
         .width('100%')
         .height(34)
         .padding({ left: 12, right: 12 })
         .borderRadius(10)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.toggleProjectLink(s, p.id);
         })
       }, (p: Project) => p.id + '-' + p.name + '-' + (s.projectId === p.id))
       Text('仅引用项目，不改变项目状态')
         .fontSize(9)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
     }
     .width('100%')
@@ -1134,11 +1137,11 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
             .fontSize(14)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text(this.conflictTitle(c))
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
@@ -1147,7 +1150,7 @@ export struct SchedulePage {
 
         Text(this.conflictKindLabel(c))
           .fontSize(10)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
 
         // 本地版本
@@ -1160,26 +1163,26 @@ export struct SchedulePage {
             Text('保留本地')
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontColor(ThemeStore.onAccent(this.themeId))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_accent'))
+          .backgroundColor(ThemeStore.accent(this.themeId))
           .layoutWeight(1)
           .onClick(() => this.resolveKeep(c))
 
           Row() {
             Text('采用远端')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => this.resolveTake(c))
         }
@@ -1190,26 +1193,26 @@ export struct SchedulePage {
             Row() {
               Text('手动合并')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
             }
             .padding({ left: 14, right: 14 })
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .layoutWeight(1)
             .onClick(() => this.resolveMerge(c))
           }
           Row() {
             Text('稍后处理')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => this.resolveLater())
         }
@@ -1225,7 +1228,7 @@ export struct SchedulePage {
     Column({ space: 4 }) {
       Text(isLocal ? '本地版本' : '远端版本')
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
 
       if (isLocal) {
@@ -1237,7 +1240,7 @@ export struct SchedulePage {
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .borderRadius(10)
-    .backgroundColor($r('app.color.gnx_nav_active_bg'))
+    .backgroundColor(ThemeStore.navBg(this.themeId))
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -1246,35 +1249,35 @@ export struct SchedulePage {
     if (this.currentLocal(c.entityId) !== null) {
       Text(this.localField(c.entityId, 'name'))
         .fontSize(12)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
       Text(this.localField(c.entityId, 'desc') === '' ? '（无内容）' : this.localField(c.entityId, 'desc'))
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
       Text(this.localField(c.entityId, 'dateLine'))
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
     } else if (c.localJson !== '') {
       Text('本地已删除（此为删除前快照）')
         .fontSize(11)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
         .width('100%')
       Text(this.conflictTitle(c))
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
     } else {
       Text('本地已删除')
         .fontSize(11)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
         .width('100%')
     }
   }
@@ -1284,24 +1287,24 @@ export struct SchedulePage {
     if (c.remoteJson !== '') {
       Text(this.remoteField(c, 'name'))
         .fontSize(12)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
       Text(this.remoteField(c, 'desc') === '' ? '（无内容）' : this.remoteField(c, 'desc'))
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
       Text(this.remoteField(c, 'dateLine'))
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
     } else {
       Text('远端记录不可用')
         .fontSize(11)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
         .width('100%')
     }
   }
@@ -1380,7 +1383,7 @@ export struct SchedulePage {
             Text(s.name)
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
@@ -1390,23 +1393,23 @@ export struct SchedulePage {
                 .fontColor('#FF3B30')
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
             if (s.byAgent) {
               Text('Agent 分配')
                 .fontSize(9)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
             if (s.hidden) {
               Text('已隐藏')
                 .fontSize(9)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
             }
           }
           .width('100%')
@@ -1414,22 +1417,22 @@ export struct SchedulePage {
           if (s.desc !== '') {
             Text(s.desc)
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
           Text(this.dateLine(s) + (this.personsSummary(s) !== '' ? ' · ' + this.personsSummary(s) : ''))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
           if (s.location !== '') {
             Row({ space: 6 }) {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(10)
-                .fontColor([$r('app.color.gnx_accent')])
+                .fontColor([ThemeStore.accent(this.themeId)])
               Text(s.location)
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
@@ -1437,10 +1440,10 @@ export struct SchedulePage {
                 Row({ space: 3 }) {
                   SymbolGlyph($r('sys.symbol.map'))
                     .fontSize(9)
-                    .fontColor([$r('app.color.gnx_accent')])
+                    .fontColor([ThemeStore.accent(this.themeId)])
                   Text('地图')
                     .fontSize(10)
-                    .fontColor($r('app.color.gnx_accent'))
+                    .fontColor(ThemeStore.accent(this.themeId))
                 }
                 .padding({ left: 8, right: 8 })
                 .height(22)
@@ -1459,7 +1462,7 @@ export struct SchedulePage {
 
         SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(12)
-          .fontColor([$r('app.color.gnx_text_tertiary')])
+          .fontColor([ThemeStore.textTertiary(this.textLight)])
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -1484,7 +1487,7 @@ export struct SchedulePage {
           Text(s.name)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
@@ -1494,7 +1497,7 @@ export struct SchedulePage {
               .fontColor('#FF3B30')
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           if (this.isOverdue(s)) {
             Text('超时 ' + this.overdueDays(s) + ' 天')
@@ -1502,26 +1505,26 @@ export struct SchedulePage {
               .fontColor($r('app.color.gnx_error'))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           if (s.byAgent) {
             Text('Agent 分配')
               .fontSize(9)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
           }
           Row() {
             SymbolGlyph($r('sys.symbol.chevron_up'))
               .fontSize(13)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+              .fontColor([ThemeStore.textSecondary(this.textLight)])
           }
           .width(28)
           .height(28)
           .justifyContent(FlexAlign.Center)
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.collapseCard();
           })
@@ -1538,7 +1541,7 @@ export struct SchedulePage {
               .fill(col)
             if (s.color === col) {
               Circle({ width: 18, height: 18 })
-                .stroke($r('app.color.gnx_text_primary'))
+                .stroke(ThemeStore.textPrimary(this.textLight))
                 .strokeWidth(1.5)
                 .fill(Color.Transparent)
             }
@@ -1557,8 +1560,8 @@ export struct SchedulePage {
         .placeholderFont({ size: 12 })
         .height(38)
         .padding({ left: 12, right: 12 })
-        .fontColor($r('app.color.gnx_text_primary'))
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .borderRadius(10)
         .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
           t.name = v;
@@ -1569,8 +1572,8 @@ export struct SchedulePage {
         .placeholderFont({ size: 12 })
         .constraintSize({ minHeight: 38, maxHeight: 160 })
         .padding({ left: 12, right: 12 })
-        .fontColor($r('app.color.gnx_text_primary'))
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .borderRadius(10)
         .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
           t.desc = v;
@@ -1582,8 +1585,8 @@ export struct SchedulePage {
           .fontSize(13)
           .height(38)
           .padding({ left: 12, right: 12 })
-          .fontColor($r('app.color.gnx_text_primary'))
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(10)
           .layoutWeight(1)
           .onChange((v: string) => this.mutateSchedule(s.id, (t: Schedule) => {
@@ -1593,16 +1596,16 @@ export struct SchedulePage {
           Row({ space: 4 }) {
             SymbolGlyph($r('sys.symbol.map'))
               .fontSize(12)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text('地图导航')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.openMap(s.location))
         }
       }
@@ -1612,18 +1615,18 @@ export struct SchedulePage {
       Row({ space: 10 }) {
         Text('日期')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
         MacFloat({ radius: 16 }) {
           Row() {
             Text(s.date === '' ? '选择日期' : formatShort(s.date))
               .fontSize(12)
-              .fontColor(s.date === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(s.date === '' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.pickScheduleDate(s))
         }
       }
@@ -1633,9 +1636,9 @@ export struct SchedulePage {
       Row({ space: 10 }) {
         Text('全天')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
         Toggle({ type: ToggleType.Switch, isOn: s.isAllDay })
-          .selectedColor($r('app.color.gnx_accent'))
+          .selectedColor(ThemeStore.accent(this.themeId))
           .width(34)
           .height(19)
           .onChange((isOn: boolean) => this.toggleAllDay(s, isOn))
@@ -1644,27 +1647,27 @@ export struct SchedulePage {
           Row() {
             Text(s.startTime === '' ? '开始' : s.startTime)
               .fontSize(12)
-              .fontColor(s.startTime === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(s.startTime === '' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.pickStartTime(s))
           Text('–')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
           Row() {
             Text(s.endTime === '' ? '结束' : s.endTime)
               .fontSize(12)
-              .fontColor(s.endTime === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(s.endTime === '' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.pickEndTime(s))
         }
       }
@@ -1674,22 +1677,22 @@ export struct SchedulePage {
       Row({ space: 8 }) {
         Text('关联项目')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
         Row({ space: 5 }) {
           Text(s.projectId === '' ? '选择项目（可选）' : this.projectLabel(s))
             .fontSize(12)
-            .fontColor(s.projectId === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            .fontColor(s.projectId === '' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph(this.projectPickerId === s.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
             .fontSize(10)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
         }
         .padding({ left: 12, right: 12 })
         .height(32)
         .justifyContent(FlexAlign.Center)
         .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .layoutWeight(1)
         .onClick(() => {
           this.openProjectPicker(s);
@@ -1705,22 +1708,22 @@ export struct SchedulePage {
       Row({ space: 8 }) {
         Text('参与者')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
         Row({ space: 5 }) {
           Text(s.attendees.length === 0 ? '选择联系人（可多选）' : this.personsLabel(s.attendees))
             .fontSize(12)
-            .fontColor(s.attendees.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            .fontColor(s.attendees.length === 0 ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph(this.attendeePickerId === s.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
             .fontSize(10)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
         }
         .padding({ left: 12, right: 12 })
         .height(32)
         .justifyContent(FlexAlign.Center)
         .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .layoutWeight(1)
         .onClick(() => {
           this.openAttendeePicker(s);
@@ -1736,22 +1739,22 @@ export struct SchedulePage {
       Row({ space: 8 }) {
         Text('抄送')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
         Row({ space: 5 }) {
           Text(s.cc.length === 0 ? '选择联系人（可多选）' : this.personsLabel(s.cc))
             .fontSize(12)
-            .fontColor(s.cc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+            .fontColor(s.cc.length === 0 ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph(this.ccPickerId === s.id ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
             .fontSize(10)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
         }
         .padding({ left: 12, right: 12 })
         .height(32)
         .justifyContent(FlexAlign.Center)
         .borderRadius(16)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .layoutWeight(1)
         .onClick(() => {
           this.openCcPicker(s);
@@ -1766,10 +1769,10 @@ export struct SchedulePage {
       Row({ space: 10 }) {
         Text('在日历与首页隐藏')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
           .layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: s.hidden })
-          .selectedColor($r('app.color.gnx_accent'))
+          .selectedColor(ThemeStore.accent(this.themeId))
           .width(34)
           .height(19)
           .onChange((isOn: boolean) => this.setHidden(s.id, isOn))
@@ -1792,7 +1795,7 @@ export struct SchedulePage {
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.markDone(s.id);
               this.collapseCard();
@@ -1803,16 +1806,16 @@ export struct SchedulePage {
             Row({ space: 5 }) {
               SymbolGlyph($r('sys.symbol.xmark_circle'))
                 .fontSize(13)
-                .fontColor([$r('app.color.gnx_text_tertiary')])
+                .fontColor([ThemeStore.textTertiary(this.textLight)])
               Text('取消日程')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
             }
             .padding({ left: 14, right: 14 })
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.cancelSchedule(s.id);
               this.collapseCard();
@@ -1823,16 +1826,16 @@ export struct SchedulePage {
             Row({ space: 5 }) {
               SymbolGlyph($r('sys.symbol.clock'))
                 .fontSize(13)
-                .fontColor([$r('app.color.gnx_accent')])
+                .fontColor([ThemeStore.accent(this.themeId)])
               Text('恢复进行中')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
             }
             .padding({ left: 14, right: 14 })
             .height(30)
             .justifyContent(FlexAlign.Center)
             .borderRadius(15)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.restoreStatus(s.id);
               this.collapseCard();
@@ -1843,16 +1846,16 @@ export struct SchedulePage {
           Row({ space: 5 }) {
             SymbolGlyph($r('sys.symbol.trash'))
               .fontSize(13)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
             Text('删除日程')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .padding({ left: 14, right: 14 })
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(15)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.confirmRemove(s))
         }
       }
@@ -1874,11 +1877,11 @@ export struct SchedulePage {
             .fontColor($r('app.color.gnx_error'))
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
           Text(c.gnxName === '' ? '（未命名日程）' : c.gnxName)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1888,11 +1891,11 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           Text('GNX')
             .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width(36)
           Text(c.gnxName + ' · ' + c.gnxDate + (c.gnxLocation !== '' ? ' · ' + c.gnxLocation : ''))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .layoutWeight(1)
             .maxLines(2)
         }
@@ -1901,11 +1904,11 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           Text('系统')
             .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width(36)
           Text(c.sysName + ' · ' + c.sysDate + (c.sysLocation !== '' ? ' · ' + c.sysLocation : ''))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .layoutWeight(1)
             .maxLines(2)
         }
@@ -1914,7 +1917,7 @@ export struct SchedulePage {
         if (c.reason !== '') {
           Text(c.reason)
             .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
         }
 
@@ -1923,13 +1926,13 @@ export struct SchedulePage {
           Row() {
             Text('保留 GNX（覆盖系统日历）')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           .padding({ left: 12, right: 12 })
           .height(28)
           .justifyContent(FlexAlign.Center)
           .borderRadius(14)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.resolveCalKeep(c.scheduleId))
           if (c.kind !== 'unsupported') {
             Row() {
@@ -1941,7 +1944,7 @@ export struct SchedulePage {
             .height(28)
             .justifyContent(FlexAlign.Center)
             .borderRadius(14)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.resolveCalTake(c.scheduleId))
           }
         }
@@ -1960,17 +1963,17 @@ export struct SchedulePage {
       Row({ space: 6 }) {
         SymbolGlyph($r('sys.symbol.wand_and_stars'))
           .fontSize(12)
-          .fontColor([$r('app.color.gnx_accent')])
+          .fontColor([ThemeStore.accent(this.themeId)])
         Text('Agent 提案 ' + this.proposals.length + ' 项待审批')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_accent'))
+          .fontColor(ThemeStore.accent(this.themeId))
           .layoutWeight(1)
       }
       .width('100%')
       .height(30)
       .padding({ left: 12, right: 12 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
 
       if (this.proposalError !== '') {
         Text(this.proposalError)
@@ -1994,20 +1997,20 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           Text('Agent 提案')
             .fontSize(9)
-            .fontColor($r('app.color.gnx_accent'))
+            .fontColor(ThemeStore.accent(this.themeId))
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
           Text(prop.name === '' ? '（未命名日程）' : prop.name)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
           Text('v' + prop.revision)
             .fontSize(10)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .width('100%')
 
@@ -2017,23 +2020,23 @@ export struct SchedulePage {
           if (prop.desc !== '') {
             Text(prop.desc)
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .maxLines(4)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
           Text(this.dateLine(prop))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
           if (prop.location !== '') {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.map'))
                 .fontSize(10)
-                .fontColor([$r('app.color.gnx_accent')])
+                .fontColor([ThemeStore.accent(this.themeId)])
               Text(prop.location)
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_accent'))
+                .fontColor(ThemeStore.accent(this.themeId))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
@@ -2045,13 +2048,13 @@ export struct SchedulePage {
               Row() {
                 Text('编辑')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
               }
               .padding({ left: 12, right: 12 })
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.beginProposalEdit(prop))
             }
             Blank()
@@ -2059,13 +2062,13 @@ export struct SchedulePage {
               Row() {
                 Text('拒绝')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
               }
               .padding({ left: 12, right: 12 })
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.rejectProposal(prop.id))
             }
             MacFloat({ radius: 14 }) {
@@ -2079,7 +2082,7 @@ export struct SchedulePage {
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.approveProposal(prop))
             }
           }
@@ -2124,25 +2127,25 @@ export struct SchedulePage {
         Row() {
           Text('取消')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .padding({ left: 12, right: 12 })
         .height(28)
         .justifyContent(FlexAlign.Center)
         .borderRadius(14)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.cancelProposalEdit())
         Blank()
         Row() {
           Text('保存修改')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         .padding({ left: 12, right: 12 })
         .height(28)
         .justifyContent(FlexAlign.Center)
         .borderRadius(14)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.saveProposalEdit())
         Row() {
           Text('批准并加入日程')
@@ -2154,7 +2157,7 @@ export struct SchedulePage {
         .height(28)
         .justifyContent(FlexAlign.Center)
         .borderRadius(14)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => this.approveProposal(p))
       }
       .width('100%')
@@ -2166,74 +2169,82 @@ export struct SchedulePage {
   @Builder
   overdueSection() {
     if (this.overdueSchedules().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([$r('app.color.gnx_text_tertiary')])
-        Text('超时 ' + this.overdueSchedules().length + ' 项')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_error'))
-          .layoutWeight(1)
-        Row() {
-          Text('清除超时')
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showOverdue ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('超时 ' + this.overdueSchedules().length + ' 项')
+            .fontSize(12)
+            .fontColor($r('app.color.gnx_error'))
+            .layoutWeight(1)
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('清除超时')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.confirmClearOverdue())
+          }
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.confirmClearOverdue())
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.showOverdue = !this.showOverdue;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
-      .onClick(() => {
-        this.showOverdue = !this.showOverdue;
-      })
 
       if (this.showOverdue) {
         ForEach(this.overdueSchedules(), (s: Schedule) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_error')])
-              Text(s.name)
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.dateLine(s))
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_text_tertiary'))
-              Text('超时 ' + this.overdueDays(s) + ' 天')
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_error'))
-              Row() {
-                Text('删除')
-                  .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_error')])
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(this.dateLine(s))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                Text('超时 ' + this.overdueDays(s) + ' 天')
+                  .fontSize(10)
+                  .fontColor($r('app.color.gnx_error'))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('删除')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.confirmRemove(s))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.confirmRemove(s))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
-            })
 
             if (this.sectionDetailId === s.id) {
               this.readOnlyDetail(s)
@@ -2249,71 +2260,79 @@ export struct SchedulePage {
   @Builder
   doneSection() {
     if (this.doneSchedules().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([$r('app.color.gnx_text_tertiary')])
-        Text('已完成 ' + this.doneSchedules().length + ' 项')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-          .layoutWeight(1)
-        Row() {
-          Text('清空已完成')
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showDone ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('已完成 ' + this.doneSchedules().length + ' 项')
+            .fontSize(12)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .layoutWeight(1)
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('清空已完成')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.confirmClearDone())
+          }
         }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
-        .onClick(() => this.confirmClearDone())
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.showDone = !this.showDone;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
-      .onClick(() => {
-        this.showDone = !this.showDone;
-      })
 
       if (this.showDone) {
         ForEach(this.doneSchedules(), (s: Schedule) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_success')])
-              Text(s.name)
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.dateLine(s))
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_text_tertiary'))
-              Row() {
-                Text('恢复')
-                  .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                  .fontSize(13)
+                  .fontColor([$r('app.color.gnx_success')])
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(this.dateLine(s))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('恢复')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.restoreStatus(s.id))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.restoreStatus(s.id))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
-            })
 
             if (this.sectionDetailId === s.id) {
               this.readOnlyDetail(s)
@@ -2329,71 +2348,79 @@ export struct SchedulePage {
   @Builder
   cancelledSection() {
     if (this.cancelledSchedules().length > 0) {
-      Row({ space: 6 }) {
-        SymbolGlyph(this.showCancelled ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-          .fontSize(11)
-          .fontColor([$r('app.color.gnx_text_tertiary')])
-        Text('已取消 ' + this.cancelledSchedules().length + ' 项')
-          .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
-          .layoutWeight(1)
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showCancelled ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+            .fontSize(11)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('已取消 ' + this.cancelledSchedules().length + ' 项')
+            .fontSize(12)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.showCancelled = !this.showCancelled;
+        })
       }
-      .width('100%')
-      .height(34)
-      .padding({ left: 12, right: 12 })
-      .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
-      .onClick(() => {
-        this.showCancelled = !this.showCancelled;
-      })
 
       if (this.showCancelled) {
         ForEach(this.cancelledSchedules(), (s: Schedule) => {
           Column({ space: 6 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.xmark_circle'))
-                .fontSize(13)
-                .fontColor([$r('app.color.gnx_text_tertiary')])
-              Text(s.name)
-                .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.dateLine(s))
-                .fontSize(10)
-                .fontColor($r('app.color.gnx_text_tertiary'))
-              Row() {
-                Text('恢复')
-                  .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.xmark_circle'))
+                  .fontSize(13)
+                  .fontColor([ThemeStore.textTertiary(this.textLight)])
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(this.dateLine(s))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('恢复')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.restoreStatus(s.id))
+                }
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('删除')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.textTertiary(this.textLight))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.confirmRemove(s))
+                }
               }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.restoreStatus(s.id))
-              Row() {
-                Text('删除')
-                  .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
-              }
-              .padding({ left: 10, right: 10 })
-              .height(26)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(13)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.confirmRemove(s))
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
+              })
             }
-            .width('100%')
-            .constraintSize({ minHeight: 34 })
-            .padding({ left: 12, right: 6 })
-            .borderRadius(10)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
-            .onClick(() => {
-              this.sectionDetailId = this.sectionDetailId === s.id ? '' : s.id;
-            })
 
             if (this.sectionDetailId === s.id) {
               this.readOnlyDetail(s)
@@ -2413,11 +2440,11 @@ export struct SchedulePage {
     Row({ space: 8 }) {
       Text(label)
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width(58)
       Text(value === '' ? '无' : value)
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
         .layoutWeight(1)
     }
     .width('100%')
@@ -2429,14 +2456,14 @@ export struct SchedulePage {
     Row({ space: 8 }) {
       Text('颜色')
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width(58)
       Row({ space: 6 }) {
         Circle({ width: 10, height: 10 })
           .fill(color)
         Text(color)
           .fontSize(10)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
       }
       .layoutWeight(1)
     }
@@ -2449,7 +2476,7 @@ export struct SchedulePage {
     Column({ space: 5 }) {
       Text('完整信息（只读）——如需修改，请先恢复')
         .fontSize(10)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
       this.detailField('状态', this.statusLabelOf(s) + (this.isOverdue(s) ? '（超时 ' + this.overdueDays(s) + ' 天）' : ''))
       this.detailField('日期', s.date === '' ? '未设置' : s.date)
@@ -2467,59 +2494,67 @@ export struct SchedulePage {
       this.detailField('版本', 'v' + s.revision)
       Row({ space: 8 }) {
         if (s.status === 'planned') {
-          Row() {
-            Text('标记完成')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_success'))
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('标记完成')
+                .fontSize(11)
+                .fontColor($r('app.color.gnx_success'))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => {
+              this.markDone(s.id);
+              this.sectionDetailId = '';
+              this.refresh();
+            })
           }
-          .padding({ left: 10, right: 10 })
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => {
-            this.markDone(s.id);
-            this.sectionDetailId = '';
-            this.refresh();
-          })
-          Row() {
-            Text('恢复（顺延至今日）')
-              .fontSize(11)
-              .fontColor($r('app.color.gnx_accent'))
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('恢复（顺延至今日）')
+                .fontSize(11)
+                .fontColor(ThemeStore.accent(this.themeId))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => this.confirmRestoreOverdue(s))
           }
-          .padding({ left: 10, right: 10 })
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => this.confirmRestoreOverdue(s))
         } else {
+          MacFloat({ radius: 13 }) {
+            Row() {
+              Text('恢复')
+                .fontSize(11)
+                .fontColor(ThemeStore.accent(this.themeId))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(13)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+            .onClick(() => {
+              this.restoreStatus(s.id);
+              this.sectionDetailId = '';
+            })
+          }
+        }
+        MacFloat({ radius: 13 }) {
           Row() {
-            Text('恢复')
+            Text('删除')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .padding({ left: 10, right: 10 })
           .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
           .backgroundColor($r('app.color.gnx_glass_border'))
-          .onClick(() => {
-            this.restoreStatus(s.id);
-            this.sectionDetailId = '';
-          })
+          .onClick(() => this.confirmRemove(s))
         }
-        Row() {
-          Text('删除')
-            .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
-        }
-        .padding({ left: 10, right: 10 })
-        .height(26)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(13)
-        .backgroundColor($r('app.color.gnx_glass_border'))
-        .onClick(() => this.confirmRemove(s))
       }
       .width('100%')
       .margin({ top: 4 })
@@ -2666,14 +2701,14 @@ export struct SchedulePage {
         Text('新建日程')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
           .width('100%')
 
         TextInput({ placeholder: '日程名称', text: this.newName })
           .fontSize(13)
           .placeholderFont({ size: 12 })
           .height(38)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(10)
           .onChange((v: string) => {
             this.newName = v;
@@ -2684,7 +2719,7 @@ export struct SchedulePage {
           .fontSize(13)
           .placeholderFont({ size: 12 })
           .height(38)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(10)
           .onChange((v: string) => {
             this.newDesc = v;
@@ -2693,7 +2728,7 @@ export struct SchedulePage {
         TextInput({ placeholder: '地点（可选，支持一键打开地图）', text: this.newLocation })
           .fontSize(13)
           .height(38)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(10)
           .onChange((v: string) => {
             this.newLocation = v;
@@ -2701,7 +2736,7 @@ export struct SchedulePage {
 
         Text('颜色')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (col: string) => {
@@ -2710,7 +2745,7 @@ export struct SchedulePage {
                 .fill(col)
               if (this.newColor === col) {
                 Circle({ width: 22, height: 22 })
-                  .stroke($r('app.color.gnx_text_primary'))
+                  .stroke(ThemeStore.textPrimary(this.textLight))
                   .strokeWidth(1.5)
                   .fill(Color.Transparent)
               }
@@ -2727,17 +2762,17 @@ export struct SchedulePage {
         Row({ space: 10 }) {
           Text('日期')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           Row() {
             Text(this.newDate === '' ? '选择日期' : formatShort(this.newDate))
               .fontSize(12)
-              .fontColor(this.newDate === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(this.newDate === '' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.pickFormDate())
         }
         .width('100%')
@@ -2745,9 +2780,9 @@ export struct SchedulePage {
         Row({ space: 10 }) {
           Text('全天')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           Toggle({ type: ToggleType.Switch, isOn: this.newIsAllDay })
-            .selectedColor($r('app.color.gnx_accent'))
+            .selectedColor(ThemeStore.accent(this.themeId))
             .width(34)
             .height(19)
             .onChange((isOn: boolean) => {
@@ -2759,27 +2794,27 @@ export struct SchedulePage {
             Row() {
               Text(this.newStartTime)
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
             }
             .padding({ left: 12, right: 12 })
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.pickFormTime(true))
             Text('–')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
             Row() {
               Text(this.newEndTime)
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
             }
             .padding({ left: 12, right: 12 })
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => this.pickFormTime(false))
           }
         }
@@ -2789,22 +2824,22 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           Text('关联项目')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           Row({ space: 5 }) {
             Text(this.newProjectId === '' ? '选择项目（可选）' : this.formProjectLabel())
               .fontSize(12)
-              .fontColor(this.newProjectId === '' ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(this.newProjectId === '' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             SymbolGlyph(this.formProjectOpen ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
               .fontSize(10)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => {
             this.formProjectOpen = !this.formProjectOpen;
@@ -2822,24 +2857,24 @@ export struct SchedulePage {
                   .fill(p.color)
                 Text(p.name)
                   .fontSize(12)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
                 Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
                   .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
                 if (this.newProjectId === p.id) {
                   SymbolGlyph($r('sys.symbol.checkmark'))
                     .fontSize(13)
-                    .fontColor([$r('app.color.gnx_accent')])
+                    .fontColor([ThemeStore.accent(this.themeId)])
                 }
               }
               .width('100%')
               .height(34)
               .padding({ left: 12, right: 12 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.toggleFormProject(p.id))
             }, (p: Project) => p.id + '-' + p.name + '-' + (this.newProjectId === p.id))
           }
@@ -2850,22 +2885,22 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           Text('参与者')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           Row({ space: 5 }) {
             Text(this.newAttendees.length === 0 ? '选择联系人（可多选）' : this.personsLabel(this.newAttendees))
               .fontSize(12)
-              .fontColor(this.newAttendees.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(this.newAttendees.length === 0 ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             SymbolGlyph(this.formAttendeeOpen ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
               .fontSize(10)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => {
             this.formAttendeeOpen = !this.formAttendeeOpen;
@@ -2883,23 +2918,23 @@ export struct SchedulePage {
                   .fill(this.hasContactRef(this.newAttendees, c.id) ? this.newColor : $r('app.color.gnx_glass_border'))
                 Text(c.name)
                   .fontSize(12)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
                   .layoutWeight(1)
                   .maxLines(1)
                 Text(c.title)
                   .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
                 if (this.hasContactRef(this.newAttendees, c.id)) {
                   SymbolGlyph($r('sys.symbol.checkmark'))
                     .fontSize(13)
-                    .fontColor([$r('app.color.gnx_accent')])
+                    .fontColor([ThemeStore.accent(this.themeId)])
                 }
               }
               .width('100%')
               .height(34)
               .padding({ left: 12, right: 12 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.toggleFormAttendee(c))
             }, (c: Contact) => c.id + '-' + c.name + '-' + this.hasContactRef(this.newAttendees, c.id))
             Flex({ wrap: FlexWrap.Wrap, direction: FlexDirection.Row }) {
@@ -2917,7 +2952,7 @@ export struct SchedulePage {
                 .placeholderFont({ size: 12 })
                 .height(30)
                 .padding({ left: 10, right: 10 })
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .backgroundColor($r('app.color.gnx_glass_border'))
                 .borderRadius(8)
                 .layoutWeight(1)
@@ -2927,7 +2962,7 @@ export struct SchedulePage {
               Row() {
                 Text('添加')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_accent'))
+                  .fontColor(ThemeStore.accent(this.themeId))
               }
               .padding({ left: 10, right: 10 })
               .height(30)
@@ -2945,22 +2980,22 @@ export struct SchedulePage {
         Row({ space: 8 }) {
           Text('抄送')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           Row({ space: 5 }) {
             Text(this.newCc.length === 0 ? '选择联系人（可多选）' : this.personsLabel(this.newCc))
               .fontSize(12)
-              .fontColor(this.newCc.length === 0 ? $r('app.color.gnx_text_tertiary') : $r('app.color.gnx_text_primary'))
+              .fontColor(this.newCc.length === 0 ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             SymbolGlyph(this.formCcOpen ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
               .fontSize(10)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
           }
           .padding({ left: 12, right: 12 })
           .height(32)
           .justifyContent(FlexAlign.Center)
           .borderRadius(16)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .layoutWeight(1)
           .onClick(() => {
             this.formCcOpen = !this.formCcOpen;
@@ -2978,23 +3013,23 @@ export struct SchedulePage {
                   .fill(this.hasContactRef(this.newCc, c.id) ? this.newColor : $r('app.color.gnx_glass_border'))
                 Text(c.name)
                   .fontSize(12)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
                   .layoutWeight(1)
                   .maxLines(1)
                 Text(c.title)
                   .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
                 if (this.hasContactRef(this.newCc, c.id)) {
                   SymbolGlyph($r('sys.symbol.checkmark'))
                     .fontSize(13)
-                    .fontColor([$r('app.color.gnx_accent')])
+                    .fontColor([ThemeStore.accent(this.themeId)])
                 }
               }
               .width('100%')
               .height(34)
               .padding({ left: 12, right: 12 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.toggleFormCc(c))
             }, (c: Contact) => c.id + '-' + c.name + '-' + this.hasContactRef(this.newCc, c.id))
           }
@@ -3014,13 +3049,13 @@ export struct SchedulePage {
             Row() {
               Text('取消')
                 .fontSize(13)
-                .fontColor($r('app.color.gnx_text_secondary'))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
             }
             .padding({ left: 16, right: 16 })
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
               this.resetForm();
               this.showForm = false;
@@ -3031,13 +3066,13 @@ export struct SchedulePage {
               Text('添加')
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Color.White)
+                .fontColor(ThemeStore.onAccent(this.themeId))
             }
             .padding({ left: 16, right: 16 })
             .height(32)
             .justifyContent(FlexAlign.Center)
             .borderRadius(16)
-            .backgroundColor($r('app.color.gnx_accent'))
+            .backgroundColor(ThemeStore.accent(this.themeId))
             .onClick(() => this.addSchedule())
           }
         }
@@ -3062,37 +3097,37 @@ export struct SchedulePage {
         Text('日程')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
         Blank()
         if (this.selecting) {
           Row({ space: 6 }) {
             Text('已选 ' + this.selectedIds.length)
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
             MacFloat({ radius: 14 }) {
               Row() {
                 Text('全选')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
               }
               .padding({ left: 10, right: 10 })
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.selectAllActive())
             }
             MacFloat({ radius: 14 }) {
               Row() {
                 Text('取消全选')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
               }
               .padding({ left: 10, right: 10 })
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.deselectAll())
             }
             MacFloat({ radius: 14 }) {
@@ -3106,20 +3141,20 @@ export struct SchedulePage {
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.batchComplete())
             }
             MacFloat({ radius: 14 }) {
               Row() {
                 Text('删除')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
               }
               .padding({ left: 10, right: 10 })
               .height(28)
               .justifyContent(FlexAlign.Center)
               .borderRadius(14)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.confirmBatchDelete())
             }
           }
@@ -3129,26 +3164,26 @@ export struct SchedulePage {
               Row() {
                 SymbolGlyph($r('sys.symbol.clock'))
                   .fontSize(13)
-                  .fontColor([$r('app.color.gnx_text_secondary')])
+                  .fontColor([ThemeStore.textSecondary(this.textLight)])
               }
               .width(30)
               .height(30)
               .justifyContent(FlexAlign.Center)
               .borderRadius(15)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => this.syncToSystemCalendar())
             }
             MacFloat({ radius: 15 }) {
               Row() {
                 SymbolGlyph(this.showForm ? $r('sys.symbol.xmark') : $r('sys.symbol.plus'))
                   .fontSize(13)
-                  .fontColor([$r('app.color.gnx_text_secondary')])
+                  .fontColor([ThemeStore.textSecondary(this.textLight)])
               }
               .width(30)
               .height(30)
               .justifyContent(FlexAlign.Center)
               .borderRadius(15)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => {
                 this.showForm = !this.showForm;
               })
@@ -3162,14 +3197,14 @@ export struct SchedulePage {
       if (this.mapMsg !== '') {
         Text(this.mapMsg)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
       }
 
       if (this.calendarMsg !== '') {
         Text(this.calendarMsg)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
       }
 
@@ -3178,15 +3213,15 @@ export struct SchedulePage {
           Row({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
               .fontSize(15)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text(this.calConflicts().length + ' 条系统日历同步冲突待裁决')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
             Text(this.calConflictOpen ? '收起' : '处理')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           .width('100%')
           .onClick(() => {
@@ -3218,15 +3253,15 @@ export struct SchedulePage {
           Row({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
               .fontSize(15)
-              .fontColor([$r('app.color.gnx_accent')])
+              .fontColor([ThemeStore.accent(this.themeId)])
             Text(this.conflictList().length + ' 条日程同步冲突待处理')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
             Text(this.conflictPanelOpen ? '收起' : '处理')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
           }
           .width('100%')
           .onClick(() => {
@@ -3260,7 +3295,7 @@ export struct SchedulePage {
         this.proposals.length === 0 && !this.showForm) {
         Text('暂无日程，点右上角 + 新建')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .margin({ top: 32 })
       }
     }

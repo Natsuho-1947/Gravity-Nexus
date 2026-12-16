@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { HomePage } from './HomePage';
 import { AgentPage } from './AgentPage';
 import { CalendarPage } from './CalendarPage';
@@ -13,11 +14,39 @@ import { SkillsPage } from './SkillsPage';
 import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
+import { SettingsPage } from './SettingsPage';
 import { Project, ProjectStore, isSchedule, bumpDataTick } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
+import {
+  DEFAULT_PROFILE_AVATAR,
+  DEFAULT_PROFILE_DEVICE_LABEL,
+  DEFAULT_PROFILE_NAME,
+  DEFAULT_REDUCE_MOTION,
+  DEFAULT_TEXT_LIGHT,
+  DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_BLUR,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_SCRIM,
+  DEFAULT_WALLPAPER_URI,
+  KEY_PROFILE_AVATAR,
+  KEY_PROFILE_DEVICE_LABEL,
+  KEY_PROFILE_NAME,
+  KEY_REDUCE_MOTION,
+  KEY_TEXT_LIGHT,
+  KEY_THEME_ID,
+  KEY_WALLPAPER_BLUR,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_SCRIM,
+  KEY_WALLPAPER_URI,
+  ThemePalette,
+  ThemeStore,
+  clampInt,
+  rgbaHex
+} from '../model/ThemeStore';
+import { PhotoImportBridge } from '../net/PhotoImportBridge';
 import { GNX_ANIM_FAST_MS, GNX_ANIM_SIDEBAR_MS } from '../components/Motion';
 import { MacFloat } from '../components/MacFloat';
 
@@ -28,35 +57,39 @@ struct SidebarNavItem {
   iconNormal: Resource = $r('sys.symbol.house');
   @Prop active: boolean = false;
   @Prop sidebarExpanded: boolean = true;
+  @Prop accentColor: string = '#B8860B';
+  @Prop activeBgColor: string = '#14B8860B';
+  @Prop reduceMotion: boolean = false;
   onSelect: () => void = () => {
   };
   @State private hovered: boolean = false;
   @State private pressed: boolean = false;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
 
   build() {
     Row({ space: 10 }) {
       SymbolGlyph(this.active ? this.iconActive : this.iconNormal)
         .fontSize(20)
-        .fontColor([this.active ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+        .fontColor([this.active ? this.accentColor : ThemeStore.textSecondary(this.textLight)])
       if (this.sidebarExpanded) {
         Text(this.label)
           .fontSize(14)
           .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.active ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+          .fontColor(this.active ? this.accentColor : ThemeStore.textSecondary(this.textLight))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }
-    .translate({ y: this.pressed ? 0 : (this.hovered ? -1 : 0) })
-    .shadow(this.hovered && !this.pressed
+    .translate({ y: this.reduceMotion ? 0 : (this.pressed ? 0 : (this.hovered ? -1 : 0)) })
+    .shadow(this.hovered && !this.pressed && !this.reduceMotion
       ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
       : { radius: 0, color: Color.Transparent, offsetY: 0 })
-    .animation({ duration: GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .width('100%')
     .height(44)
     .padding({ left: 10, right: 10 })
     .borderRadius(10)
-    .backgroundColor(this.active ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .backgroundColor(this.active ? this.activeBgColor : Color.Transparent)
     .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
     .onHover((isHover: boolean) => {
       this.hovered = isHover;
@@ -71,6 +104,65 @@ struct SidebarNavItem {
     .onClick(() => {
       this.onSelect();
     })
+  }
+}
+
+/**
+ * 侧栏右边缘垂直分割条 + 收起/展开小竖条手柄（< / >）。
+ * hover/press 状态下沉在自身组件内，不触发整页重建。
+ */
+@Component
+struct SidebarEdgeHandle {
+  @Prop expanded: boolean = true;
+  @Prop sidebarSolid: string = '#F4F4F6';
+  @Prop accentColor: string = '#B8860B';
+  @Prop reduceMotion: boolean = false;
+  onToggle: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+  @State private pressed: boolean = false;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Divider()
+        .vertical(true)
+        .height('100%')
+        .color($r('app.color.gnx_separator'))
+
+      Column() {
+        SymbolGlyph(this.expanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
+          .fontSize(10)
+          .fontColor([this.hovered ? this.accentColor : ThemeStore.textSecondary(this.textLight)])
+      }
+      .translate({ y: this.reduceMotion ? 0 : (this.pressed ? 0.5 : (this.hovered ? -1 : 0)) })
+      .shadow(this.hovered && !this.pressed && !this.reduceMotion
+        ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+        : { radius: 3, color: $r('app.color.gnx_shadow'), offsetY: 1 })
+      .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+      .width(14)
+      .height(48)
+      .borderRadius(7)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(this.sidebarSolid)
+      .border({ width: 0.6, color: $r('app.color.gnx_separator') })
+      .onHover((isHover: boolean) => {
+        this.hovered = isHover;
+      })
+      .onTouch((ev: TouchEvent) => {
+        if (ev.type === TouchType.Down) {
+          this.pressed = true;
+        } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+          this.pressed = false;
+        }
+      })
+      .onClick(() => {
+        this.onToggle();
+      })
+    }
+    .width(14)
+    .height('100%')
   }
 }
 
@@ -96,6 +188,16 @@ struct Index {
   @State searchQuery: string = '';
   @State searchProjects: Project[] = [];
   @State searchContacts: Contact[] = [];
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_SCRIM) private wallpaperScrim: string = DEFAULT_WALLPAPER_SCRIM;
+  @StorageLink(KEY_WALLPAPER_BLUR) private wallpaperBlur: string = DEFAULT_WALLPAPER_BLUR;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+  @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
+  @StorageLink(KEY_PROFILE_NAME) private profileName: string = DEFAULT_PROFILE_NAME;
+  @StorageLink(KEY_PROFILE_AVATAR) private profileAvatar: string = DEFAULT_PROFILE_AVATAR;
+  @StorageLink(KEY_PROFILE_DEVICE_LABEL) private profileDeviceLabel: string = DEFAULT_PROFILE_DEVICE_LABEL;
   // PR #14 P2-2：数据变更 tick——任意写路径（页面增删改、下行合并、迁移完成）
   // 落盘后广播；侧边栏搜索源（searchProjects）按最新数据重载，解决冷启动异步
   // 同步/迁移完成后搜索仍显示旧数据的问题
@@ -163,9 +265,139 @@ struct Index {
   }
 
   private toggleSidebar(expand: boolean): void {
-    this.getUIContext().animateTo({ duration: GNX_ANIM_SIDEBAR_MS, curve: Curve.Smooth }, () => {
+    const duration: number = this.reduceMotion === '1' ? 0 : GNX_ANIM_SIDEBAR_MS;
+    this.getUIContext().animateTo({ duration: duration, curve: Curve.Smooth }, () => {
       this.sidebarExpanded = expand;
     });
+  }
+
+  private hostContext(): common.Context | undefined {
+    return this.getUIContext().getHostContext();
+  }
+
+  private activePalette(): ThemePalette {
+    return ThemeStore.paletteById(this.themeId);
+  }
+
+  private effectiveSidebarSolid(): string {
+    return ThemeStore.adaptiveSidebarSolid(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark
+    );
+  }
+
+  private effectiveScrimColor(): string {
+    const rgb: string = ThemeStore.adaptiveScrimRgb(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark
+    );
+    return rgbaHex(rgb, clampInt(this.wallpaperScrim, 22, 0, 80));
+  }
+
+  private avatarInitial(): string {
+    const clean: string = this.profileName.trim();
+    if (clean === '') {
+      return 'G';
+    }
+    return clean.substring(0, 1).toUpperCase();
+  }
+
+  private pickAvatarFromMenu(): void {
+    PhotoImportBridge.pickAndImportImage(this.hostContext(), 'avatar')
+      .then((uri: string | null) => {
+        if (uri !== null) {
+          ThemeStore.setProfileAvatar(uri);
+        }
+      })
+      .catch(() => {
+        // 图库取消或异常时保持现有头像
+      });
+  }
+
+  private resetAvatarFromMenu(): void {
+    PhotoImportBridge.deleteManagedImageUri(this.hostContext(), this.profileAvatar);
+    ThemeStore.setProfileAvatar('');
+  }
+
+  @Builder
+  avatarMenu() {
+    Menu() {
+      MenuItem({ content: '更换头像' })
+        .onClick(() => {
+          this.pickAvatarFromMenu();
+        })
+      if (this.profileAvatar !== '') {
+        MenuItem({ content: '恢复默认头像' })
+          .onClick(() => {
+            this.resetAvatarFromMenu();
+          })
+      }
+      MenuItem({ content: '设置' })
+        .onClick(() => {
+          this.currentTab = 15;
+          this.searchQuery = '';
+        })
+    }
+  }
+
+  @Builder
+  accountFooter() {
+    Column() {
+      MacFloat({ radius: 10 }) {
+        Row({ space: 10 }) {
+          if (this.profileAvatar !== '') {
+            Image(this.profileAvatar)
+              .width(30)
+              .height(30)
+              .borderRadius(15)
+              .objectFit(ImageFit.Cover)
+              .border({ width: 0.8, color: this.activePalette().accent })
+          } else {
+            Column() {
+              Text(this.avatarInitial())
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.activePalette().accent)
+            }
+            .width(30)
+            .height(30)
+            .borderRadius(15)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.activePalette().navActiveBg)
+            .border({ width: 0.8, color: this.activePalette().accent })
+          }
+
+          if (this.sidebarExpanded) {
+            Column({ space: 1 }) {
+              Text(this.profileName)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.profileDeviceLabel === '' ? '个人工作台' : this.profileDeviceLabel)
+                .fontSize(10)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            SymbolGlyph($r('sys.symbol.chevron_up'))
+              .fontSize(11)
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
+          }
+        }
+        .width('100%')
+        .height(46)
+        .padding({ left: 8, right: 8 })
+        .borderRadius(10)
+        .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
+        .backgroundColor(this.currentTab === 15 ? this.activePalette().navActiveBg : Color.Transparent)
+        .bindMenu(this.avatarMenu(), { placement: Placement.TopLeft })
+      }
+    }
+    .width('100%')
+    .padding({ left: 8, right: 8, top: 8, bottom: 10 })
   }
 
   private openResult(r: SearchResult): void {
@@ -184,6 +416,9 @@ struct Index {
       iconNormal: iconNormal,
       active: this.currentTab === index,
       sidebarExpanded: this.sidebarExpanded,
+      accentColor: this.activePalette().accent,
+      activeBgColor: this.activePalette().navActiveBg,
+      reduceMotion: this.reduceMotion === '1',
       onSelect: (): void => {
         this.currentTab = index;
       }
@@ -196,7 +431,7 @@ struct Index {
       Text(title)
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
         .maxLines(1)
         .padding({ left: 22, top: 14, bottom: 2 })
@@ -210,12 +445,12 @@ struct Index {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(10)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
             .fontSize(11)
             .placeholderFont({ size: 11 })
-            .fontColor($r('app.color.gnx_text_primary'))
-            .placeholderColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .placeholderColor(ThemeStore.textTertiary(this.textLight))
             .backgroundColor(Color.Transparent)
             .padding(0)
             .height(28)
@@ -229,7 +464,7 @@ struct Index {
         .height(28)
         .padding({ left: 8, right: 8 })
         .borderRadius(9)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .alignItems(VerticalAlign.Center)
 
         if (this.searchQuery.trim() !== '') {
@@ -241,22 +476,22 @@ struct Index {
                     SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
                       : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
                       .fontSize(13)
-                      .fontColor([$r('app.color.gnx_text_secondary')])
+                      .fontColor([ThemeStore.textSecondary(this.textLight)])
                     Text(r.label)
                       .fontSize(12)
-                      .fontColor($r('app.color.gnx_text_primary'))
+                      .fontColor(ThemeStore.textPrimary(this.textLight))
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .layoutWeight(1)
                     Text(r.kind)
                       .fontSize(9)
-                      .fontColor($r('app.color.gnx_text_tertiary'))
+                      .fontColor(ThemeStore.textTertiary(this.textLight))
                   }
                   .width('100%')
                   .height(32)
                   .padding({ left: 10, right: 10 })
                   .borderRadius(8)
-                  .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
                   .onClick(() => this.openResult(r))
                 }
               }, (r: SearchResult) => r.kind + '-' + r.label + '-' + r.contactId)
@@ -264,7 +499,7 @@ struct Index {
               if (this.searchResults().length === 0) {
                 Text('无匹配结果')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
                   .width('100%')
                   .textAlign(TextAlign.Center)
                   .padding({ top: 6, bottom: 6 })
@@ -286,13 +521,13 @@ struct Index {
           Row() {
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
               .fontSize(14)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+              .fontColor([ThemeStore.textSecondary(this.textLight)])
           }
           .width(26)
           .height(26)
           .justifyContent(FlexAlign.Center)
           .borderRadius(13)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.toggleSidebar(true);
           })
@@ -314,10 +549,10 @@ struct Index {
           Text('Gravity Nexus')
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
           Text('引枢 · GNX')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
         }
         .alignItems(HorizontalAlign.Start)
       }
@@ -336,18 +571,69 @@ struct Index {
     }
   }
 
-  build() {
-    Stack() {
+  @Builder
+  backgroundBackdrop() {
+    if (this.wallpaperUri.startsWith('file://')) {
+      Image(this.wallpaperUri)
+        .width('100%')
+        .height('100%')
+        .objectFit(ImageFit.Cover)
+        .blur(clampInt(this.wallpaperBlur, 4, 0, 28))
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.effectiveScrimColor())
+    } else if (ThemeStore.presetById(this.wallpaperUri) !== null) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 150,
+          colors: [
+            [ThemeStore.presetById(this.wallpaperUri)!.topColor, 0],
+            [ThemeStore.presetById(this.wallpaperUri)!.midColor, 0.52],
+            [ThemeStore.presetById(this.wallpaperUri)!.bottomColor, 1]
+          ]
+        })
+      Column() {
+        Circle({ width: 420, height: 420 })
+          .fill(ThemeStore.presetById(this.wallpaperUri)!.glowA)
+      }
+      .width(720)
+      .height(720)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .blur(90)
+      .position({ x: '52%', y: -150 })
+      .offset({ x: -360, y: 0 })
+
+      Column() {
+        Circle({ width: 340, height: 340 })
+          .fill(ThemeStore.presetById(this.wallpaperUri)!.glowB)
+      }
+      .width(640)
+      .height(640)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .blur(80)
+      .position({ x: '66%', y: 120 })
+      .offset({ x: -320, y: 0 })
+
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.effectiveScrimColor())
+    } else {
       Column()
         .width('100%')
         .height('100%')
         .linearGradient({
           angle: 180,
-          colors: [[$r('app.color.gnx_bg_grad_top'), 0], [$r('app.color.gnx_bg_grad_bottom'), 1]]
+          colors: [[this.activePalette().bgTop, 0], [this.activePalette().bgBottom, 1]]
         })
       Column() {
         Circle({ width: 360, height: 360 })
-          .fill($r('app.color.gnx_blob'))
+          .fill(this.activePalette().blobPrimary)
       }
       .width(720)
       .height(720)
@@ -359,7 +645,7 @@ struct Index {
 
       Column() {
         Circle({ width: 320, height: 320 })
-          .fill($r('app.color.gnx_blob'))
+          .fill(this.activePalette().blobSecondary)
       }
       .width(640)
       .height(640)
@@ -368,6 +654,12 @@ struct Index {
       .blur(70)
       .position({ x: '62%', y: 80 })
       .offset({ x: -320, y: 0 })
+    }
+  }
+
+  build() {
+    Stack() {
+      this.backgroundBackdrop()
 
       Row() {
         Column() {
@@ -415,32 +707,35 @@ struct Index {
             .color($r('app.color.gnx_separator'))
             .margin({ left: 12, right: 12 })
 
-          MacFloat({ radius: 8 }) {
-            Row() {
-              SymbolGlyph(this.sidebarExpanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
-                .fontSize(14)
-                .fontColor([$r('app.color.gnx_text_secondary')])
-            }
-            .width('100%')
-            .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
-            .padding({ left: 16, right: 16, top: 12, bottom: 16 })
-            .onClick(() => {
-              this.toggleSidebar(!this.sidebarExpanded);
-            })
-          }
+          this.accountFooter()
         }
-        .width(this.sidebarExpanded ? 208 : 64)
+        .width(this.sidebarExpanded ? 192 : 64)
         .height('100%')
-        .backgroundColor($r('app.color.gnx_sidebar_solid'))
+        .backgroundColor(this.effectiveSidebarSolid())
 
-        Divider()
-          .vertical(true)
-          .height('100%')
-          .color($r('app.color.gnx_separator'))
+        SidebarEdgeHandle({
+          expanded: this.sidebarExpanded,
+          sidebarSolid: this.effectiveSidebarSolid(),
+          accentColor: this.activePalette().accent,
+          reduceMotion: this.reduceMotion === '1',
+          onToggle: (): void => {
+            this.toggleSidebar(!this.sidebarExpanded);
+          }
+        })
 
         if (this.currentTab === 12) {
           Column() {
             FilesPage()
+          }
+          .layoutWeight(1)
+          .height('100%')
+        } else if (this.currentTab === 15) {
+          Column() {
+            SettingsPage({
+              onOpenTab: (tab: number): void => {
+                this.currentTab = tab;
+              }
+            })
           }
           .layoutWeight(1)
           .height('100%')

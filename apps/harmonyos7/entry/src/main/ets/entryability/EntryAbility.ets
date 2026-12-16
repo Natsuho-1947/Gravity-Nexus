@@ -1,4 +1,4 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { ProjectStore } from '../model/Project';
@@ -6,6 +6,7 @@ import { ScheduleStore, ScheduleProposalStore } from '../model/Schedule';
 import { SyncStore } from '../model/Sync';
 import { SyncSchema } from '../model/SyncSchema';
 import { ReliableStore } from '../model/ReliableStore';
+import { ThemeStore } from '../model/ThemeStore';
 import { CalendarSync } from '../model/CalendarSync';
 import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
@@ -22,6 +23,7 @@ export default class EntryAbility extends UIAbility {
     ScheduleStore.initPersistence();
     ScheduleProposalStore.initPersistence();
     SyncStore.init();
+    ThemeStore.initDefaults();
     ReliableStore.init(this.context);
     // Issue #7（Schedule v8 §1）：Schema 三分支——升级走两键批量原子提交
     // （gnx_sync_schema + registryRev=-1，一次落盘）；本地 Schema 高于客户端版本时
@@ -44,11 +46,21 @@ export default class EntryAbility extends UIAbility {
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     FolderSyncEngine.triggerBackground(this.context);
     try {
-      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+      const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+      AppStorage.setOrCreate<string>('gnx_system_dark', sysDark ? '1' : '0');
+      ThemeStore.syncResolvedStates(this.context);
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    if (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
+      newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+      const sysDark: boolean = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+      ThemeStore.handleSystemColorModeChange(sysDark, this.context);
+    }
   }
 
   onDestroy(): void {

@@ -13,6 +13,23 @@ import { folderDisplayNameFromUri, LocalFileEntry, normalizeRelPath, resolveSync
 import { FileOpener, FileOpenResult } from '../model/FileOpener';
 import { BreadcrumbSegment, breadcrumbsOf, buildWorkspaceItems, FileClipboardItem,
   FileClipboardStore, WorkspaceItem } from '../model/FileWorkspace';
+import {
+  DEFAULT_GLASS_BLUR,
+  DEFAULT_GLASS_OPACITY,
+  DEFAULT_GLASS_STYLE,
+  DEFAULT_TEXT_LIGHT,
+  DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_URI,
+  KEY_GLASS_BLUR,
+  KEY_GLASS_OPACITY,
+  KEY_GLASS_STYLE,
+  KEY_TEXT_LIGHT,
+  KEY_THEME_ID,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_URI,
+  ThemeStore
+} from '../model/ThemeStore';
 
 @Component
 struct FinderTileView {
@@ -24,6 +41,8 @@ struct FinderTileView {
   badgeCol: ResourceColor = Color.Green;
   @Prop selected: boolean = false;
   @State private hovered: boolean = false;
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
 
   build() {
     Column({ space: 6 }) {
@@ -58,7 +77,7 @@ struct FinderTileView {
       Text(this.name)
         .fontSize(13)
         .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .textAlign(TextAlign.Center)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -72,10 +91,10 @@ struct FinderTileView {
     .width(112)
     .padding({ left: 8, right: 8, top: 8, bottom: 8 })
     .borderRadius(10)
-    .backgroundColor(this.selected ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+    .backgroundColor(this.selected ? ThemeStore.navBg(this.themeId) : Color.Transparent)
     .border({
       width: this.selected ? 1 : 0,
-      color: this.selected ? $r('app.color.gnx_accent') : Color.Transparent
+      color: this.selected ? ThemeStore.accent(this.themeId) : Color.Transparent
     })
     .alignItems(HorizontalAlign.Center)
     .onHover((isHover: boolean) => {
@@ -95,6 +114,8 @@ struct FinderRowView {
   timeText: string = '';
   @Prop selected: boolean = false;
   @State private hovered: boolean = false;
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
 
   build() {
     Column() {
@@ -105,7 +126,7 @@ struct FinderRowView {
         Text(this.name)
           .fontSize(14)
           .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -118,13 +139,13 @@ struct FinderRowView {
 
         Text(this.metaText)
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width(72)
           .textAlign(TextAlign.End)
 
         Text(this.timeText)
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width(92)
           .textAlign(TextAlign.End)
       }
@@ -136,7 +157,7 @@ struct FinderRowView {
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(8)
-      .backgroundColor(this.selected ? $r('app.color.gnx_nav_active_bg') : Color.Transparent)
+      .backgroundColor(this.selected ? ThemeStore.navBg(this.themeId) : Color.Transparent)
 
       Divider()
         .height(0.5)
@@ -160,6 +181,13 @@ struct FinderRowView {
 export struct FilesPage {
   @StorageLink('gnx_files_tick') @Watch('onFilesTick') filesTick: number = 0;
   @StorageLink('gnx_file_clipboard') @Watch('onGlobalClipboardChange') clipboardRaw: string = '';
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
+  @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
+  @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
 
   @State files: FileMeta[] = [];
   @State localFiles: LocalFileEntry[] = [];
@@ -871,7 +899,7 @@ export struct FilesPage {
 
   private kindColor(kind: string): ResourceColor {
     if (kind === 'folder' || kind === 'code') {
-      return $r('app.color.gnx_accent');
+      return ThemeStore.accent(this.themeId);
     }
     if (kind === 'image' || kind === 'video') {
       return '#2E7D32';
@@ -888,7 +916,7 @@ export struct FilesPage {
     if (kind === 'doc') {
       return '#1565C0';
     }
-    return $r('app.color.gnx_text_secondary');
+    return ThemeStore.textSecondary(this.textLight);
   }
 
   private kindLabel(kind: string): string {
@@ -953,18 +981,18 @@ export struct FilesPage {
         return $r('app.color.gnx_error');
       }
       if (item.unsyncedCount > 0) {
-        return $r('app.color.gnx_accent');
+        return ThemeStore.accent(this.themeId);
       }
-      return item.childCount > 0 ? $r('app.color.gnx_success') : $r('app.color.gnx_text_tertiary');
+      return item.childCount > 0 ? $r('app.color.gnx_success') : ThemeStore.textTertiary(this.textLight);
     }
     if (item.syncStatus === 'synced') {
       return $r('app.color.gnx_success');
     }
     if (item.syncStatus === 'pending') {
-      return $r('app.color.gnx_accent');
+      return ThemeStore.accent(this.themeId);
     }
     if (item.syncStatus === 'remote_only') {
-      return $r('app.color.gnx_text_secondary');
+      return ThemeStore.textSecondary(this.textLight);
     }
     return $r('app.color.gnx_error');
   }
@@ -987,10 +1015,10 @@ export struct FilesPage {
       return $r('app.color.gnx_error');
     }
     if (this.syncOutbox.length > 0) {
-      return $r('app.color.gnx_accent');
+      return ThemeStore.accent(this.themeId);
     }
     if (!this.syncConfig.enabled) {
-      return $r('app.color.gnx_text_tertiary');
+      return ThemeStore.textTertiary(this.textLight);
     }
     return $r('app.color.gnx_success');
   }
@@ -1117,7 +1145,7 @@ export struct FilesPage {
       .height(28)
       .justifyContent(FlexAlign.Center)
       .borderRadius(14)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
       .onClick(onTap)
     }
   }
@@ -1139,7 +1167,7 @@ export struct FilesPage {
         })
       if (this.clipboard !== null) {
         MenuItem({ content: '粘贴「' + this.clipboard.name + '」' })
-          .contentFontColor($r('app.color.gnx_accent'))
+          .contentFontColor(ThemeStore.accent(this.themeId))
           .onClick(() => {
             this.pasteClipboardToDir(this.currentDir);
           })
@@ -1152,7 +1180,7 @@ export struct FilesPage {
     Menu() {
       if (this.clipboard !== null) {
         MenuItem({ content: '粘贴「' + this.clipboard.name + '」' })
-          .contentFontColor($r('app.color.gnx_accent'))
+          .contentFontColor(ThemeStore.accent(this.themeId))
           .onClick(() => {
             this.showBlankMenu = false;
             this.pasteClipboardToDir(this.currentDir);
@@ -1187,7 +1215,7 @@ export struct FilesPage {
           })
         if (this.clipboard !== null) {
           MenuItem({ content: '粘贴「' + this.clipboard.name + '」' })
-            .contentFontColor($r('app.color.gnx_accent'))
+            .contentFontColor(ThemeStore.accent(this.themeId))
             .onClick(() => {
               this.activeMenuKey = '';
               this.pasteClipboardToDir(item.relPath);
@@ -1223,7 +1251,7 @@ export struct FilesPage {
           })
         if (this.clipboard !== null) {
           MenuItem({ content: '粘贴「' + this.clipboard.name + '」' })
-            .contentFontColor($r('app.color.gnx_accent'))
+            .contentFontColor(ThemeStore.accent(this.themeId))
             .onClick(() => {
               this.activeMenuKey = '';
               this.pasteClipboardToDir(this.currentDir);
@@ -1243,7 +1271,7 @@ export struct FilesPage {
         }
         if (item.syncStatus === 'pending') {
           MenuItem({ content: '立即上传' })
-            .contentFontColor($r('app.color.gnx_accent'))
+            .contentFontColor(ThemeStore.accent(this.themeId))
             .onClick(() => {
               this.activeMenuKey = '';
               this.runSyncNow();
@@ -1280,16 +1308,16 @@ export struct FilesPage {
         Row({ space: 10 }) {
           SymbolGlyph($r('sys.symbol.folder_fill'))
             .fontSize(18)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Column({ space: 2 }) {
             Text('文件库同步设置 · ' + this.syncConfig.folderLabel)
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .width('100%')
             Text(this.syncConfig.rootDir === '' ? '未设置目录' : this.syncConfig.rootDir)
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
@@ -1298,19 +1326,19 @@ export struct FilesPage {
           .alignItems(HorizontalAlign.Start)
 
           Toggle({ type: ToggleType.Switch, isOn: this.syncConfig.enabled })
-            .selectedColor($r('app.color.gnx_accent'))
+            .selectedColor(ThemeStore.accent(this.themeId))
             .onChange((isOn: boolean) => this.toggleSyncEnabled(isOn))
         }
         .width('100%')
 
         Row({ space: 8 }) {
-          this.chip('选择系统目录', $r('app.color.gnx_accent'), () => this.pickFolder())
-          this.chip(this.editingFolder ? '收起路径' : '自定义路径', $r('app.color.gnx_text_secondary'), () => {
+          this.chip('选择系统目录', ThemeStore.accent(this.themeId), () => this.pickFolder())
+          this.chip(this.editingFolder ? '收起路径' : '自定义路径', ThemeStore.textSecondary(this.textLight), () => {
             this.editingFolder = !this.editingFolder;
             this.folderInput = this.syncConfig.rootDir;
           })
-          this.chip('扫描目录', $r('app.color.gnx_text_secondary'), () => this.scanSyncFolder())
-          this.chip(this.syncBusy ? '同步中…' : '立即同步', $r('app.color.gnx_accent'), () => this.runSyncNow())
+          this.chip('扫描目录', ThemeStore.textSecondary(this.textLight), () => this.scanSyncFolder())
+          this.chip(this.syncBusy ? '同步中…' : '立即同步', ThemeStore.accent(this.themeId), () => this.runSyncNow())
         }
         .width('100%')
 
@@ -1319,16 +1347,16 @@ export struct FilesPage {
             TextInput({ placeholder: '输入应用沙箱或授权目录路径（file://...）', text: this.folderInput })
               .height(34)
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_primary'))
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .borderRadius(8)
               .onChange((v: string) => {
                 this.folderInput = v;
               })
             Row({ space: 8 }) {
-              this.chip('保存路径', $r('app.color.gnx_accent'),
+              this.chip('保存路径', ThemeStore.accent(this.themeId),
                 () => this.applyFolderPath(this.folderInput, '自定义同步目录'))
-              this.chip('恢复默认目录', $r('app.color.gnx_text_tertiary'),
+              this.chip('恢复默认目录', ThemeStore.textTertiary(this.textLight),
                 () => this.applyFolderPath(FolderSyncEngine.defaultRootDir(this.ctx()), '默认同步目录'))
             }
             .width('100%')
@@ -1341,7 +1369,7 @@ export struct FilesPage {
           (this.syncConfig.lastSyncAt !== '' ? ' · 上次同步 ' + this.shortTime(this.syncConfig.lastSyncAt) : '') +
           (this.syncConfig.lastError !== '' ? ' · 异常：' + this.syncConfig.lastError : ''))
           .fontSize(10)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
 
         if (this.syncOutbox.length > 0) {
@@ -1349,23 +1377,23 @@ export struct FilesPage {
             Text('离线同步队列（断网保留，联网/同步自动排空）')
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_accent'))
+              .fontColor(ThemeStore.accent(this.themeId))
               .width('100%')
             ForEach(this.syncOutbox, (op: FileOutboxOp) => {
               Row({ space: 8 }) {
                 Text(op.kind === 'upload' ? '↑' : '✕')
                   .fontSize(11)
-                  .fontColor(op.kind === 'upload' ? $r('app.color.gnx_accent') : $r('app.color.gnx_error'))
+                  .fontColor(op.kind === 'upload' ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_error'))
                   .width(14)
                 Text(op.relPath)
                   .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
                   .layoutWeight(1)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 Text(op.attempts > 0 ? '重试 ' + op.attempts : '待同步')
                   .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
               }
               .width('100%')
             }, (op: FileOutboxOp) => op.opId + '-' + op.kind + '-' + op.attempts + '-' + op.localSha256)
@@ -1373,7 +1401,7 @@ export struct FilesPage {
           .width('100%')
           .padding(8)
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
         }
       }
       .width('100%')
@@ -1395,7 +1423,7 @@ export struct FilesPage {
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.gnx_error'))
               .layoutWeight(1)
-            this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
+            this.chip('收起', ThemeStore.textTertiary(this.textLight), () => {
               this.showConflicts = false;
             })
           }
@@ -1406,25 +1434,25 @@ export struct FilesPage {
               Text(c.relPath + ' · ' + this.conflictTypeLabel(c.kind))
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
               Row({ space: 6 }) {
                 if (c.kind === 'both_modified') {
-                  this.chip('保留副本并拉取远端', $r('app.color.gnx_accent'),
+                  this.chip('保留副本并拉取远端', ThemeStore.accent(this.themeId),
                     () => this.resolveSyncConflict(c, 'save_copy'))
-                  this.chip('本地覆盖远端', $r('app.color.gnx_text_secondary'),
+                  this.chip('本地覆盖远端', ThemeStore.textSecondary(this.textLight),
                     () => this.resolveSyncConflict(c, 'keep_local'))
-                  this.chip('远端覆盖本地', $r('app.color.gnx_text_tertiary'),
+                  this.chip('远端覆盖本地', ThemeStore.textTertiary(this.textLight),
                     () => this.resolveSyncConflict(c, 'use_remote'))
                 } else if (c.kind === 'remote_deleted') {
-                  this.chip('重新上传本地', $r('app.color.gnx_accent'),
+                  this.chip('重新上传本地', ThemeStore.accent(this.themeId),
                     () => this.resolveSyncConflict(c, 'keep_local'))
                   this.chip('删除本地副本', $r('app.color.gnx_error'),
                     () => this.resolveSyncConflict(c, 'drop_local'))
                 } else {
-                  this.chip('拉回远端新版', $r('app.color.gnx_accent'),
+                  this.chip('拉回远端新版', ThemeStore.accent(this.themeId),
                     () => this.resolveSyncConflict(c, 'use_remote'))
                   this.chip('保留本地删除并清远端', $r('app.color.gnx_error'),
                     () => this.resolveSyncConflict(c, 'delete_remote'))
@@ -1435,7 +1463,7 @@ export struct FilesPage {
             .width('100%')
             .padding(8)
             .borderRadius(8)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .alignItems(HorizontalAlign.Start)
           }, (c: FileConflictRecord) => c.id + '-' + c.kind + '-' + c.remoteRev)
         }
@@ -1526,13 +1554,13 @@ export struct FilesPage {
           Row() {
             SymbolGlyph($r('sys.symbol.chevron_left'))
               .fontSize(16)
-              .fontColor([this.currentDir !== '' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary')])
+              .fontColor([this.currentDir !== '' ? ThemeStore.textPrimary(this.textLight) : ThemeStore.textTertiary(this.textLight)])
           }
           .width(30)
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .opacity(this.currentDir !== '' ? 1 : 0.45)
           .onClick(() => {
             if (this.currentDir !== '') {
@@ -1547,19 +1575,19 @@ export struct FilesPage {
               if (index > 0) {
                 Text('›')
                   .fontSize(14)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
               }
               if (seg.relPath === this.currentDir) {
                 Text(index === 0 ? '文件库' : seg.label)
                   .fontSize(20)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.gnx_text_primary'))
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
               } else {
                 MacFloat({ radius: 6 }) {
                   Text(index === 0 ? '文件库' : seg.label)
                     .fontSize(14)
                     .fontWeight(FontWeight.Normal)
-                    .fontColor($r('app.color.gnx_text_secondary'))
+                    .fontColor(ThemeStore.textSecondary(this.textLight))
                     .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                     .onClick(() => this.enterDir(seg.relPath))
                 }
@@ -1576,7 +1604,7 @@ export struct FilesPage {
               .fontColor(this.headerSyncPillColor())
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
               .onClick(() => {
                 if (this.syncConflicts.length > 0) {
                   this.showConflicts = !this.showConflicts;
@@ -1593,7 +1621,7 @@ export struct FilesPage {
             Row() {
               SymbolGlyph($r('sys.symbol.square_grid_2x2'))
                 .fontSize(15)
-                .fontColor([this.viewMode === 'grid' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+                .fontColor([this.viewMode === 'grid' ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight)])
             }
             .width(30)
             .height(26)
@@ -1609,7 +1637,7 @@ export struct FilesPage {
             Row() {
               SymbolGlyph($r('sys.symbol.list_bullet'))
                 .fontSize(15)
-                .fontColor([this.viewMode === 'list' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary')])
+                .fontColor([this.viewMode === 'list' ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight)])
             }
             .width(30)
             .height(26)
@@ -1624,19 +1652,19 @@ export struct FilesPage {
         .padding(2)
         .height(30)
         .borderRadius(8)
-        .backgroundColor($r('app.color.gnx_nav_active_bg'))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
 
         MacFloat({ radius: 8 }) {
           Row() {
             SymbolGlyph($r('sys.symbol.plus'))
               .fontSize(16)
-              .fontColor([$r('app.color.gnx_text_primary')])
+              .fontColor([ThemeStore.textPrimary(this.textLight)])
           }
           .width(30)
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .bindMenu(this.addActionsMenu())
         }
 
@@ -1646,13 +1674,13 @@ export struct FilesPage {
               .rotate({ angle: this.syncBusy ? 360 : 0 })
               .animation(this.syncBusy ? { duration: 900, iterations: -1, curve: Curve.Linear } : { duration: 0 })
               .fontSize(16)
-              .fontColor([this.syncBusy ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+              .fontColor([this.syncBusy ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
           }
           .width(30)
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => this.runSyncNow())
         }
 
@@ -1660,13 +1688,13 @@ export struct FilesPage {
           Row() {
             SymbolGlyph(this.showSettings ? $r('sys.symbol.gearshape_fill') : $r('sys.symbol.gearshape'))
               .fontSize(16)
-              .fontColor([this.showSettings ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary')])
+              .fontColor([this.showSettings ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
           }
           .width(30)
           .height(30)
           .justifyContent(FlexAlign.Center)
           .borderRadius(8)
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .onClick(() => {
             this.showSettings = !this.showSettings;
           })
@@ -1682,7 +1710,7 @@ export struct FilesPage {
             Text('全部')
               .fontSize(13)
               .fontWeight(this.statusFilter === 'all' ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.statusFilter === 'all' ? $r('app.color.gnx_text_primary') : $r('app.color.gnx_text_tertiary'))
+              .fontColor(this.statusFilter === 'all' ? ThemeStore.textPrimary(this.textLight) : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 6, right: 6, top: 3, bottom: 3 })
               .borderRadius(6)
               .onClick(() => {
@@ -1694,7 +1722,7 @@ export struct FilesPage {
             Text('已同步')
               .fontSize(13)
               .fontWeight(this.statusFilter === 'synced' ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.statusFilter === 'synced' ? $r('app.color.gnx_success') : $r('app.color.gnx_text_tertiary'))
+              .fontColor(this.statusFilter === 'synced' ? $r('app.color.gnx_success') : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 6, right: 6, top: 3, bottom: 3 })
               .borderRadius(6)
               .onClick(() => {
@@ -1706,7 +1734,7 @@ export struct FilesPage {
             Text('未同步')
               .fontSize(13)
               .fontWeight(this.statusFilter === 'unsynced' ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.statusFilter === 'unsynced' ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
+              .fontColor(this.statusFilter === 'unsynced' ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 6, right: 6, top: 3, bottom: 3 })
               .borderRadius(6)
               .onClick(() => {
@@ -1718,7 +1746,7 @@ export struct FilesPage {
             Text('冲突')
               .fontSize(13)
               .fontWeight(this.statusFilter === 'conflict' ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.statusFilter === 'conflict' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
+              .fontColor(this.statusFilter === 'conflict' ? $r('app.color.gnx_error') : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 6, right: 6, top: 3, bottom: 3 })
               .borderRadius(6)
               .onClick(() => {
@@ -1733,10 +1761,10 @@ export struct FilesPage {
         MacFloat({ radius: 6 }) {
           Text(this.sortLabel() + ' ▾')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
             .borderRadius(6)
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .bindMenu(this.sortMenu())
         }
 
@@ -1745,9 +1773,9 @@ export struct FilesPage {
           .height(30)
           .fontSize(11)
           .placeholderFont({ size: 11 })
-          .placeholderColor($r('app.color.gnx_text_tertiary'))
-          .fontColor($r('app.color.gnx_text_primary'))
-          .backgroundColor($r('app.color.gnx_nav_active_bg'))
+          .placeholderColor(ThemeStore.textTertiary(this.textLight))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
+          .backgroundColor(ThemeStore.navBg(this.themeId))
           .borderRadius(8)
           .onChange((v: string) => {
             this.searchQuery = v;
@@ -1759,7 +1787,7 @@ export struct FilesPage {
       if (this.message !== '') {
         Text(this.message)
           .fontSize(12)
-          .fontColor(this.messageIsError ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
+          .fontColor(this.messageIsError ? $r('app.color.gnx_error') : ThemeStore.textTertiary(this.textLight))
           .width('100%')
       }
 
@@ -1767,15 +1795,15 @@ export struct FilesPage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.text_clipboard'))
             .fontSize(14)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('已复制：' + this.clipboard.name)
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          this.chip('粘贴到此处', $r('app.color.gnx_accent'), () => this.pasteClipboardToDir(this.currentDir))
-          this.chip('清空', $r('app.color.gnx_text_tertiary'), () => {
+          this.chip('粘贴到此处', ThemeStore.accent(this.themeId), () => this.pasteClipboardToDir(this.currentDir))
+          this.chip('清空', ThemeStore.textTertiary(this.textLight), () => {
             FileClipboardStore.clear();
             this.clipboard = null;
           })
@@ -1791,7 +1819,7 @@ export struct FilesPage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.folder_badge_plus'))
             .fontSize(16)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           TextInput({
             placeholder: '输入文件夹名（' + (this.createFolderParent === '' ? '根目录' : this.createFolderParent) + '）',
             text: this.newFolderInput
@@ -1799,14 +1827,14 @@ export struct FilesPage {
             .layoutWeight(1)
             .height(30)
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_primary'))
-            .backgroundColor($r('app.color.gnx_nav_active_bg'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
             .borderRadius(6)
             .onChange((v: string) => {
               this.newFolderInput = v;
             })
-          this.chip('创建', $r('app.color.gnx_accent'), () => this.confirmCreateFolder())
-          this.chip('取消', $r('app.color.gnx_text_tertiary'), () => {
+          this.chip('创建', ThemeStore.accent(this.themeId), () => this.confirmCreateFolder())
+          this.chip('取消', ThemeStore.textTertiary(this.textLight), () => {
             this.creatingFolder = false;
           })
         }
@@ -1830,9 +1858,9 @@ export struct FilesPage {
               Text('历史版本 · ' + this.versionsForName)
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .layoutWeight(1)
-              this.chip('收起', $r('app.color.gnx_text_tertiary'), () => {
+              this.chip('收起', ThemeStore.textTertiary(this.textLight), () => {
                 this.versionsForId = '';
                 this.versions = [];
               })
@@ -1842,29 +1870,29 @@ export struct FilesPage {
             if (this.versions.length === 0) {
               Text('暂无历史版本（首次覆盖更新后才会产生）')
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
                 .width('100%')
             } else {
               ForEach(this.versions, (v: VersionMeta) => {
                 Row({ space: 8 }) {
                   Text('v' + v.rev)
                     .fontSize(11)
-                    .fontColor($r('app.color.gnx_text_primary'))
+                    .fontColor(ThemeStore.textPrimary(this.textLight))
                     .width(32)
                   Text(this.sizeLabel(v.size) + ' · ' + this.shortTime(v.updatedAt) + ' · SHA ' + this.shaShort(v.sha256))
                     .fontSize(11)
-                    .fontColor($r('app.color.gnx_text_tertiary'))
+                    .fontColor(ThemeStore.textTertiary(this.textLight))
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  this.chip('下载', $r('app.color.gnx_accent'),
+                  this.chip('下载', ThemeStore.accent(this.themeId),
                     () => this.downloadVersion(this.versionsForId, this.versionsForName, v.rev))
                 }
                 .width('100%')
                 .constraintSize({ minHeight: 28 })
                 .padding({ left: 8, right: 6 })
                 .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_nav_active_bg'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
               }, (v: VersionMeta) => this.versionsForId + '-' + v.rev + '-' + v.sha256)
             }
           }
@@ -1880,16 +1908,16 @@ export struct FilesPage {
             if (this.loading) {
               Text('正在加载工作区…')
                 .fontSize(13)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
                 .margin({ top: 48, bottom: 48 })
             } else if (this.workspaceItems.length === 0) {
               Column({ space: 8 }) {
                 SymbolGlyph($r('sys.symbol.folder'))
                   .fontSize(40)
-                  .fontColor([$r('app.color.gnx_text_tertiary')])
+                  .fontColor([ThemeStore.textTertiary(this.textLight)])
                 Text(this.searchQuery !== '' || this.statusFilter !== 'all' ? '没有匹配的条目' : '空文件夹')
                   .fontSize(14)
-                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
               }
               .width('100%')
               .padding({ top: 48, bottom: 48 })
@@ -1954,7 +1982,7 @@ export struct FilesPage {
               Text(this.detailItem.name)
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.detailItem.isFolder
@@ -1967,7 +1995,7 @@ export struct FilesPage {
                   ' · ' + this.shortTime(this.detailItem.updatedAt) +
                   (this.detailItem.sha256 !== '' ? ' · SHA ' + this.shaShort(this.detailItem.sha256) : '')))
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
@@ -1976,7 +2004,7 @@ export struct FilesPage {
                 MacFloat({ radius: 6 }) {
                   Text('打开 ›')
                     .fontSize(12)
-                    .fontColor($r('app.color.gnx_accent'))
+                    .fontColor(ThemeStore.accent(this.themeId))
                     .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                     .onClick(() => {
                       if (this.detailItem !== null) {
@@ -1988,7 +2016,7 @@ export struct FilesPage {
                 MacFloat({ radius: 6 }) {
                   Text('下载')
                     .fontSize(12)
-                    .fontColor($r('app.color.gnx_accent'))
+                    .fontColor(ThemeStore.accent(this.themeId))
                     .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                     .onClick(() => {
                       if (this.detailItem !== null) {
@@ -1999,7 +2027,7 @@ export struct FilesPage {
                 MacFloat({ radius: 6 }) {
                   Text('版本')
                     .fontSize(12)
-                    .fontColor($r('app.color.gnx_text_secondary'))
+                    .fontColor(ThemeStore.textSecondary(this.textLight))
                     .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                     .onClick(() => {
                       if (this.detailItem !== null) {
@@ -2011,7 +2039,7 @@ export struct FilesPage {
               MacFloat({ radius: 6 }) {
                 Text('操作')
                   .fontSize(12)
-                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
                   .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                   .onClick(() => {
                     if (this.detailItem !== null) {
@@ -2027,14 +2055,14 @@ export struct FilesPage {
               Text(this.bottomTotal + ' 项 · 已同步 ' + this.bottomSynced + ' · 未同步 ' + this.bottomUnsynced +
                 (this.syncConfig.folderLabel !== '' ? ' · ' + this.syncConfig.folderLabel : ''))
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               MacFloat({ radius: 6 }) {
                 Text('刷新')
                   .fontSize(12)
-                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
                   .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                   .onClick(() => this.refreshWorkspace(true))
               }
@@ -2063,8 +2091,13 @@ export struct FilesPage {
       .width('100%')
       .layoutWeight(1)
       .borderRadius(12)
-      .backgroundColor($r('app.color.gnx_glass_surface'))
-      .border({ width: 0.5, color: $r('app.color.gnx_glass_border') })
+      .backgroundEffect(ThemeStore.buildGlassEffect(
+        this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
+        this.wallpaperUri, this.wallpaperLumaDark))
+      .linearGradient(ThemeStore.glassGradient(
+        this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+      .border(ThemeStore.glassBorder(
+        this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
     }
     .width('100%')
     .height('100%')

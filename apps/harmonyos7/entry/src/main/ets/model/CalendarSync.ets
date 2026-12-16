@@ -17,6 +17,7 @@
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReliableStore } from './ReliableStore';
+import { ThemeStore } from './ThemeStore';
 import { Schedule, ScheduleStore, validateTimes, isValidDateString } from './Schedule';
 import { activeCalendarBridge, CalendarBridge, SystemEventSnapshot, millisToDateStr,
   millisToTimeStr } from './SystemCalendar';
@@ -641,6 +642,9 @@ export class CalendarSync {
   }
 
   static triggerBackground(schedules: Schedule[]): void {
+    if (!ThemeStore.calendarSyncEnabled()) {
+      return;
+    }
     CalendarSync.syncAll(schedules).catch((err: Error) => {
       hilog.warn(DOMAIN, TAG, 'calendar background sync failed: %{public}s', err.message);
     });

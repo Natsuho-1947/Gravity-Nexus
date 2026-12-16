@@ -7,12 +7,30 @@ import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule }
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
+import {
+  DEFAULT_GLASS_STYLE,
+  DEFAULT_TEXT_LIGHT,
+  DEFAULT_THEME_ID,
+  DEFAULT_WALLPAPER_LUMA_DARK,
+  DEFAULT_WALLPAPER_URI,
+  KEY_GLASS_STYLE,
+  KEY_TEXT_LIGHT,
+  KEY_THEME_ID,
+  KEY_WALLPAPER_LUMA_DARK,
+  KEY_WALLPAPER_URI,
+  ThemeStore
+} from '../model/ThemeStore';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
 
 @Component
 export struct HomePage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
   onOpenTab: (tab: number) => void = (_: number) => {
   }; // 点击卡片跳转到指定侧栏页（由 Index 注入）
   @State connState: number = 0; // 0 connecting / 1 online / 2 offline
@@ -95,27 +113,27 @@ export struct HomePage {
         Row({ space: 8 }) {
           Circle({ width: 8, height: 8 })
             .fill(this.connState === 1 ? $r('app.color.gnx_success') :
-              (this.connState === 2 ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary')))
+              (this.connState === 2 ? $r('app.color.gnx_error') : ThemeStore.textTertiary(this.textLight)))
           Text('后端状态')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         Blank()
         Text(this.connState === 1 ? '已连接' : (this.connState === 2 ? '未连接 · 点击重试' : '连接中…'))
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
         if (this.connState === 1) {
           Text(this.statusName)
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .margin({ top: 3 })
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.statusPhase + ' · ' + this.statusTime)
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .margin({ top: 2 })
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -151,16 +169,16 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.seal'))
             .fontSize(20)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('待审批')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         Blank()
         Text(this.approvalSummary())
           .fontSize(12)
-          .fontColor(this.proposals.length > 0 ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_tertiary'))
+          .fontColor(this.proposals.length > 0 ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -180,16 +198,16 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph(icon)
             .fontSize(20)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text(title)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         Blank()
         Text(value)
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .maxLines(2)
       }
       .alignItems(HorizontalAlign.Start)
@@ -206,7 +224,7 @@ export struct HomePage {
         .fontSize(9)
         .lineHeight(13)
         .textAlign(TextAlign.Center)
-        .fontColor(isSchedule(p) ? $r('app.color.gnx_accent') : $r('app.color.gnx_text_secondary'))
+        .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
     }
     .width(16)
     .height(46)
@@ -222,11 +240,11 @@ export struct HomePage {
     Column({ space: 2 }) {
       SymbolGlyph($r('sys.symbol.map'))
         .fontSize(12)
-        .fontColor([$r('app.color.gnx_accent')])
+        .fontColor([ThemeStore.accent(this.themeId)])
       if (this.hoverRowId === rowKey) {
         Text('地图')
           .fontSize(9)
-          .fontColor($r('app.color.gnx_accent'))
+          .fontColor(ThemeStore.accent(this.themeId))
       }
     }
     .width(this.hoverRowId === rowKey ? 40 : 18)
@@ -235,7 +253,7 @@ export struct HomePage {
     .justifyContent(FlexAlign.Center)
     .borderRadius({ topRight: 10, bottomRight: 10 })
     .offset({ x: 11 })
-    .backgroundColor(this.hoverRowId === rowKey ? $r('app.color.gnx_nav_active_bg') : $r('app.color.gnx_glass_border'))
+    .backgroundColor(this.hoverRowId === rowKey ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
     .clip(true)
     .onClick(() => {
       // 鼠标：悬停整行已自动展开，点击即打开地图；
@@ -260,13 +278,13 @@ export struct HomePage {
             .fill(p.color)
           Text(p.name)
             .fontSize(15)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(dateText)
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
           if (p.location !== '') {
             this.mapEdgeBar(p, rowKey)
           }
@@ -279,7 +297,8 @@ export struct HomePage {
       .constraintSize({ minHeight: 46 })
       .padding({ left: 0, right: 8 })
       .borderRadius(10)
-      .backgroundColor($r('app.color.gnx_nav_active_bg'))
+      .backgroundColor(ThemeStore.navBg(this.themeId))
+      .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
       .onHover((isHover: boolean) => {
         // 鼠标移入整行即展开地图侧边条
         this.hoverRowId = isHover ? rowKey : '';
@@ -302,22 +321,22 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.clock'))
             .fontSize(22)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('今日行程')
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
           Text(this.todayProjects.length > 0 ? this.todayProjects.length + ' 个行程' : '')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .width('100%')
 
         if (this.todayProjects.length === 0) {
           Text('暂无日程')
             .fontSize(14)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
             .padding({ top: 6, bottom: 6 })
         } else {
@@ -332,7 +351,7 @@ export struct HomePage {
           if (this.todayProjects.length > 4) {
             Text('还有 ' + (this.todayProjects.length - 4) + ' 个行程未展示')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -352,22 +371,22 @@ export struct HomePage {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.list_checkmark'))
             .fontSize(22)
-            .fontColor([$r('app.color.gnx_accent')])
+            .fontColor([ThemeStore.accent(this.themeId)])
           Text('待办任务')
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
           Text(this.openProjects.length > 0 ? this.openProjects.length + ' 个任务' : '')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .width('100%')
 
         if (this.openProjects.length === 0) {
           Text('暂无任务')
             .fontSize(14)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
             .padding({ top: 6, bottom: 6 })
         } else {
@@ -386,7 +405,7 @@ export struct HomePage {
           if (this.openProjects.length > 4) {
             Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -416,7 +435,7 @@ export struct HomePage {
             Text('超时项')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
             Text(this.overdueProjects.length + ' 个超时')
               .fontSize(12)
@@ -433,7 +452,7 @@ export struct HomePage {
                     .fill(p.color)
                   Text(p.name)
                     .fontSize(15)
-                    .fontColor($r('app.color.gnx_text_primary'))
+                    .fontColor(ThemeStore.textPrimary(this.textLight))
                     .layoutWeight(1)
                     .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -449,7 +468,8 @@ export struct HomePage {
               .constraintSize({ minHeight: 46 })
               .padding({ left: 0, right: 12 })
               .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_nav_active_bg'))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
               .onClick(() => {
                 // 条目级分流：超时日程 → 日程页，超时项目 → 项目页
                 this.onOpenTab(isSchedule(p) ? 14 : 3);
@@ -459,7 +479,7 @@ export struct HomePage {
           if (this.overdueProjects.length > 4) {
             Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -475,14 +495,14 @@ export struct HomePage {
       Text('首页')
         .fontSize(28)
         .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .width('100%')
         .margin({ top: 28, bottom: 8 })
 
       if (this.mapMsg !== '') {
         Text(this.mapMsg)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
       }
 
