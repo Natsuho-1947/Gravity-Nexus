@@ -2,7 +2,7 @@ import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ActivityEvent, ActivityExportOptions, SyncStore } from '../model/Sync';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
-import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
+import { DEFAULT_TEXT_LIGHT, DEFAULT_THEME_ID, KEY_TEXT_LIGHT, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 // D-021 ④：操作历史时间线——按时间倒序的审计日志（非调试控制台），
 // 支持按操作者/操作/时间筛选与名称/ID 搜索；点击条目展开详情并可筛选该实体的关联事件。
@@ -10,6 +10,7 @@ import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore'
 @Component
 export struct ActivityPage {
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink('gnx_activity') activityJson: string = '';
   @State actorFilter: string = 'all'; // all | user | agent | system
   @State actionFilter: string = 'all'; // all | create | update | delete | restore | sync
@@ -295,14 +296,14 @@ export struct ActivityPage {
     Row({ space: 8 }) {
       Text(title)
         .fontSize(11)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width(38)
       ForEach(labels, (label: string, idx: number) => {
         MacFloat({ radius: 11 }) {
           Text(label)
             .fontSize(11)
             .fontWeight(this.isChipOn(title, values[idx]) ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.isChipOn(title, values[idx]) ? ThemeStore.onAccent(this.themeId) : $r('app.color.gnx_text_secondary'))
+            .fontColor(this.isChipOn(title, values[idx]) ? ThemeStore.onAccent(this.themeId) : ThemeStore.textSecondary(this.textLight))
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .borderRadius(11)
             .backgroundColor(this.isChipOn(title, values[idx]) ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
@@ -328,12 +329,12 @@ export struct ActivityPage {
     Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.magnifyingglass'))
         .fontSize(13)
-        .fontColor([$r('app.color.gnx_text_tertiary')])
+        .fontColor([ThemeStore.textTertiary(this.textLight)])
       TextInput({ placeholder: '搜索名称或实体 ID', text: this.query })
         .fontSize(13)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .placeholderFont({ size: 13 })
-        .placeholderColor($r('app.color.gnx_text_tertiary'))
+        .placeholderColor(ThemeStore.textTertiary(this.textLight))
         .backgroundColor(Color.Transparent)
         .padding(0)
         .layoutWeight(1)
@@ -343,7 +344,7 @@ export struct ActivityPage {
       if (this.query !== '') {
         SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
           .fontSize(13)
-          .fontColor([$r('app.color.gnx_text_tertiary')])
+          .fontColor([ThemeStore.textTertiary(this.textLight)])
           .onClick(() => {
             this.query = '';
           })
@@ -375,20 +376,20 @@ export struct ActivityPage {
             Text(this.actionLabel(e.action) + '了 · ' + (e.entityName !== '' ? e.entityName : '未命名'))
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             // PR #14 P1-3：实体类型徽标（日程审计事件与项目事件视觉区分）
             Text(this.entityTypeLabel(e.entityType))
               .fontSize(9)
-              .fontColor(e.entityType === 'schedule' ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary'))
+              .fontColor(e.entityType === 'schedule' ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
               .padding({ left: 5, right: 5, top: 1, bottom: 1 })
               .borderRadius(6)
               .backgroundColor($r('app.color.gnx_glass_border'))
             Text('v' + e.revision)
               .fontSize(10)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(8)
               .backgroundColor(ThemeStore.navBg(this.themeId))
@@ -400,7 +401,7 @@ export struct ActivityPage {
               ForEach(e.changedFields, (f: string) => {
                 Text(this.fieldLabel(f))
                   .fontSize(10)
-                  .fontColor($r('app.color.gnx_text_secondary'))
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
                   .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                   .borderRadius(8)
                   .backgroundColor(ThemeStore.navBg(this.themeId))
@@ -412,7 +413,7 @@ export struct ActivityPage {
 
           Text(this.fmtTime(e.ts) + ' · ' + this.actorLabel(e.actor) + ' · 设备 ' + this.deviceSuffix(e.deviceId))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
 
           if (this.expandedId === e.id) {
             this.eventDetail(e)
@@ -437,11 +438,11 @@ export struct ActivityPage {
       Row({ space: 8 }) {
         Text('事件 ID')
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width(52)
         Text(e.id)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -449,11 +450,11 @@ export struct ActivityPage {
       Row({ space: 8 }) {
         Text('实体 ID')
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width(52)
         Text(e.entityId)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -461,11 +462,11 @@ export struct ActivityPage {
       Row({ space: 8 }) {
         Text('设备 ID')
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width(52)
         Text(e.deviceId)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -495,12 +496,12 @@ export struct ActivityPage {
           Text('导出操作历史 · JSONL')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
           MacFloat({ radius: 6 }) {
             SymbolGlyph($r('sys.symbol.xmark'))
               .fontSize(12)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
               .padding(4)
               .onClick(() => {
                 this.showExportPanel = false;
@@ -511,16 +512,16 @@ export struct ActivityPage {
 
         Text('将导出当前筛选匹配的 ' + this.filtered().length + ' 条事件（按上方筛选条件）。事件仅含元数据（ID/字段名/版本号），不含内容与聊天，守 D-020。')
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
 
         Row({ space: 10 }) {
           Column({ space: 3 }) {
             Text('默认脱敏')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
             Text(this.redactOn ? '已开启：设备 ID 截前 8 位，项目名与搜索词打码' : '已关闭：导出完整设备 ID、项目名与搜索词')
               .fontSize(10)
-              .fontColor(this.redactOn ? $r('app.color.gnx_text_tertiary') : ThemeStore.accent(this.themeId))
+              .fontColor(this.redactOn ? ThemeStore.textTertiary(this.textLight) : ThemeStore.accent(this.themeId))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -539,7 +540,7 @@ export struct ActivityPage {
         // D-021⑤：内容预览——展示脱敏后的真实导出样本（meta 行 + 前 3 条事件行）
         Text('导出内容预览（前 ' + this.previewLines().length + ' 行 / 共 ' + (this.filtered().length + 1) + ' 行）')
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
           .width('100%')
         Scroll() {
           Column() {
@@ -547,7 +548,7 @@ export struct ActivityPage {
               Text(line)
                 .fontSize(9)
                 .fontFamily('monospace')
-                .fontColor($r('app.color.gnx_text_secondary'))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
                 .width('100%')
             }, (line: string, idx: number) => idx + '-' + line)
           }
@@ -562,7 +563,7 @@ export struct ActivityPage {
         .align(Alignment.TopStart)
         Text('预览与最终导出同数据、同筛选、同脱敏、同序列化，仅 exportedAt 以实际导出时刻为准。')
           .fontSize(10)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
 
         if (this.exportMsg !== '') {
@@ -575,7 +576,7 @@ export struct ActivityPage {
           MacFloat({ radius: 16 }) {
             Button('取消')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .backgroundColor(ThemeStore.navBg(this.themeId))
               .height(32)
               .onClick(() => {
@@ -608,16 +609,16 @@ export struct ActivityPage {
         Text('操作历史')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
         Text(this.filtered().length + ' / ' + this.allEvents().length + ' 条')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .margin({ top: 10 })
         Blank()
         MacFloat({ radius: 8 }) {
           SymbolGlyph($r('sys.symbol.doc_text_badge_arrow_up'))
             .fontSize(18)
-            .fontColor([$r('app.color.gnx_text_secondary')])
+            .fontColor([ThemeStore.textSecondary(this.textLight)])
             .padding(4)
             .onClick(() => {
               this.showExportPanel = !this.showExportPanel;
@@ -659,12 +660,12 @@ export struct ActivityPage {
       } else if (this.allEvents().length > 0) {
         Text('无匹配事件，试试调整筛选条件')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .margin({ top: 24 })
       } else {
         Text('暂无操作记录，去项目页做点改动吧')
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .margin({ top: 24 })
       }
     }

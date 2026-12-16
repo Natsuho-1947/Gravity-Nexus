@@ -25,7 +25,7 @@ import {
   DEFAULT_PROFILE_DEVICE_LABEL,
   DEFAULT_PROFILE_NAME,
   DEFAULT_REDUCE_MOTION,
-  DEFAULT_TEXT_CONTRAST_MODE,
+  DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_BLUR,
   DEFAULT_WALLPAPER_LUMA_DARK,
@@ -35,7 +35,7 @@ import {
   KEY_PROFILE_DEVICE_LABEL,
   KEY_PROFILE_NAME,
   KEY_REDUCE_MOTION,
-  KEY_TEXT_CONTRAST_MODE,
+  KEY_TEXT_LIGHT,
   KEY_THEME_ID,
   KEY_WALLPAPER_BLUR,
   KEY_WALLPAPER_LUMA_DARK,
@@ -43,7 +43,6 @@ import {
   KEY_WALLPAPER_URI,
   ThemePalette,
   ThemeStore,
-  WallpaperPreset,
   clampInt,
   rgbaHex
 } from '../model/ThemeStore';
@@ -65,17 +64,18 @@ struct SidebarNavItem {
   };
   @State private hovered: boolean = false;
   @State private pressed: boolean = false;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
 
   build() {
     Row({ space: 10 }) {
       SymbolGlyph(this.active ? this.iconActive : this.iconNormal)
         .fontSize(20)
-        .fontColor([this.active ? this.accentColor : $r('app.color.gnx_text_secondary')])
+        .fontColor([this.active ? this.accentColor : ThemeStore.textSecondary(this.textLight)])
       if (this.sidebarExpanded) {
         Text(this.label)
           .fontSize(14)
           .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.active ? this.accentColor : $r('app.color.gnx_text_secondary'))
+          .fontColor(this.active ? this.accentColor : ThemeStore.textSecondary(this.textLight))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -121,6 +121,7 @@ struct SidebarEdgeHandle {
   };
   @State private hovered: boolean = false;
   @State private pressed: boolean = false;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
@@ -132,7 +133,7 @@ struct SidebarEdgeHandle {
       Column() {
         SymbolGlyph(this.expanded ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
           .fontSize(10)
-          .fontColor([this.hovered ? this.accentColor : $r('app.color.gnx_text_secondary')])
+          .fontColor([this.hovered ? this.accentColor : ThemeStore.textSecondary(this.textLight)])
       }
       .translate({ y: this.reduceMotion ? 0 : (this.pressed ? 0.5 : (this.hovered ? -1 : 0)) })
       .shadow(this.hovered && !this.pressed && !this.reduceMotion
@@ -192,7 +193,7 @@ struct Index {
   @StorageLink(KEY_WALLPAPER_SCRIM) private wallpaperScrim: string = DEFAULT_WALLPAPER_SCRIM;
   @StorageLink(KEY_WALLPAPER_BLUR) private wallpaperBlur: string = DEFAULT_WALLPAPER_BLUR;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
-  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
   @StorageLink(KEY_PROFILE_NAME) private profileName: string = DEFAULT_PROFILE_NAME;
   @StorageLink(KEY_PROFILE_AVATAR) private profileAvatar: string = DEFAULT_PROFILE_AVATAR;
@@ -280,13 +281,13 @@ struct Index {
 
   private effectiveSidebarSolid(): string {
     return ThemeStore.adaptiveSidebarSolid(
-      this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark
     );
   }
 
   private effectiveScrimColor(): string {
     const rgb: string = ThemeStore.adaptiveScrimRgb(
-      this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark
     );
     return rgbaHex(rgb, clampInt(this.wallpaperScrim, 22, 0, 80));
   }
@@ -369,12 +370,12 @@ struct Index {
               Text(this.profileName)
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.profileDeviceLabel === '' ? '个人工作台' : this.profileDeviceLabel)
                 .fontSize(10)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
@@ -383,7 +384,7 @@ struct Index {
 
             SymbolGlyph($r('sys.symbol.chevron_up'))
               .fontSize(11)
-              .fontColor([$r('app.color.gnx_text_tertiary')])
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
           }
         }
         .width('100%')
@@ -430,7 +431,7 @@ struct Index {
       Text(title)
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.gnx_text_tertiary'))
+        .fontColor(ThemeStore.textTertiary(this.textLight))
         .width('100%')
         .maxLines(1)
         .padding({ left: 22, top: 14, bottom: 2 })
@@ -444,12 +445,12 @@ struct Index {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(10)
-            .fontColor([$r('app.color.gnx_text_tertiary')])
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
           TextInput({ placeholder: '搜索项目 / 联系人', text: this.searchQuery })
             .fontSize(11)
             .placeholderFont({ size: 11 })
-            .fontColor($r('app.color.gnx_text_primary'))
-            .placeholderColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .placeholderColor(ThemeStore.textTertiary(this.textLight))
             .backgroundColor(Color.Transparent)
             .padding(0)
             .height(28)
@@ -475,16 +476,16 @@ struct Index {
                     SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
                       : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
                       .fontSize(13)
-                      .fontColor([$r('app.color.gnx_text_secondary')])
+                      .fontColor([ThemeStore.textSecondary(this.textLight)])
                     Text(r.label)
                       .fontSize(12)
-                      .fontColor($r('app.color.gnx_text_primary'))
+                      .fontColor(ThemeStore.textPrimary(this.textLight))
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .layoutWeight(1)
                     Text(r.kind)
                       .fontSize(9)
-                      .fontColor($r('app.color.gnx_text_tertiary'))
+                      .fontColor(ThemeStore.textTertiary(this.textLight))
                   }
                   .width('100%')
                   .height(32)
@@ -498,7 +499,7 @@ struct Index {
               if (this.searchResults().length === 0) {
                 Text('无匹配结果')
                   .fontSize(11)
-                  .fontColor($r('app.color.gnx_text_tertiary'))
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
                   .width('100%')
                   .textAlign(TextAlign.Center)
                   .padding({ top: 6, bottom: 6 })
@@ -520,7 +521,7 @@ struct Index {
           Row() {
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
               .fontSize(14)
-              .fontColor([$r('app.color.gnx_text_secondary')])
+              .fontColor([ThemeStore.textSecondary(this.textLight)])
           }
           .width(26)
           .height(26)
@@ -548,10 +549,10 @@ struct Index {
           Text('Gravity Nexus')
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
           Text('引枢 · GNX')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
         }
         .alignItems(HorizontalAlign.Start)
       }
@@ -708,7 +709,7 @@ struct Index {
 
           this.accountFooter()
         }
-        .width(this.sidebarExpanded ? 208 : 64)
+        .width(this.sidebarExpanded ? 192 : 64)
         .height('100%')
         .backgroundColor(this.effectiveSidebarSolid())
 

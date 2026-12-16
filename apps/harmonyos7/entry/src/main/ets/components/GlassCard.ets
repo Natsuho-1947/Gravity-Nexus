@@ -4,7 +4,6 @@ import {
   DEFAULT_GLASS_OPACITY,
   DEFAULT_GLASS_STYLE,
   DEFAULT_REDUCE_MOTION,
-  DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_URI,
@@ -12,7 +11,6 @@ import {
   KEY_GLASS_OPACITY,
   KEY_GLASS_STYLE,
   KEY_REDUCE_MOTION,
-  KEY_TEXT_CONTRAST_MODE,
   KEY_THEME_ID,
   KEY_WALLPAPER_LUMA_DARK,
   KEY_WALLPAPER_URI,
@@ -30,7 +28,6 @@ export struct GlassCard {
   @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
-  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
 
   private activeLift(): number {
@@ -58,22 +55,19 @@ export struct GlassCard {
       this.glassBlur,
       this.glassOpacity,
       this.wallpaperUri,
-      this.wallpaperLumaDark,
-      this.textContrastMode
+      this.wallpaperLumaDark
     ))
     .linearGradient(ThemeStore.glassGradient(
       this.glassStyle,
       this.themeId,
       this.wallpaperUri,
-      this.wallpaperLumaDark,
-      this.textContrastMode
+      this.wallpaperLumaDark
     ))
     .border(ThemeStore.glassBorder(
       this.glassStyle,
       this.themeId,
       this.wallpaperUri,
-      this.wallpaperLumaDark,
-      this.textContrastMode
+      this.wallpaperLumaDark
     ))
     .onHover((isHover: boolean) => {
       if (this.interactive) {

@@ -1,4 +1,4 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { ProjectStore } from '../model/Project';
@@ -46,11 +46,21 @@ export default class EntryAbility extends UIAbility {
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     FolderSyncEngine.triggerBackground(this.context);
     try {
-      ThemeStore.applyColorMode(this.context);
+      const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+      AppStorage.setOrCreate<string>('gnx_system_dark', sysDark ? '1' : '0');
+      ThemeStore.syncResolvedStates(this.context);
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    if (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
+      newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+      const sysDark: boolean = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+      ThemeStore.handleSystemColorModeChange(sysDark, this.context);
+    }
   }
 
   onDestroy(): void {

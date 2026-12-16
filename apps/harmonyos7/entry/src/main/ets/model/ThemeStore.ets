@@ -1,6 +1,9 @@
 /**
- * 应用主题、玻璃质感（磨砂 / 清透）、自定义壁纸与背景亮度自适应状态中心。
- * 所有持久化键均注册于 ReliableStore.STRING_KEYS，支持实时 @StorageLink 响应与原子落盘。
+ * 应用主题、跟随系统深浅、玻璃质感（磨砂 / 清透）、自定义壁纸与背景/文字解耦状态中心。
+ * 核心约束（Issue #32）：
+ * - 表面/侧栏/玻璃/遮罩/ColorMode 明暗由 surfaceIsDarkOf(themeId, wallpaperUri, lumaDark) 决定，绝不受手动文字反色影响；
+ * - 手动文字颜色（自动 / 浅色文字 / 深色文字）仅作用于文本前景色 key `gnx_text_light`，绝不反白侧栏或卡片背景；
+ * - 支持「跟随系统自动切换深浅配色」与「自定义配色」双模式切换。
  */
 import { ConfigurationConstant, common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -10,6 +13,12 @@ const DOMAIN = 0x0000;
 const TAG = 'GNX';
 
 export const KEY_THEME_ID = 'gnx_theme_id';
+export const KEY_FOLLOW_SYSTEM_THEME = 'gnx_follow_system_theme';
+export const KEY_LAST_LIGHT_THEME = 'gnx_last_light_theme';
+export const KEY_LAST_DARK_THEME = 'gnx_last_dark_theme';
+export const KEY_SYSTEM_DARK = 'gnx_system_dark';
+export const KEY_TEXT_LIGHT = 'gnx_text_light';
+
 export const KEY_GLASS_STYLE = 'gnx_glass_style';
 export const KEY_GLASS_BLUR = 'gnx_glass_blur';
 export const KEY_GLASS_OPACITY = 'gnx_glass_opacity';
@@ -34,6 +43,12 @@ export const KEY_NOTIFY_PROPOSALS = 'gnx_notify_proposals';
 export const KEY_NOTIFY_LEAD_MINUTES = 'gnx_notify_lead_minutes';
 
 export const DEFAULT_THEME_ID = 'warm_gold';
+export const DEFAULT_FOLLOW_SYSTEM_THEME = '0';
+export const DEFAULT_LAST_LIGHT_THEME = 'warm_gold';
+export const DEFAULT_LAST_DARK_THEME = 'obsidian_violet';
+export const DEFAULT_SYSTEM_DARK = '0';
+export const DEFAULT_TEXT_LIGHT = '0';
+
 export const DEFAULT_GLASS_STYLE = 'frosted'; // 'frosted'(磨砂) | 'clear'(清透)
 export const DEFAULT_GLASS_BLUR = '20';
 export const DEFAULT_GLASS_OPACITY = '34';
@@ -340,6 +355,12 @@ export function isClearGlassStyle(style: string | undefined): boolean {
 export class ThemeStore {
   static initDefaults(): void {
     AppStorage.setOrCreate<string>(KEY_THEME_ID, DEFAULT_THEME_ID);
+    AppStorage.setOrCreate<string>(KEY_FOLLOW_SYSTEM_THEME, DEFAULT_FOLLOW_SYSTEM_THEME);
+    AppStorage.setOrCreate<string>(KEY_LAST_LIGHT_THEME, DEFAULT_LAST_LIGHT_THEME);
+    AppStorage.setOrCreate<string>(KEY_LAST_DARK_THEME, DEFAULT_LAST_DARK_THEME);
+    AppStorage.setOrCreate<string>(KEY_SYSTEM_DARK, DEFAULT_SYSTEM_DARK);
+    AppStorage.setOrCreate<string>(KEY_TEXT_LIGHT, DEFAULT_TEXT_LIGHT);
+
     AppStorage.setOrCreate<string>(KEY_GLASS_STYLE, DEFAULT_GLASS_STYLE);
     AppStorage.setOrCreate<string>(KEY_GLASS_BLUR, DEFAULT_GLASS_BLUR);
     AppStorage.setOrCreate<string>(KEY_GLASS_OPACITY, DEFAULT_GLASS_OPACITY);
@@ -387,6 +408,18 @@ export class ThemeStore {
     return ThemeStore.paletteById(themeId).navActiveBg;
   }
 
+  static textPrimary(textLight: string | undefined): string {
+    return textLight === '1' ? '#F5F5F7' : '#1D1D1F';
+  }
+
+  static textSecondary(textLight: string | undefined): string {
+    return textLight === '1' ? '#A1A1AA' : '#6E6E73';
+  }
+
+  static textTertiary(textLight: string | undefined): string {
+    return textLight === '1' ? '#71717A' : '#AEAEB2';
+  }
+
   static teamSidebarWidth(): number {
     return clampInt(AppStorage.get<string>(KEY_TEAM_SIDEBAR_WIDTH), 240, 168, 420);
   }
@@ -408,18 +441,14 @@ export class ThemeStore {
     return null;
   }
 
-  static effectiveIsDarkOf(
+  /**
+   * 仅决定“背景/侧栏/玻璃面/系统 ColorMode”的深浅，完全忽略手动文字反色开关（防止 Issue #32 白底错乱）。
+   */
+  static surfaceIsDarkOf(
     themeId: string | undefined,
     wallpaperUri: string | undefined,
-    lumaDark: string | undefined,
-    contrastMode: string | undefined
+    lumaDark: string | undefined
   ): boolean {
-    if (contrastMode === 'light_text') {
-      return true;
-    }
-    if (contrastMode === 'dark_text') {
-      return false;
-    }
     if (wallpaperUri !== undefined && wallpaperUri.startsWith('preset:')) {
       const preset: WallpaperPreset | null = ThemeStore.presetById(wallpaperUri);
       if (preset !== null) {
@@ -432,23 +461,46 @@ export class ThemeStore {
     return ThemeStore.paletteById(themeId).isDark;
   }
 
-  static effectiveIsDark(): boolean {
-    return ThemeStore.effectiveIsDarkOf(
-      AppStorage.get<string>(KEY_THEME_ID),
-      AppStorage.get<string>(KEY_WALLPAPER_URI),
-      AppStorage.get<string>(KEY_WALLPAPER_LUMA_DARK),
-      AppStorage.get<string>(KEY_TEXT_CONTRAST_MODE)
-    );
+  /**
+   * 仅决定“文字前景色”是否为浅色文字：auto 时对齐表面深浅；手动模式下只改字色、不动背景！
+   */
+  static textIsLightOf(
+    themeId: string | undefined,
+    wallpaperUri: string | undefined,
+    lumaDark: string | undefined,
+    contrastMode: string | undefined
+  ): boolean {
+    if (contrastMode === 'light_text') {
+      return true;
+    }
+    if (contrastMode === 'dark_text') {
+      return false;
+    }
+    return ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
+  }
+
+  static isFollowSystem(): boolean {
+    return AppStorage.get<string>(KEY_FOLLOW_SYSTEM_THEME) === '1';
+  }
+
+  static resolveFollowSystemThemeId(isSysDark: boolean): string {
+    const lightId: string | undefined = AppStorage.get<string>(KEY_LAST_LIGHT_THEME);
+    const darkId: string | undefined = AppStorage.get<string>(KEY_LAST_DARK_THEME);
+    if (isSysDark) {
+      const p: ThemePalette = ThemeStore.paletteById(darkId);
+      return p.isDark ? p.id : DEFAULT_LAST_DARK_THEME;
+    }
+    const p: ThemePalette = ThemeStore.paletteById(lightId);
+    return !p.isDark ? p.id : DEFAULT_LAST_LIGHT_THEME;
   }
 
   static adaptiveSidebarSolid(
     themeId: string | undefined,
     wallpaperUri: string | undefined,
-    lumaDark: string | undefined,
-    contrastMode: string | undefined
+    lumaDark: string | undefined
   ): string {
     const palette: ThemePalette = ThemeStore.paletteById(themeId);
-    const darkBg: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    const darkBg: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     if (darkBg === palette.isDark) {
       return palette.sidebarSolid;
     }
@@ -458,32 +510,84 @@ export class ThemeStore {
   static adaptiveScrimRgb(
     themeId: string | undefined,
     wallpaperUri: string | undefined,
-    lumaDark: string | undefined,
-    contrastMode: string | undefined
+    lumaDark: string | undefined
   ): string {
-    const darkBg: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    const darkBg: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     return darkBg ? '0D0F14' : 'F5F6FA';
   }
 
-  static applyColorMode(context: common.Context | undefined): void {
+  static syncResolvedStates(context?: common.Context): void {
+    if (ThemeStore.isFollowSystem()) {
+      const sysDark: boolean = AppStorage.get<string>(KEY_SYSTEM_DARK) === '1';
+      const targetId: string = ThemeStore.resolveFollowSystemThemeId(sysDark);
+      if (AppStorage.get<string>(KEY_THEME_ID) !== targetId) {
+        AppStorage.setOrCreate<string>(KEY_THEME_ID, targetId);
+      }
+    }
+
+    const themeId: string | undefined = AppStorage.get<string>(KEY_THEME_ID);
+    const wallpaperUri: string | undefined = AppStorage.get<string>(KEY_WALLPAPER_URI);
+    const lumaDark: string | undefined = AppStorage.get<string>(KEY_WALLPAPER_LUMA_DARK);
+    const contrastMode: string | undefined = AppStorage.get<string>(KEY_TEXT_CONTRAST_MODE);
+
+    const surfaceDark: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
+    const textLight: boolean = ThemeStore.textIsLightOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    AppStorage.setOrCreate<string>(KEY_TEXT_LIGHT, textLight ? '1' : '0');
+
     if (context === undefined) {
       return;
     }
-    const dark: boolean = ThemeStore.effectiveIsDark();
     try {
-      const mode: ConfigurationConstant.ColorMode = dark
-        ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-        : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
-      context.getApplicationContext().setColorMode(mode);
+      const appCtx = context.getApplicationContext();
+      if (ThemeStore.isFollowSystem() && (wallpaperUri === undefined || wallpaperUri === '')) {
+        appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+      } else {
+        appCtx.setColorMode(surfaceDark
+          ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
+          : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      }
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'ThemeStore.applyColorMode failed: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, TAG, 'ThemeStore.syncResolvedStates failed: %{public}s', JSON.stringify(err));
     }
+  }
+
+  static applyColorMode(context: common.Context | undefined): void {
+    ThemeStore.syncResolvedStates(context);
+  }
+
+  static setFollowSystem(enabled: boolean, context?: common.Context): void {
+    ReliableStore.setString(KEY_FOLLOW_SYSTEM_THEME, enabled ? '1' : '0');
+    if (enabled) {
+      const sysDark: boolean = AppStorage.get<string>(KEY_SYSTEM_DARK) === '1';
+      const targetId: string = ThemeStore.resolveFollowSystemThemeId(sysDark);
+      ReliableStore.setString(KEY_THEME_ID, targetId);
+    }
+    ThemeStore.syncResolvedStates(context);
+  }
+
+  static handleSystemColorModeChange(isSysDark: boolean, context?: common.Context): void {
+    if (!ThemeStore.isFollowSystem()) {
+      return;
+    }
+    AppStorage.setOrCreate<string>(KEY_SYSTEM_DARK, isSysDark ? '1' : '0');
+    const targetId: string = ThemeStore.resolveFollowSystemThemeId(isSysDark);
+    ReliableStore.setString(KEY_THEME_ID, targetId);
+    ThemeStore.syncResolvedStates(context);
   }
 
   static setThemeId(id: string, context?: common.Context): void {
     const valid: ThemePalette = ThemeStore.paletteById(id);
+    if (valid.isDark) {
+      ReliableStore.setString(KEY_LAST_DARK_THEME, valid.id);
+    } else {
+      ReliableStore.setString(KEY_LAST_LIGHT_THEME, valid.id);
+    }
+    // 用户在自定义网格点选具体配色时，自动退出跟随系统模式
+    if (ThemeStore.isFollowSystem()) {
+      ReliableStore.setString(KEY_FOLLOW_SYSTEM_THEME, '0');
+    }
     ReliableStore.setString(KEY_THEME_ID, valid.id);
-    ThemeStore.applyColorMode(context);
+    ThemeStore.syncResolvedStates(context);
   }
 
   static setGlassStyle(style: string): void {
@@ -508,13 +612,13 @@ export class ThemeStore {
     } else if (!uri.startsWith('file://')) {
       ReliableStore.setString(KEY_WALLPAPER_LUMA_DARK, '');
     }
-    ThemeStore.applyColorMode(context);
+    ThemeStore.syncResolvedStates(context);
   }
 
   static setTextContrastMode(mode: string, context?: common.Context): void {
     const clean: string = (mode === 'light_text' || mode === 'dark_text') ? mode : 'auto';
     ReliableStore.setString(KEY_TEXT_CONTRAST_MODE, clean);
-    ThemeStore.applyColorMode(context);
+    ThemeStore.syncResolvedStates(context);
   }
 
   static setWallpaperScrim(pct: number): void {
@@ -598,11 +702,10 @@ export class ThemeStore {
     glassBlurRaw: string,
     glassOpacityRaw: string,
     wallpaperUri?: string,
-    lumaDark?: string,
-    contrastMode?: string
+    lumaDark?: string
   ): BackgroundEffectOptions {
     const palette: ThemePalette = ThemeStore.paletteById(themeId);
-    const darkSurface: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    const darkSurface: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     const baseBlur: number = clampInt(glassBlurRaw, 20, 4, 36);
     const baseOpacity: number = clampInt(glassOpacityRaw, 34, 8, 55);
     const tintRgb: string = darkSurface === palette.isDark
@@ -634,13 +737,12 @@ export class ThemeStore {
     glassStyle: string,
     themeId: string,
     wallpaperUri?: string,
-    lumaDark?: string,
-    contrastMode?: string
+    lumaDark?: string
   ): LinearGradientOptions | undefined {
     if (!isClearGlassStyle(glassStyle)) {
       return undefined;
     }
-    const darkSurface: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    const darkSurface: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     if (darkSurface) {
       return {
         angle: 145,
@@ -657,11 +759,10 @@ export class ThemeStore {
     glassStyle: string,
     themeId: string,
     wallpaperUri?: string,
-    lumaDark?: string,
-    contrastMode?: string
+    lumaDark?: string
   ): BorderOptions {
     const palette: ThemePalette = ThemeStore.paletteById(themeId);
-    const darkSurface: boolean = ThemeStore.effectiveIsDarkOf(themeId, wallpaperUri, lumaDark, contrastMode);
+    const darkSurface: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     if (isClearGlassStyle(glassStyle)) {
       return {
         width: { top: 1.2, left: 1.0, right: 0.7, bottom: 0.7 },

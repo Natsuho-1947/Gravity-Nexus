@@ -7,7 +7,7 @@ import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule }
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
-import { DEFAULT_THEME_ID, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
+import { DEFAULT_TEXT_LIGHT, DEFAULT_THEME_ID, KEY_TEXT_LIGHT, KEY_THEME_ID, ThemeStore } from '../model/ThemeStore';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -15,6 +15,7 @@ const TAG = 'GNX';
 @Component
 export struct HomePage {
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   onOpenTab: (tab: number) => void = (_: number) => {
   }; // 点击卡片跳转到指定侧栏页（由 Index 注入）
   @State connState: number = 0; // 0 connecting / 1 online / 2 offline
@@ -97,27 +98,27 @@ export struct HomePage {
         Row({ space: 8 }) {
           Circle({ width: 8, height: 8 })
             .fill(this.connState === 1 ? $r('app.color.gnx_success') :
-              (this.connState === 2 ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary')))
+              (this.connState === 2 ? $r('app.color.gnx_error') : ThemeStore.textTertiary(this.textLight)))
           Text('后端状态')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         Blank()
         Text(this.connState === 1 ? '已连接' : (this.connState === 2 ? '未连接 · 点击重试' : '连接中…'))
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
         if (this.connState === 1) {
           Text(this.statusName)
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .margin({ top: 3 })
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.statusPhase + ' · ' + this.statusTime)
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .margin({ top: 2 })
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -157,12 +158,12 @@ export struct HomePage {
           Text('待审批')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         Blank()
         Text(this.approvalSummary())
           .fontSize(12)
-          .fontColor(this.proposals.length > 0 ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_tertiary'))
+          .fontColor(this.proposals.length > 0 ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -186,12 +187,12 @@ export struct HomePage {
           Text(title)
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
         }
         Blank()
         Text(value)
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .maxLines(2)
       }
       .alignItems(HorizontalAlign.Start)
@@ -208,7 +209,7 @@ export struct HomePage {
         .fontSize(9)
         .lineHeight(13)
         .textAlign(TextAlign.Center)
-        .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary'))
+        .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
     }
     .width(16)
     .height(46)
@@ -262,13 +263,13 @@ export struct HomePage {
             .fill(p.color)
           Text(p.name)
             .fontSize(15)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(dateText)
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
           if (p.location !== '') {
             this.mapEdgeBar(p, rowKey)
           }
@@ -308,18 +309,18 @@ export struct HomePage {
           Text('今日行程')
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
           Text(this.todayProjects.length > 0 ? this.todayProjects.length + ' 个行程' : '')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .width('100%')
 
         if (this.todayProjects.length === 0) {
           Text('暂无日程')
             .fontSize(14)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
             .padding({ top: 6, bottom: 6 })
         } else {
@@ -334,7 +335,7 @@ export struct HomePage {
           if (this.todayProjects.length > 4) {
             Text('还有 ' + (this.todayProjects.length - 4) + ' 个行程未展示')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -358,18 +359,18 @@ export struct HomePage {
           Text('待办任务')
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
           Text(this.openProjects.length > 0 ? this.openProjects.length + ' 个任务' : '')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .width('100%')
 
         if (this.openProjects.length === 0) {
           Text('暂无任务')
             .fontSize(14)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
             .padding({ top: 6, bottom: 6 })
         } else {
@@ -388,7 +389,7 @@ export struct HomePage {
           if (this.openProjects.length > 4) {
             Text('还有 ' + (this.openProjects.length - 4) + ' 个任务未展示')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -418,7 +419,7 @@ export struct HomePage {
             Text('超时项')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
             Text(this.overdueProjects.length + ' 个超时')
               .fontSize(12)
@@ -435,7 +436,7 @@ export struct HomePage {
                     .fill(p.color)
                   Text(p.name)
                     .fontSize(15)
-                    .fontColor($r('app.color.gnx_text_primary'))
+                    .fontColor(ThemeStore.textPrimary(this.textLight))
                     .layoutWeight(1)
                     .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -461,7 +462,7 @@ export struct HomePage {
           if (this.overdueProjects.length > 4) {
             Text('还有 ' + (this.overdueProjects.length - 4) + ' 个超时项未展示')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -477,14 +478,14 @@ export struct HomePage {
       Text('首页')
         .fontSize(28)
         .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .width('100%')
         .margin({ top: 28, bottom: 8 })
 
       if (this.mapMsg !== '') {
         Text(this.mapMsg)
           .fontSize(11)
-          .fontColor($r('app.color.gnx_text_tertiary'))
+          .fontColor(ThemeStore.textTertiary(this.textLight))
           .width('100%')
       }
 

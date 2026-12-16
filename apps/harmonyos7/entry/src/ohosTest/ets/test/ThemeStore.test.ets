@@ -12,15 +12,19 @@ import {
   DEFAULT_TEXT_CONTRAST_MODE,
   DEFAULT_THEME_ID,
   KEY_CALENDAR_SYNC_ENABLED,
+  KEY_FOLLOW_SYSTEM_THEME,
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
   KEY_GLASS_STYLE,
+  KEY_LAST_DARK_THEME,
+  KEY_LAST_LIGHT_THEME,
   KEY_PROFILE_NAME,
   KEY_REDUCE_MOTION,
   KEY_SERVER_TOKEN,
   KEY_SERVER_URL,
   KEY_TEAM_SIDEBAR_WIDTH,
   KEY_TEXT_CONTRAST_MODE,
+  KEY_TEXT_LIGHT,
   KEY_THEME_ID,
   KEY_WALLPAPER_LUMA_DARK,
   KEY_WALLPAPER_URI,
@@ -60,15 +64,45 @@ export default function themeStoreTest() {
       expect(clamped.color).assertEqual(rgbaHex('FFFFFF', 20));
     });
 
-    it('adaptsColorModeToWallpaperLuminanceAndManualContrastOverride', 0, () => {
-      // 浅色主题选深色壁纸或深色图库照片时，自动反转为深底浅字
-      expect(ThemeStore.effectiveIsDarkOf('warm_gold', 'preset:aurora', '', 'auto')).assertTrue();
-      expect(ThemeStore.effectiveIsDarkOf('obsidian_violet', 'preset:linen', '', 'auto')).assertFalse();
-      expect(ThemeStore.effectiveIsDarkOf('warm_gold', 'file:///tmp/night.jpg', '1', 'auto')).assertTrue();
-      expect(ThemeStore.effectiveIsDarkOf('obsidian_violet', 'file:///tmp/snow.jpg', '0', 'auto')).assertFalse();
-      // 手动覆盖优先于自动识别
-      expect(ThemeStore.effectiveIsDarkOf('warm_gold', 'preset:linen', '', 'light_text')).assertTrue();
-      expect(ThemeStore.effectiveIsDarkOf('obsidian_violet', 'preset:aurora', '', 'dark_text')).assertFalse();
+    it('decouplesSurfaceDarknessFromManualTextContrastMode', 0, () => {
+      // Issue #32 回归守护：深色主题 + 手动深色文字时，侧栏/表面仍保持深色，仅文字颜色反转
+      ThemeStore.initDefaults();
+      ThemeStore.setThemeId('obsidian_violet');
+      ThemeStore.setWallpaperUri('');
+      ThemeStore.setTextContrastMode('dark_text');
+
+      expect(ThemeStore.surfaceIsDarkOf('obsidian_violet', '', '')).assertTrue();
+      expect(ThemeStore.adaptiveSidebarSolid('obsidian_violet', '', '')).assertEqual('#14131D');
+      expect(ThemeStore.adaptiveScrimRgb('obsidian_violet', '', '')).assertEqual('0D0F14');
+      expect(ThemeStore.textIsLightOf('obsidian_violet', '', '', 'dark_text')).assertFalse();
+      expect(AppStorage.get<string>(KEY_TEXT_LIGHT)).assertEqual('0');
+
+      // 浅色主题 + 深色壁纸自动反色；手动切换浅/深文字只改文字，不翻白背景
+      expect(ThemeStore.surfaceIsDarkOf('warm_gold', 'preset:aurora', '')).assertTrue();
+      expect(ThemeStore.surfaceIsDarkOf('obsidian_violet', 'preset:linen', '')).assertFalse();
+      expect(ThemeStore.surfaceIsDarkOf('warm_gold', 'file:///tmp/night.jpg', '1')).assertTrue();
+      expect(ThemeStore.surfaceIsDarkOf('obsidian_violet', 'file:///tmp/snow.jpg', '0')).assertFalse();
+      expect(ThemeStore.textIsLightOf('obsidian_violet', 'preset:aurora', '', 'dark_text')).assertFalse();
+      expect(ThemeStore.textIsLightOf('warm_gold', 'preset:linen', '', 'light_text')).assertTrue();
+    });
+
+    it('switchesBetweenFollowSystemAndCustomPaletteModes', 0, () => {
+      ThemeStore.initDefaults();
+      ThemeStore.setThemeId('minimal_aluminum');
+      ThemeStore.setThemeId('pine_terminal');
+      expect(AppStorage.get<string>(KEY_LAST_LIGHT_THEME)).assertEqual('minimal_aluminum');
+      expect(AppStorage.get<string>(KEY_LAST_DARK_THEME)).assertEqual('pine_terminal');
+
+      ThemeStore.setFollowSystem(true);
+      ThemeStore.handleSystemColorModeChange(false);
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('minimal_aluminum');
+      ThemeStore.handleSystemColorModeChange(true);
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('pine_terminal');
+
+      // 手动选自定义配色时自动退出跟随系统
+      ThemeStore.setThemeId('glacier_blue');
+      expect(ThemeStore.isFollowSystem()).assertFalse();
+      expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('glacier_blue');
     });
 
     it('normalizesServerConfigAndRoundTripsThroughReliableStore', 0, () => {
@@ -84,6 +118,7 @@ export default function themeStoreTest() {
       ReliableStore.initForTest(storePath);
 
       ThemeStore.setThemeId('obsidian_violet');
+      ThemeStore.setFollowSystem(true);
       ThemeStore.setGlassStyle('clear');
       ThemeStore.setGlassBlur(18);
       ThemeStore.setGlassOpacity(32);
@@ -102,6 +137,7 @@ export default function themeStoreTest() {
       expect(ThemeStore.isReduceMotion()).assertTrue();
 
       AppStorage.setOrCreate<string>(KEY_THEME_ID, DEFAULT_THEME_ID);
+      AppStorage.setOrCreate<string>(KEY_FOLLOW_SYSTEM_THEME, '0');
       AppStorage.setOrCreate<string>(KEY_GLASS_STYLE, DEFAULT_GLASS_STYLE);
       AppStorage.setOrCreate<string>(KEY_GLASS_BLUR, DEFAULT_GLASS_BLUR);
       AppStorage.setOrCreate<string>(KEY_GLASS_OPACITY, DEFAULT_GLASS_OPACITY);
@@ -118,6 +154,7 @@ export default function themeStoreTest() {
       ReliableStore.initForTest(storePath);
 
       expect(AppStorage.get<string>(KEY_THEME_ID)).assertEqual('obsidian_violet');
+      expect(AppStorage.get<string>(KEY_FOLLOW_SYSTEM_THEME)).assertEqual('1');
       expect(AppStorage.get<string>(KEY_GLASS_STYLE)).assertEqual('clear');
       expect(AppStorage.get<string>(KEY_GLASS_BLUR)).assertEqual('18');
       expect(AppStorage.get<string>(KEY_GLASS_OPACITY)).assertEqual('32');

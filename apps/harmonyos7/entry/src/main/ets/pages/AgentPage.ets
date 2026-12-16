@@ -6,14 +6,14 @@ import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
   DEFAULT_GLASS_STYLE,
-  DEFAULT_TEXT_CONTRAST_MODE,
+  DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_URI,
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
   KEY_GLASS_STYLE,
-  KEY_TEXT_CONTRAST_MODE,
+  KEY_TEXT_LIGHT,
   KEY_THEME_ID,
   KEY_WALLPAPER_LUMA_DARK,
   KEY_WALLPAPER_URI,
@@ -26,12 +26,12 @@ const TAG = 'GNX';
 @Component
 export struct AgentPage {
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
   @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
   @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
-  @StorageLink(KEY_TEXT_CONTRAST_MODE) private textContrastMode: string = DEFAULT_TEXT_CONTRAST_MODE;
   @State messages: AgentMessage[] = [];
   @State taskState: string = 'idle';
   @State inputText: string = '';
@@ -242,14 +242,14 @@ export struct AgentPage {
       Row({ space: 10 }) {
         SymbolGlyph($r('sys.symbol.message'))
           .fontSize(14)
-          .fontColor([s.sessionId === this.sessionId ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_tertiary')])
+          .fontColor([s.sessionId === this.sessionId ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight)])
         Column({ space: 2 }) {
           Text(this.sessionTimeLabel(s.createdAt))
             .fontSize(13)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
           Text(s.messageCount + ' 条消息 · ' + this.taskStateLabel(s.taskState))
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -272,7 +272,7 @@ export struct AgentPage {
         Blank()
         Text(m.content)
           .fontSize(14)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(14)
           .backgroundColor(ThemeStore.navBg(this.themeId))
@@ -283,16 +283,16 @@ export struct AgentPage {
       Row() {
         Text(m.status === 'streaming' ? m.content + ' ▍' : m.content)
           .fontSize(14)
-          .fontColor(m.status === 'failed' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_primary'))
+          .fontColor(m.status === 'failed' ? $r('app.color.gnx_error') : ThemeStore.textPrimary(this.textLight))
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(14)
           .backgroundEffect(ThemeStore.buildGlassEffect(
             this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
-            this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+            this.wallpaperUri, this.wallpaperLumaDark))
           .linearGradient(ThemeStore.glassGradient(
-            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
           .border(ThemeStore.glassBorder(
-            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
           .constraintSize({ maxWidth: '78%' })
         Blank()
       }
@@ -305,7 +305,7 @@ export struct AgentPage {
       Text('Agent')
         .fontSize(28)
         .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
         .width('100%')
         .margin({ top: 28, bottom: 8 })
 
@@ -315,17 +315,17 @@ export struct AgentPage {
           .fontColor([ThemeStore.accent(this.themeId)])
         Text('Provider: ' + (this.providerName === '' ? '—' : this.providerName))
           .fontSize(12)
-          .fontColor($r('app.color.gnx_text_secondary'))
+          .fontColor(ThemeStore.textSecondary(this.textLight))
         Text('· ' + this.taskLabel())
           .fontSize(12)
-          .fontColor(this.taskState === 'failed' ? $r('app.color.gnx_error') : $r('app.color.gnx_text_tertiary'))
+          .fontColor(this.taskState === 'failed' ? $r('app.color.gnx_error') : ThemeStore.textTertiary(this.textLight))
         Blank()
         Row({ space: 8 }) {
           MacFloat({ radius: 13 }) {
             Row() {
               SymbolGlyph($r('sys.symbol.plus'))
                 .fontSize(14)
-                .fontColor([$r('app.color.gnx_text_secondary')])
+                .fontColor([ThemeStore.textSecondary(this.textLight)])
             }
             .width(26)
             .height(26)
@@ -340,7 +340,7 @@ export struct AgentPage {
             Row() {
               SymbolGlyph($r('sys.symbol.list_bullet'))
                 .fontSize(14)
-                .fontColor([this.sessionsOpen ? ThemeStore.accent(this.themeId) : $r('app.color.gnx_text_secondary')])
+                .fontColor([this.sessionsOpen ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
             }
             .width(26)
             .height(26)
@@ -362,18 +362,18 @@ export struct AgentPage {
             Text('会话列表')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
             Text(this.sessionList.length + ' 个会话')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .width('100%')
 
           if (this.sessionList.length === 0) {
             Text('暂无会话')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
               .textAlign(TextAlign.Center)
               .padding({ top: 8, bottom: 8 })
@@ -398,11 +398,11 @@ export struct AgentPage {
         .borderRadius(14)
         .backgroundEffect(ThemeStore.buildGlassEffect(
           this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
-          this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+          this.wallpaperUri, this.wallpaperLumaDark))
         .linearGradient(ThemeStore.glassGradient(
-          this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+          this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
         .border(ThemeStore.glassBorder(
-          this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+          this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
         .transition(TransitionEffect.OPACITY.animation({ duration: 150, curve: Curve.Smooth }))
       }
 
@@ -411,12 +411,12 @@ export struct AgentPage {
           if (this.messages.length === 0 && this.connecting) {
             Text('正在连接 Agent Hub…')
               .fontSize(13)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           if (this.messages.length === 0 && !this.connecting) {
             Text('尚无会话，发送第一条消息开始对话')
               .fontSize(13)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           ForEach(this.messages, (m: AgentMessage) => {
             this.messageBubble(m)
@@ -454,13 +454,13 @@ export struct AgentPage {
           .borderRadius(12)
           .backgroundEffect(ThemeStore.buildGlassEffect(
             this.themeId, this.glassStyle, this.glassBlur, this.glassOpacity,
-            this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+            this.wallpaperUri, this.wallpaperLumaDark))
           .linearGradient(ThemeStore.glassGradient(
-            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
+            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
           .border(ThemeStore.glassBorder(
-            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode))
-          .fontColor($r('app.color.gnx_text_primary'))
-          .placeholderColor($r('app.color.gnx_text_tertiary'))
+            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
+          .placeholderColor(ThemeStore.textTertiary(this.textLight))
 
         MacFloat({ radius: 20 }) {
           Button() {

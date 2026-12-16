@@ -4,9 +4,12 @@ import { MacFloat } from '../components/MacFloat';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   DEFAULT_CALENDAR_SYNC_ENABLED,
+  DEFAULT_FOLLOW_SYSTEM_THEME,
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
   DEFAULT_GLASS_STYLE,
+  DEFAULT_LAST_DARK_THEME,
+  DEFAULT_LAST_LIGHT_THEME,
   DEFAULT_NOTIFY_ENABLED,
   DEFAULT_NOTIFY_LEAD_MINUTES,
   DEFAULT_NOTIFY_PROPOSALS,
@@ -17,15 +20,19 @@ import {
   DEFAULT_SERVER_TOKEN,
   DEFAULT_SERVER_URL,
   DEFAULT_TEXT_CONTRAST_MODE,
+  DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_BLUR,
   DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_SCRIM,
   DEFAULT_WALLPAPER_URI,
   KEY_CALENDAR_SYNC_ENABLED,
+  KEY_FOLLOW_SYSTEM_THEME,
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
   KEY_GLASS_STYLE,
+  KEY_LAST_DARK_THEME,
+  KEY_LAST_LIGHT_THEME,
   KEY_NOTIFY_ENABLED,
   KEY_NOTIFY_LEAD_MINUTES,
   KEY_NOTIFY_PROPOSALS,
@@ -36,6 +43,7 @@ import {
   KEY_SERVER_TOKEN,
   KEY_SERVER_URL,
   KEY_TEXT_CONTRAST_MODE,
+  KEY_TEXT_LIGHT,
   KEY_THEME_ID,
   KEY_WALLPAPER_BLUR,
   KEY_WALLPAPER_LUMA_DARK,
@@ -65,16 +73,17 @@ struct SettingsSidebarItem {
   };
   @State private hovered: boolean = false;
   @State private pressed: boolean = false;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
 
   build() {
     Row({ space: 10 }) {
       SymbolGlyph(this.icon)
         .fontSize(16)
-        .fontColor([this.active ? this.accentColor : $r('app.color.gnx_text_secondary')])
+        .fontColor([this.active ? this.accentColor : ThemeStore.textSecondary(this.textLight)])
       Text(this.label)
         .fontSize(13)
         .fontWeight(this.active ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.active ? this.accentColor : $r('app.color.gnx_text_primary'))
+        .fontColor(this.active ? this.accentColor : ThemeStore.textPrimary(this.textLight))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -111,6 +120,10 @@ export struct SettingsPage {
   };
 
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_FOLLOW_SYSTEM_THEME) private followSystem: string = DEFAULT_FOLLOW_SYSTEM_THEME;
+  @StorageLink(KEY_LAST_LIGHT_THEME) private lastLightTheme: string = DEFAULT_LAST_LIGHT_THEME;
+  @StorageLink(KEY_LAST_DARK_THEME) private lastDarkTheme: string = DEFAULT_LAST_DARK_THEME;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
   @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
   @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
@@ -145,6 +158,10 @@ export struct SettingsPage {
   @State private connResult: string = '';
   @State private connOk: boolean = false;
   @State private pickingImage: boolean = false;
+  private detailScroller: Scroller = new Scroller();
+  private scrollOffsets: Record<string, number> = {};
+  private pendingScrollY: number = 0;
+  private needsScrollRestore: boolean = false;
 
   private readonly categories: string[] = ['appearance', 'account', 'sync', 'notify'];
   private readonly categoryLabels: string[] = ['外观与壁纸', '账号与资料', '连接与同步', '提醒与通知'];
@@ -226,11 +243,38 @@ export struct SettingsPage {
   }
 
   private contrastHint(): string {
-    const isDark: boolean = ThemeStore.effectiveIsDarkOf(
+    const surfaceDark: boolean = ThemeStore.surfaceIsDarkOf(
+      this.themeId, this.wallpaperUri, this.wallpaperLumaDark
+    );
+    const lightText: boolean = ThemeStore.textIsLightOf(
       this.themeId, this.wallpaperUri, this.wallpaperLumaDark, this.textContrastMode
     );
-    const prefix: string = this.textContrastMode === 'auto' ? '自动适配：' : '手动锁定：';
-    return prefix + (isDark ? '深色背景 · 浅色文字' : '浅色背景 · 深色文字');
+    const prefix: string = this.textContrastMode === 'auto' ? '自动适配：' : '仅改文字（不动背景）：';
+    const bgTag: string = surfaceDark ? '深底' : '浅底';
+    const textTag: string = lightText ? '浅色文字' : '深色文字';
+    return prefix + bgTag + ' · ' + textTag;
+  }
+
+  private followSystemSubtitle(): string {
+    const lightName: string = ThemeStore.paletteById(this.lastLightTheme).name;
+    const darkName: string = ThemeStore.paletteById(this.lastDarkTheme).name;
+    return this.followSystem === '1'
+      ? '已开启：浅色「' + lightName + '」 / 深色「' + darkName + '」，点选下方卡片可切回自定义配色'
+      : '关闭后固定使用下方选中的自定义配色，不随系统切换深浅';
+  }
+
+  private selectCategory(id: string): void {
+    if (this.activeCategory === id) {
+      return;
+    }
+    const offset: OffsetResult | undefined = this.detailScroller.currentOffset();
+    if (offset !== undefined) {
+      this.scrollOffsets[this.activeCategory] = offset.yOffset;
+    }
+    const savedY: number | undefined = this.scrollOffsets[id];
+    this.pendingScrollY = savedY !== undefined ? savedY : 0;
+    this.needsScrollRestore = true;
+    this.activeCategory = id;
   }
 
   private isGlassClear(): boolean {
@@ -338,10 +382,10 @@ export struct SettingsPage {
       Text(title)
         .fontSize(16)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.gnx_text_primary'))
+        .fontColor(ThemeStore.textPrimary(this.textLight))
       Text(subtitle)
         .fontSize(12)
-        .fontColor($r('app.color.gnx_text_secondary'))
+        .fontColor(ThemeStore.textSecondary(this.textLight))
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -396,11 +440,11 @@ export struct SettingsPage {
             Text(p.name)
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .maxLines(1)
             Text(p.subtitle)
               .fontSize(10)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -409,7 +453,7 @@ export struct SettingsPage {
 
           Text(p.isDark ? '深' : '浅')
             .fontSize(10)
-            .fontColor(this.themeId === p.id ? p.accent : $r('app.color.gnx_text_tertiary'))
+            .fontColor(this.themeId === p.id ? p.accent : ThemeStore.textTertiary(this.textLight))
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(6)
             .backgroundColor(this.themeId === p.id ? p.navActiveBg : Color.Transparent)
@@ -438,15 +482,15 @@ export struct SettingsPage {
         SymbolGlyph(id === 'clear' ? $r('sys.symbol.drop_fill') : $r('sys.symbol.square_grid_2x2'))
           .fontSize(18)
           .fontColor([(id === 'clear' ? this.isGlassClear() : !this.isGlassClear())
-            ? this.palette().accent : $r('app.color.gnx_text_secondary')])
+            ? this.palette().accent : ThemeStore.textSecondary(this.textLight)])
         Column({ space: 2 }) {
           Text(title)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
           Text(desc)
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -478,7 +522,31 @@ export struct SettingsPage {
     Column({ space: 16 }) {
       GlassCard() {
         Column({ space: 14 }) {
-          this.sectionTitle('主题配色', '6 套克制简约科技风配色，切换即刻同步全应用卡片与深浅模式')
+          this.sectionTitle('主题配色', '可开启跟随系统自动变换深浅，或关闭后固定使用下方 6 款自定义配色')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('跟随系统深浅自动变换配色')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text(this.followSystemSubtitle())
+                .fontSize(11)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.followSystem === '1' })
+              .selectedColor(this.palette().accent)
+              .onChange((isOn: boolean) => {
+                ThemeStore.setFollowSystem(isOn, this.hostContext());
+                this.statusMsg = isOn ? '已开启跟随系统深浅切换' : '已切换为自定义固定配色';
+              })
+          }
+          .width('100%')
+
+          Divider().color($r('app.color.gnx_separator'))
 
           Grid() {
             ForEach(THEME_PALETTES, (p: ThemePalette) => {
@@ -515,7 +583,7 @@ export struct SettingsPage {
           Row({ space: 12 }) {
             Text('模糊强度')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .width(72)
             Slider({
               value: this.blurValue(),
@@ -533,7 +601,7 @@ export struct SettingsPage {
               })
             Text(String(this.blurValue()) + ' vp')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .width(44)
               .textAlign(TextAlign.End)
           }
@@ -542,7 +610,7 @@ export struct SettingsPage {
           Row({ space: 12 }) {
             Text('面板浓度')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .width(72)
             Slider({
               value: this.opacityValue(),
@@ -560,7 +628,7 @@ export struct SettingsPage {
               })
             Text(String(this.opacityValue()) + '%')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .width(44)
               .textAlign(TextAlign.End)
           }
@@ -570,10 +638,10 @@ export struct SettingsPage {
             Column({ space: 2 }) {
               Text('减弱悬浮与侧栏动效')
                 .fontSize(13)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
               Text('关闭微浮位移与阴影过渡，适合静谧专注场景')
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_text_tertiary'))
+                .fontColor(ThemeStore.textTertiary(this.textLight))
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
@@ -597,10 +665,10 @@ export struct SettingsPage {
               Text('桌面壁纸与文字自适应')
                 .fontSize(16)
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
               Text(this.wallpaperSummary() + ' · ' + this.contrastHint())
                 .fontSize(11)
-                .fontColor($r('app.color.gnx_text_secondary'))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
@@ -622,7 +690,7 @@ export struct SettingsPage {
                 MacFloat({ radius: 10 }) {
                   Text('恢复默认')
                     .fontSize(12)
-                    .fontColor($r('app.color.gnx_text_secondary'))
+                    .fontColor(ThemeStore.textSecondary(this.textLight))
                     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                     .borderRadius(10)
                     .backgroundColor(ThemeStore.navBg(this.themeId))
@@ -639,7 +707,7 @@ export struct SettingsPage {
             MacFloat({ radius: 10 }) {
               Text('主题渐变')
                 .fontSize(11)
-                .fontColor(this.wallpaperUri === '' ? this.palette().accent : $r('app.color.gnx_text_secondary'))
+                .fontColor(this.wallpaperUri === '' ? this.palette().accent : ThemeStore.textSecondary(this.textLight))
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                 .borderRadius(10)
                 .backgroundColor(this.wallpaperUri === '' ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
@@ -655,7 +723,7 @@ export struct SettingsPage {
               MacFloat({ radius: 10 }) {
                 Text(wp.name)
                   .fontSize(11)
-                  .fontColor(this.wallpaperUri === wp.id ? this.palette().accent : $r('app.color.gnx_text_secondary'))
+                  .fontColor(this.wallpaperUri === wp.id ? this.palette().accent : ThemeStore.textSecondary(this.textLight))
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(10)
                   .backgroundColor(this.wallpaperUri === wp.id ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
@@ -675,7 +743,7 @@ export struct SettingsPage {
           Row({ space: 8 }) {
             Text('文字颜色')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .width(72)
             ForEach(this.contrastModes, (mode: string, idx: number) => {
               MacFloat({ radius: 10 }) {
@@ -683,7 +751,7 @@ export struct SettingsPage {
                   .fontSize(11)
                   .fontWeight(this.textContrastMode === mode ? FontWeight.Medium : FontWeight.Normal)
                   .fontColor(this.textContrastMode === mode
-                    ? this.palette().accent : $r('app.color.gnx_text_secondary'))
+                    ? this.palette().accent : ThemeStore.textSecondary(this.textLight))
                   .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                   .borderRadius(10)
                   .backgroundColor(this.textContrastMode === mode
@@ -706,7 +774,7 @@ export struct SettingsPage {
             Row({ space: 12 }) {
               Text('背景柔化')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
                 .width(72)
               Slider({
                 value: this.wallpaperBlurValue(),
@@ -724,7 +792,7 @@ export struct SettingsPage {
                 })
               Text(String(this.wallpaperBlurValue()) + ' vp')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .width(44)
                 .textAlign(TextAlign.End)
             }
@@ -733,7 +801,7 @@ export struct SettingsPage {
             Row({ space: 12 }) {
               Text('遮罩浓度')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_secondary'))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
                 .width(72)
               Slider({
                 value: this.wallpaperScrimValue(),
@@ -751,7 +819,7 @@ export struct SettingsPage {
                 })
               Text(String(this.wallpaperScrimValue()) + '%')
                 .fontSize(12)
-                .fontColor($r('app.color.gnx_text_primary'))
+                .fontColor(ThemeStore.textPrimary(this.textLight))
                 .width(44)
                 .textAlign(TextAlign.End)
             }
@@ -798,10 +866,10 @@ export struct SettingsPage {
             Text(this.profileName)
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
             Text(this.deviceLabel === '' ? '未设置设备标签' : this.deviceLabel)
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
             Row({ space: 8 }) {
               MacFloat({ radius: 9 }) {
                 Text('更换头像')
@@ -819,7 +887,7 @@ export struct SettingsPage {
                 MacFloat({ radius: 9 }) {
                   Text('恢复字母头像')
                     .fontSize(12)
-                    .fontColor($r('app.color.gnx_text_secondary'))
+                    .fontColor(ThemeStore.textSecondary(this.textLight))
                     .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                     .borderRadius(9)
                     .backgroundColor(ThemeStore.navBg(this.themeId))
@@ -839,13 +907,13 @@ export struct SettingsPage {
           Column({ space: 4 }) {
             Text('显示昵称')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
             TextInput({ placeholder: '例如 Natsuho', text: this.draftName })
               .fontSize(13)
               .height(36)
               .borderRadius(9)
               .backgroundColor(ThemeStore.navBg(this.themeId))
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .onChange((v: string) => {
                 this.draftName = v;
               })
@@ -856,13 +924,13 @@ export struct SettingsPage {
           Column({ space: 4 }) {
             Text('设备标签')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
             TextInput({ placeholder: '例如 Fold S 工作台', text: this.draftDevice })
               .fontSize(13)
               .height(36)
               .borderRadius(9)
               .backgroundColor(ThemeStore.navBg(this.themeId))
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
               .onChange((v: string) => {
                 this.draftDevice = v;
               })
@@ -875,7 +943,7 @@ export struct SettingsPage {
         Row() {
           Text('云端联邦账号同步接口将在后续版本开放')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_tertiary'))
+            .fontColor(ThemeStore.textTertiary(this.textLight))
             .layoutWeight(1)
           MacFloat({ radius: 9 }) {
             Text('保存资料')
@@ -906,13 +974,13 @@ export struct SettingsPage {
         Column({ space: 4 }) {
           Text('后端服务地址 (Base URL)')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           TextInput({ placeholder: DEFAULT_SERVER_URL, text: this.draftUrl })
             .fontSize(13)
             .height(36)
             .borderRadius(9)
             .backgroundColor(ThemeStore.navBg(this.themeId))
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .onChange((v: string) => {
               this.draftUrl = v;
             })
@@ -923,14 +991,14 @@ export struct SettingsPage {
         Column({ space: 4 }) {
           Text('访问令牌 (Bearer Token)')
             .fontSize(11)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
           TextInput({ placeholder: DEFAULT_SERVER_TOKEN, text: this.draftToken })
             .type(InputType.Password)
             .fontSize(13)
             .height(36)
             .borderRadius(9)
             .backgroundColor(ThemeStore.navBg(this.themeId))
-            .fontColor($r('app.color.gnx_text_primary'))
+            .fontColor(ThemeStore.textPrimary(this.textLight))
             .onChange((v: string) => {
               this.draftToken = v;
             })
@@ -965,7 +1033,7 @@ export struct SettingsPage {
           MacFloat({ radius: 9 }) {
             Text('恢复默认')
               .fontSize(12)
-              .fontColor($r('app.color.gnx_text_secondary'))
+              .fontColor(ThemeStore.textSecondary(this.textLight))
               .padding({ left: 10, right: 10, top: 6, bottom: 6 })
               .borderRadius(9)
               .backgroundColor($r('app.color.gnx_glass_surface'))
@@ -979,7 +1047,7 @@ export struct SettingsPage {
         if (this.connResult !== '') {
           Text(this.connResult)
             .fontSize(12)
-            .fontColor(this.connTesting ? $r('app.color.gnx_text_secondary')
+            .fontColor(this.connTesting ? ThemeStore.textSecondary(this.textLight)
               : (this.connOk ? $r('app.color.gnx_success') : $r('app.color.gnx_error')))
             .width('100%')
         }
@@ -990,10 +1058,10 @@ export struct SettingsPage {
           Column({ space: 2 }) {
             Text('系统日历自动同步')
               .fontSize(13)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
             Text('日程写入或回到前台时静默与系统日历保持同步')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -1009,7 +1077,7 @@ export struct SettingsPage {
         Row() {
           Text('外部同步文件夹路径与离线队列')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .layoutWeight(1)
           MacFloat({ radius: 9 }) {
             Text('前往文件库设置 ›')
@@ -1040,10 +1108,10 @@ export struct SettingsPage {
           Column({ space: 2 }) {
             Text('启用消息与日程提醒')
               .fontSize(13)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
             Text('统一控制应用内待办、日程临近与跨设备新消息提醒')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -1060,10 +1128,10 @@ export struct SettingsPage {
           Column({ space: 2 }) {
             Text('Agent 提案待审批提醒')
               .fontSize(13)
-              .fontColor($r('app.color.gnx_text_primary'))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
             Text('当前待审批提案：' + String(this.pendingProposalCount()) + ' 条')
               .fontSize(11)
-              .fontColor($r('app.color.gnx_text_tertiary'))
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -1079,7 +1147,7 @@ export struct SettingsPage {
         Column({ space: 6 }) {
           Text('日程提前提醒时间')
             .fontSize(12)
-            .fontColor($r('app.color.gnx_text_secondary'))
+            .fontColor(ThemeStore.textSecondary(this.textLight))
             .width('100%')
           Row({ space: 8 }) {
             ForEach(this.leadOptions, (mins: number) => {
@@ -1088,7 +1156,7 @@ export struct SettingsPage {
                   .fontSize(11)
                   .fontWeight(this.notifyLeadRaw === String(mins) ? FontWeight.Medium : FontWeight.Normal)
                   .fontColor(this.notifyLeadRaw === String(mins)
-                    ? this.palette().accent : $r('app.color.gnx_text_secondary'))
+                    ? this.palette().accent : ThemeStore.textSecondary(this.textLight))
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(10)
                   .backgroundColor(this.notifyLeadRaw === String(mins)
@@ -1120,7 +1188,7 @@ export struct SettingsPage {
         Text('设置')
           .fontSize(22)
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.gnx_text_primary'))
+          .fontColor(ThemeStore.textPrimary(this.textLight))
           .width('100%')
           .padding({ left: 8, bottom: 8 })
 
@@ -1133,7 +1201,7 @@ export struct SettingsPage {
             activeBgColor: this.palette().navActiveBg,
             reduceMotion: this.reduceMotion === '1',
             onSelect: (): void => {
-              this.activeCategory = id;
+              this.selectCategory(id);
             }
           })
         }, (id: string) => id)
@@ -1162,8 +1230,8 @@ export struct SettingsPage {
         .height('100%')
         .color($r('app.color.gnx_separator'))
 
-      // 右侧独立滚动详情区
-      Scroll() {
+      // 右侧独立滚动详情区（切回保留各自滚动位置）
+      Scroll(this.detailScroller) {
         Column() {
           if (this.activeCategory === 'appearance') {
             this.appearanceSection()
@@ -1179,6 +1247,12 @@ export struct SettingsPage {
         .constraintSize({ maxWidth: 740 })
         .padding({ left: 24, right: 28, top: 24, bottom: 32 })
         .alignItems(HorizontalAlign.Start)
+        .onAreaChange(() => {
+          if (this.needsScrollRestore) {
+            this.needsScrollRestore = false;
+            this.detailScroller.scrollTo({ xOffset: 0, yOffset: this.pendingScrollY });
+          }
+        })
       }
       .layoutWeight(1)
       .height('100%')
