@@ -446,17 +446,18 @@ public struct MenuBarQuickView: View {
     }
 
     private func statPill(title: String, count: Int, color: Color) -> some View {
-        VStack(spacing: 2) {
-            Text("\(count)")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundColor(color)
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundColor(.secondary)
+        MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
+            VStack(spacing: 2) {
+                Text("\(count)")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(color)
+                Text(title)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(color.opacity(0.1))
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(color.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

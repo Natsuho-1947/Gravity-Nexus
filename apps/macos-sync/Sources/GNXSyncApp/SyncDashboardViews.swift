@@ -141,11 +141,10 @@ public struct FilesStatusSectionView: View {
                 model.currentWorkspaceDir = WorkspaceBrowser.parentDir(of: model.currentWorkspaceDir)
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 24, height: 24)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .frame(width: 14, height: 14)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(GNXQuickPillButtonStyle.icon(palette: palette, reduceMotion: model.theme.reduceMotion))
             .disabled(model.currentWorkspaceDir.isEmpty)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -164,8 +163,16 @@ public struct FilesStatusSectionView: View {
                             Text(seg.label)
                                 .font(.system(size: 13, weight: idx == crumbs.count - 1 ? .semibold : .regular))
                                 .foregroundColor(idx == crumbs.count - 1 ? .primary : .secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(
+                            GNXCardButtonStyle(
+                                radius: 6,
+                                reduceMotion: model.theme.reduceMotion,
+                                hoverTint: Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
+                            )
+                        )
                     }
                 }
             }
@@ -182,30 +189,44 @@ public struct FilesStatusSectionView: View {
             .padding(2)
             .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
 
-            Menu {
-                Button("新建文件夹", systemImage: "folder.badge.plus") {
-                    newFolderName = ""
-                    showNewFolderPrompt = true
-                }
-                Button("导入文件到本地目录…", systemImage: "doc.badge.plus") {
-                    Task { await model.importFilesIntoWorkspace(immediatelySync: false) }
-                }
-                Button("上传新文件并立即同步…", systemImage: "arrow.up.doc") {
-                    Task { await model.importFilesIntoWorkspace(immediatelySync: true) }
-                }
-                if let clip = model.copiedWorkspaceFile {
-                    Divider()
-                    Button("粘贴「\(clip.name)」", systemImage: "doc.on.clipboard") {
-                        Task { await model.pasteCopiedWorkspaceFile() }
+            MacFloatRow(radius: 7, reduceMotion: model.theme.reduceMotion) {
+                Menu {
+                    Button("新建文件夹", systemImage: "folder.badge.plus") {
+                        newFolderName = ""
+                        showNewFolderPrompt = true
                     }
+                    Button("导入文件到本地目录…", systemImage: "doc.badge.plus") {
+                        Task { await model.importFilesIntoWorkspace(immediatelySync: false) }
+                    }
+                    Button("上传新文件并立即同步…", systemImage: "arrow.up.doc") {
+                        Task { await model.importFilesIntoWorkspace(immediatelySync: true) }
+                    }
+                    if let clip = model.copiedWorkspaceFile {
+                        Divider()
+                        Button("粘贴「\(clip.name)」", systemImage: "doc.on.clipboard") {
+                            Task { await model.pasteCopiedWorkspaceFile() }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .frame(width: 26, height: 24)
+                        .background(
+                            Color.primary.opacity(palette.isDark ? 0.11 : 0.06),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color(gnxHex: palette.glassBorderHex), lineWidth: 0.75)
+                        )
                 }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 26, height: 24)
+                .disabled(model.config.rootDir.isEmpty)
+                .opacity(model.config.rootDir.isEmpty ? 0.45 : 1.0)
             }
-            .menuStyle(.borderlessButton)
-            .frame(width: 26, height: 24)
-            .disabled(model.config.rootDir.isEmpty)
 
             Button {
                 Task { await model.syncNow() }
@@ -218,21 +239,31 @@ public struct FilesStatusSectionView: View {
                         .font(.system(size: 12, weight: .medium))
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .tint(accent)
+            .buttonStyle(
+                GNXQuickPillButtonStyle.primary(
+                    accent: accent,
+                    onAccent: Color(gnxHex: palette.onAccentHex),
+                    reduceMotion: model.theme.reduceMotion,
+                    compact: true
+                )
+            )
             .disabled(model.isSyncing)
 
             Button {
                 showSettingsDrawer.toggle()
             } label: {
                 Image(systemName: showSettingsDrawer ? "gearshape.fill" : "gearshape")
-                    .font(.system(size: 12))
-                    .foregroundColor(showSettingsDrawer ? accent : .secondary)
-                    .frame(width: 24, height: 24)
+                    .font(.system(size: 11.5))
+                    .frame(width: 14, height: 14)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(
+                GNXQuickPillButtonStyle.icon(
+                    palette: palette,
+                    active: showSettingsDrawer,
+                    accent: accent,
+                    reduceMotion: model.theme.reduceMotion
+                )
+            )
             .help("文件库设置")
         }
 
@@ -259,7 +290,13 @@ public struct FilesStatusSectionView: View {
                 .frame(width: 22, height: 20)
                 .background(active ? Color(gnxHex: palette.navActiveBgHex) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            GNXCardButtonStyle(
+                radius: 5,
+                reduceMotion: model.theme.reduceMotion,
+                hoverTint: active ? .clear : Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
+            )
+        )
     }
 
     @ViewBuilder
@@ -281,15 +318,25 @@ public struct FilesStatusSectionView: View {
                 newFolderName = ""
                 Task { await model.createWorkspaceFolder(named: name) }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .tint(accent)
+            .buttonStyle(
+                GNXQuickPillButtonStyle.primary(
+                    accent: accent,
+                    onAccent: Color(gnxHex: palette.onAccentHex),
+                    reduceMotion: model.theme.reduceMotion,
+                    compact: true
+                )
+            )
             Button("取消") {
                 showNewFolderPrompt = false
                 newFolderName = ""
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(
+                GNXQuickPillButtonStyle.secondary(
+                    palette: palette,
+                    reduceMotion: model.theme.reduceMotion,
+                    compact: true
+                )
+            )
         }
         .padding(8)
         .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
@@ -316,14 +363,24 @@ public struct FilesStatusSectionView: View {
                 Button("选择目录…") {
                     model.pickSyncDirectory()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(
+                    GNXQuickPillButtonStyle.secondary(
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion,
+                        compact: true
+                    )
+                )
                 if !model.config.rootDir.isEmpty {
                     Button("在 Finder 中打开") {
                         model.openFolderInFinder(relPath: model.currentWorkspaceDir)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion,
+                            compact: true
+                        )
+                    )
                 }
             }
             HStack(spacing: 12) {
@@ -340,14 +397,24 @@ public struct FilesStatusSectionView: View {
                 Button("立即扫描") {
                     Task { await model.refreshLocalScan() }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(
+                    GNXQuickPillButtonStyle.secondary(
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion,
+                        compact: true
+                    )
+                )
 
                 Button("重置断点会话") {
                     model.resetCredentialsAndSessions()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(
+                    GNXQuickPillButtonStyle.secondary(
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion,
+                        compact: true
+                    )
+                )
             }
         }
         .padding(10)
@@ -399,8 +466,15 @@ public struct FilesStatusSectionView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
+                            .padding(2)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(
+                        GNXCardButtonStyle(
+                            radius: 6,
+                            reduceMotion: model.theme.reduceMotion,
+                            hoverTint: Color.primary.opacity(0.08)
+                        )
+                    )
                 }
             }
             .padding(.horizontal, 8)
@@ -439,20 +513,35 @@ public struct FilesStatusSectionView: View {
                     Button("保留本地") {
                         Task { await model.resolveConflict(id: conflict.id, action: .keepLocal) }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion,
+                            compact: true
+                        )
+                    )
                     Button("采用远端") {
                         Task { await model.resolveConflict(id: conflict.id, action: .takeRemote) }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion,
+                            compact: true
+                        )
+                    )
                     if conflict.kind == .dualEdit {
                         Button("保留副本") {
                             Task { await model.resolveConflict(id: conflict.id, action: .saveCopy) }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.mini)
-                        .tint(accent)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.primary(
+                                accent: accent,
+                                onAccent: Color(gnxHex: palette.onAccentHex),
+                                reduceMotion: model.theme.reduceMotion,
+                                compact: true
+                            )
+                        )
                     }
                 }
             }
@@ -508,45 +597,47 @@ public struct FilesStatusSectionView: View {
         let iconColor = WorkspaceIconHelper.color(for: node.kind, accent: accent)
         let badgeColor = WorkspaceIconHelper.statusColor(node.syncStatus, accent: accent)
 
-        VStack(spacing: 7) {
-            HStack {
-                Spacer(minLength: 0)
-                statusBadgeView(node: node, accent: accent, badgeColor: badgeColor)
+        MacFloatRow(radius: 10, reduceMotion: model.theme.reduceMotion) {
+            VStack(spacing: 7) {
+                HStack {
+                    Spacer(minLength: 0)
+                    statusBadgeView(node: node, accent: accent, badgeColor: badgeColor)
+                }
+
+                Image(systemName: WorkspaceIconHelper.symbol(for: node.kind))
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundColor(iconColor)
+                    .frame(height: 36)
+
+                Text(node.name)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(height: 28, alignment: .top)
             }
-
-            Image(systemName: WorkspaceIconHelper.symbol(for: node.kind))
-                .font(.system(size: 32, weight: .medium))
-                .foregroundColor(iconColor)
-                .frame(height: 36)
-
-            Text(node.name)
-                .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .frame(height: 28, alignment: .top)
-        }
-        .padding(9)
-        .frame(maxWidth: .infinity)
-        .background(
-            selected ? Color(gnxHex: palette.navActiveBgHex) : Color(gnxHex: palette.navActiveBgHex).opacity(0.32),
-            in: tileShape
-        )
-        .overlay(
-            tileShape.stroke(
-                selected ? accent : Color.clear,
-                lineWidth: selected ? 1.5 : 0
+            .padding(9)
+            .frame(maxWidth: .infinity)
+            .background(
+                selected ? Color(gnxHex: palette.navActiveBgHex) : Color(gnxHex: palette.navActiveBgHex).opacity(0.32),
+                in: tileShape
             )
-        )
-        .contentShape(tileShape)
-        .onTapGesture(count: 2) {
-            selectedKey = node.key
-            Task { await model.openWorkspaceNode(node) }
-        }
-        .onTapGesture(count: 1) {
-            selectedKey = node.key
-        }
-        .contextMenu {
-            nodeContextMenu(node: node)
+            .overlay(
+                tileShape.strokeBorder(
+                    selected ? accent : Color.clear,
+                    lineWidth: selected ? 1.5 : 0
+                )
+            )
+            .contentShape(tileShape)
+            .onTapGesture(count: 2) {
+                selectedKey = node.key
+                Task { await model.openWorkspaceNode(node) }
+            }
+            .onTapGesture(count: 1) {
+                selectedKey = node.key
+            }
+            .contextMenu {
+                nodeContextMenu(node: node)
+            }
         }
     }
 
@@ -557,51 +648,53 @@ public struct FilesStatusSectionView: View {
         let iconColor = WorkspaceIconHelper.color(for: node.kind, accent: accent)
         let badgeColor = WorkspaceIconHelper.statusColor(node.syncStatus, accent: accent)
 
-        HStack(spacing: 10) {
-            Image(systemName: WorkspaceIconHelper.symbol(for: node.kind))
-                .font(.system(size: 15))
-                .foregroundColor(iconColor)
-                .frame(width: 20)
+        MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
+            HStack(spacing: 10) {
+                Image(systemName: WorkspaceIconHelper.symbol(for: node.kind))
+                    .font(.system(size: 15))
+                    .foregroundColor(iconColor)
+                    .frame(width: 20)
 
-            Text(node.name)
-                .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                .lineLimit(1)
+                Text(node.name)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 8)
 
-            statusBadgeView(node: node, accent: accent, badgeColor: badgeColor)
+                statusBadgeView(node: node, accent: accent, badgeColor: badgeColor)
 
-            Text(node.isFolder ? (node.childCount == 0 ? "空" : "\(node.childCount) 项") : formatBytes(node.size))
-                .font(.system(size: 11))
-                .foregroundColor(.secondary)
-                .frame(width: 68, alignment: .trailing)
-
-            if !node.updatedAt.isEmpty {
-                Text(String(node.updatedAt.prefix(10)))
-                    .font(.system(size: 10, design: .monospaced))
+                Text(node.isFolder ? (node.childCount == 0 ? "空" : "\(node.childCount) 项") : formatBytes(node.size))
+                    .font(.system(size: 11))
                     .foregroundColor(.secondary)
-                    .frame(width: 74, alignment: .trailing)
+                    .frame(width: 68, alignment: .trailing)
+
+                if !node.updatedAt.isEmpty {
+                    Text(String(node.updatedAt.prefix(10)))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .frame(width: 74, alignment: .trailing)
+                }
             }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            selected ? Color(gnxHex: palette.navActiveBgHex) : Color(gnxHex: palette.navActiveBgHex).opacity(0.32),
-            in: rowShape
-        )
-        .overlay(
-            rowShape.stroke(selected ? accent : Color.clear, lineWidth: selected ? 1.2 : 0)
-        )
-        .contentShape(rowShape)
-        .onTapGesture(count: 2) {
-            selectedKey = node.key
-            Task { await model.openWorkspaceNode(node) }
-        }
-        .onTapGesture(count: 1) {
-            selectedKey = node.key
-        }
-        .contextMenu {
-            nodeContextMenu(node: node)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                selected ? Color(gnxHex: palette.navActiveBgHex) : Color(gnxHex: palette.navActiveBgHex).opacity(0.32),
+                in: rowShape
+            )
+            .overlay(
+                rowShape.strokeBorder(selected ? accent : Color.clear, lineWidth: selected ? 1.2 : 0)
+            )
+            .contentShape(rowShape)
+            .onTapGesture(count: 2) {
+                selectedKey = node.key
+                Task { await model.openWorkspaceNode(node) }
+            }
+            .onTapGesture(count: 1) {
+                selectedKey = node.key
+            }
+            .contextMenu {
+                nodeContextMenu(node: node)
+            }
         }
     }
 
@@ -732,8 +825,13 @@ public struct FilesStatusSectionView: View {
                     model.versionTarget = nil
                     model.versionItems = []
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(
+                    GNXQuickPillButtonStyle.secondary(
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion,
+                        compact: true
+                    )
+                )
             }
 
             if model.versionLoading {
@@ -745,26 +843,33 @@ public struct FilesStatusSectionView: View {
                     .foregroundColor(.secondary)
             } else {
                 ForEach(model.versionItems) { ver in
-                    HStack(spacing: 10) {
-                        Text("v\(ver.rev)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundColor(accent)
-                        Text(formatBytes(ver.size))
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                        Text(ver.updatedAt)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Button("下载此版本") {
-                            Task { await model.downloadHistoricalVersion(node: node, version: ver) }
+                    MacFloatRow(radius: 7, reduceMotion: model.theme.reduceMotion) {
+                        HStack(spacing: 10) {
+                            Text("v\(ver.rev)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(accent)
+                            Text(formatBytes(ver.size))
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Text(ver.updatedAt)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Button("下载此版本") {
+                                Task { await model.downloadHistoricalVersion(node: node, version: ver) }
+                            }
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.secondary(
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion,
+                                    compact: true
+                                )
+                            )
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
                 }
             }
         }
@@ -903,8 +1008,13 @@ public struct DirectoryConnectionSectionView: View {
                     Button("选择目录…") {
                         model.pickSyncDirectory()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.primary(
+                            accent: accent,
+                            onAccent: Color(gnxHex: palette.onAccentHex),
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
                 }
 
                 Toggle("启用文件夹自动同步", isOn: Binding(
@@ -958,7 +1068,13 @@ public struct DirectoryConnectionSectionView: View {
                         Button(showToken ? "隐藏" : "显示") {
                             showToken.toggle()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion,
+                                compact: true
+                            )
+                        )
                     }
                 }
 
@@ -972,18 +1088,33 @@ public struct DirectoryConnectionSectionView: View {
                             intervalSec: intervalSec
                         )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.primary(
+                            accent: accent,
+                            onAccent: Color(gnxHex: palette.onAccentHex),
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
 
                     Button("测试连通性") {
                         Task { await model.testServerConnection(url: draftURL, token: draftToken) }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
 
                     Button("复制局域网配置") {
                         model.copyLanPairingSummary()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
 
                     if !model.connectionStatus.isEmpty {
                         Text(model.connectionStatus)
@@ -1008,22 +1139,37 @@ public struct DirectoryConnectionSectionView: View {
                             Button("启动本机服务") {
                                 Task { await model.startLocalBackend() }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(accent)
-                            .controlSize(.small)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.primary(
+                                    accent: accent,
+                                    onAccent: Color(gnxHex: palette.onAccentHex),
+                                    reduceMotion: model.theme.reduceMotion,
+                                    compact: true
+                                )
+                            )
                         } else {
                             if model.canStopOrRestartBackend {
                                 Button("重启服务") {
                                     Task { await model.restartLocalBackend() }
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .buttonStyle(
+                                    GNXQuickPillButtonStyle.secondary(
+                                        palette: palette,
+                                        reduceMotion: model.theme.reduceMotion,
+                                        compact: true
+                                    )
+                                )
 
                                 Button("停止服务") {
                                     model.stopLocalBackend()
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .buttonStyle(
+                                    GNXQuickPillButtonStyle.secondary(
+                                        palette: palette,
+                                        reduceMotion: model.theme.reduceMotion,
+                                        compact: true
+                                    )
+                                )
                             }
                         }
 
@@ -1091,9 +1237,14 @@ public struct DirectoryConnectionSectionView: View {
                             Button("生成 32 位强口令") {
                                 Task { await model.generateStrongTokenAndApply() }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.orange)
-                            .controlSize(.small)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.primary(
+                                    accent: .orange,
+                                    onAccent: .white,
+                                    reduceMotion: model.theme.reduceMotion,
+                                    compact: true
+                                )
+                            )
                         }
                         .padding(8)
                         .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
@@ -1106,8 +1257,13 @@ public struct DirectoryConnectionSectionView: View {
                             Button("轮换 32 位新口令") {
                                 Task { await model.generateStrongTokenAndApply() }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.secondary(
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion,
+                                    compact: true
+                                )
+                            )
                         }
                     }
 
@@ -1176,7 +1332,12 @@ public struct DirectoryConnectionSectionView: View {
                                     await model.issueAcmeCertificate()
                                 }
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.secondary(
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion
+                                )
+                            )
                             .disabled(model.publicBusy)
                         }
 
@@ -1196,7 +1357,12 @@ public struct DirectoryConnectionSectionView: View {
                             Button("选择证书…") {
                                 pickPemFile(title: "选择 HTTPS 公钥证书 (.pem / .crt)") { customCertPath = $0 }
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.secondary(
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion
+                                )
+                            )
                         }
                         HStack {
                             TextField("私钥路径 (.key)", text: $customKeyPath)
@@ -1204,7 +1370,12 @@ public struct DirectoryConnectionSectionView: View {
                             Button("选择私钥…") {
                                 pickPemFile(title: "选择 HTTPS 私钥文件 (.key / .pem)") { customKeyPath = $0 }
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.secondary(
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion
+                                )
+                            )
                         }
                     }
 
@@ -1245,7 +1416,12 @@ public struct DirectoryConnectionSectionView: View {
                                     await model.runDdnsNow()
                                 }
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.secondary(
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion
+                                )
+                            )
                             .disabled(model.publicBusy)
                         }
                         if let ddnsStatus = model.networkRuntime?.config.publicAccess.ddns.lastStatus, !ddnsStatus.isEmpty {
@@ -1259,14 +1435,24 @@ public struct DirectoryConnectionSectionView: View {
                         Button("保存并启用公网") {
                             Task { await model.saveAndApplyNetworkConfig(buildNetworkConfigDraft()) }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.primary(
+                                accent: accent,
+                                onAccent: Color(gnxHex: palette.onAccentHex),
+                                reduceMotion: model.theme.reduceMotion
+                            )
+                        )
                         .disabled(model.publicBusy)
 
                         Button("检测公网 HTTPS 连通性") {
                             Task { await model.probePublicEndpoint() }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion
+                            )
+                        )
                         .disabled(model.publicBusy)
 
                         Button("外网地址填入客户端") {
@@ -1275,13 +1461,23 @@ public struct DirectoryConnectionSectionView: View {
                                 draftURL = model.config.serverURL
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion
+                            )
+                        )
                         .disabled(model.publicBusy || publicDomain.trimmingCharacters(in: .whitespaces).isEmpty)
 
                         Button("复制公网配置") {
                             model.copyPublicPairingSummary()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion
+                            )
+                        )
                         .disabled(publicDomain.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
@@ -1417,19 +1613,35 @@ public struct ExtensionsSyncSectionView: View {
                     Button("推送本机剪贴板") {
                         Task { await model.pushCurrentPasteboardNow() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.primary(
+                            accent: accent,
+                            onAccent: Color(gnxHex: palette.onAccentHex),
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
 
                     Button("拉取云端") {
                         Task { await model.syncClipboardNow(pushCurrent: false) }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
 
                     if !model.clipboardHistory.isEmpty {
                         Button("清空云端") {
                             Task { await model.clearRemoteClipboard() }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion,
+                                tint: .red
+                            )
+                        )
                     }
 
                     Spacer()
@@ -1450,25 +1662,32 @@ public struct ExtensionsSyncSectionView: View {
                     VStack(spacing: 6) {
                         ForEach(model.clipboardHistory.prefix(6)) { entry in
                             let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.text)
-                                        .font(.system(size: 12))
-                                        .lineLimit(2)
-                                    Text("来自 \(entry.sourceDevice)（\(entry.sourcePlatform)）")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.secondary)
+                            MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.text)
+                                            .font(.system(size: 12))
+                                            .lineLimit(2)
+                                        Text("来自 \(entry.sourceDevice)（\(entry.sourcePlatform)）")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer(minLength: 6)
+                                    Button("复制") {
+                                        model.copyHistoryItemToPasteboard(entry)
+                                    }
+                                    .buttonStyle(
+                                        GNXQuickPillButtonStyle.secondary(
+                                            palette: palette,
+                                            reduceMotion: model.theme.reduceMotion,
+                                            compact: true
+                                        )
+                                    )
                                 }
-                                Spacer(minLength: 6)
-                                Button("复制") {
-                                    model.copyHistoryItemToPasteboard(entry)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.55), in: rowShape)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.55), in: rowShape)
                         }
                     }
                 }
@@ -1553,13 +1772,23 @@ public struct AccountAppearanceSectionView: View {
                             intervalSec: model.config.autoSyncIntervalSec
                         )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.primary(
+                            accent: accent,
+                            onAccent: Color(gnxHex: palette.onAccentHex),
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
 
                     Button("重置令牌与上传会话") {
                         model.resetCredentialsAndSessions()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
                 }
             }
 
@@ -1696,15 +1925,25 @@ public struct AccountAppearanceSectionView: View {
                     Button("选择本地图片…") {
                         model.pickCustomWallpaper()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion,
+                            compact: true
+                        )
+                    )
 
                     if !model.theme.wallpaperUri.isEmpty {
                         Button("恢复主题底色") {
                             model.selectWallpaper("")
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion,
+                                compact: true
+                            )
+                        )
                     }
                 }
 

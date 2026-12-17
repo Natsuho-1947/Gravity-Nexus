@@ -263,7 +263,7 @@ public struct GNXGlassCard<Content: View>: View {
         palette: GNXPalette,
         theme: ThemeConfig,
         paddingAmount: CGFloat = 16,
-        interactive: Bool = false,
+        interactive: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.palette = palette
@@ -342,6 +342,12 @@ public struct GNXGlassCard<Content: View>: View {
                     .overlay(
                         shape.stroke(Color.white.opacity(darkSurface ? 0.24 : 0.78), lineWidth: 1.0)
                     )
+                    .shadow(
+                        color: Color.black.opacity(interactive && hovered ? (darkSurface ? 0.30 : 0.10) : (darkSurface ? 0.18 : 0.04)),
+                        radius: interactive && hovered ? 16 : 9,
+                        x: 0,
+                        y: interactive && hovered ? 6 : 3
+                    )
             }
         } else {
             // 磨砂模式：纯 SwiftUI regularMaterial 亚克力扩散，完整服从 ScrollView .clipped() 不遮挡标题
@@ -415,20 +421,23 @@ public struct GNXSidebarContainer<Content: View>: View {
     }
 }
 
-/// 固定热区的可点击样式：保证整块区域（含透明/Spacer 部分）首击必中，悬停不位移热区
+/// 固定热区的可点击样式：保证整块区域（含透明/Spacer 部分）首击必中，悬停仅做位移与阴影，不插值背景色
 public struct GNXCardButtonStyle: ButtonStyle {
     public let radius: CGFloat
     public let reduceMotion: Bool
     public var hoverTint: Color
+    public var lift: CGFloat
 
     public init(
         radius: CGFloat = 10,
         reduceMotion: Bool = false,
-        hoverTint: Color = Color.primary.opacity(0.05)
+        hoverTint: Color = Color.primary.opacity(0.05),
+        lift: CGFloat = -1.0
     ) {
         self.radius = radius
         self.reduceMotion = reduceMotion
         self.hoverTint = hoverTint
+        self.lift = lift
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -436,7 +445,8 @@ public struct GNXCardButtonStyle: ButtonStyle {
             configuration: configuration,
             radius: radius,
             reduceMotion: reduceMotion,
-            hoverTint: hoverTint
+            hoverTint: hoverTint,
+            lift: lift
         )
     }
 
@@ -445,19 +455,32 @@ public struct GNXCardButtonStyle: ButtonStyle {
         let radius: CGFloat
         let reduceMotion: Bool
         let hoverTint: Color
+        let lift: CGFloat
+        @Environment(\.isEnabled) private var isEnabled
         @State private var hovered = false
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            let activeHover = isEnabled && hovered && !configuration.isPressed
             configuration.label
                 .background(
                     shape
-                        .fill(hovered && !configuration.isPressed ? hoverTint : Color.clear)
+                        .fill(activeHover ? hoverTint : Color.clear)
                         .allowsHitTesting(false)
+                        .transaction { $0.animation = nil }
                 )
                 .contentShape(shape)
-                .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
+                .opacity(isEnabled ? 1.0 : 0.45)
+                .offset(y: (!reduceMotion && isEnabled) ? (configuration.isPressed ? 0.5 : (hovered ? lift : 0)) : 0)
+                .shadow(
+                    color: Color.black.opacity(activeHover && !reduceMotion ? 0.12 : 0),
+                    radius: 7,
+                    x: 0,
+                    y: 2
+                )
+                .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.98 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
                 .onHover { hovered = $0 }
         }
     }
@@ -467,21 +490,92 @@ public struct GNXQuickPillButtonStyle: ButtonStyle {
     public let fillColor: Color
     public let foregroundColor: Color
     public let borderColor: Color
+    public let horizontalPadding: CGFloat
+    public let verticalPadding: CGFloat
     public let radius: CGFloat
+    public let font: Font?
     public let reduceMotion: Bool
 
     public init(
         fillColor: Color = Color.primary.opacity(0.08),
         foregroundColor: Color = .primary,
         borderColor: Color = .clear,
+        horizontalPadding: CGFloat = 9,
+        verticalPadding: CGFloat = 4,
         radius: CGFloat = 7,
+        font: Font? = nil,
         reduceMotion: Bool = false
     ) {
         self.fillColor = fillColor
         self.foregroundColor = foregroundColor
         self.borderColor = borderColor
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
         self.radius = radius
+        self.font = font
         self.reduceMotion = reduceMotion
+    }
+
+    public static func primary(
+        accent: Color,
+        onAccent: Color = .white,
+        reduceMotion: Bool = false,
+        compact: Bool = false
+    ) -> GNXQuickPillButtonStyle {
+        GNXQuickPillButtonStyle(
+            fillColor: accent,
+            foregroundColor: onAccent,
+            borderColor: Color.white.opacity(0.18),
+            horizontalPadding: compact ? 9 : 12,
+            verticalPadding: compact ? 4 : 5.5,
+            radius: compact ? 7 : 8,
+            font: .system(size: compact ? 11.5 : 12.5, weight: .medium),
+            reduceMotion: reduceMotion
+        )
+    }
+
+    public static func secondary(
+        palette: GNXPalette,
+        reduceMotion: Bool = false,
+        compact: Bool = false,
+        tint: Color? = nil
+    ) -> GNXQuickPillButtonStyle {
+        let darkSurface = palette.isDark
+        let fill = tint?.opacity(darkSurface ? 0.18 : 0.11)
+            ?? Color.primary.opacity(darkSurface ? 0.12 : 0.065)
+        let border = tint?.opacity(0.35) ?? Color(gnxHex: palette.glassBorderHex)
+        return GNXQuickPillButtonStyle(
+            fillColor: fill,
+            foregroundColor: tint ?? .primary,
+            borderColor: border,
+            horizontalPadding: compact ? 9 : 11,
+            verticalPadding: compact ? 4 : 5.5,
+            radius: compact ? 7 : 8,
+            font: .system(size: compact ? 11.5 : 12.5, weight: .medium),
+            reduceMotion: reduceMotion
+        )
+    }
+
+    public static func icon(
+        palette: GNXPalette,
+        active: Bool = false,
+        accent: Color = .accentColor,
+        reduceMotion: Bool = false
+    ) -> GNXQuickPillButtonStyle {
+        GNXQuickPillButtonStyle(
+            fillColor: active
+                ? Color(gnxHex: palette.navActiveBgHex)
+                : Color.primary.opacity(palette.isDark ? 0.11 : 0.06),
+            foregroundColor: active ? accent : .secondary,
+            borderColor: active
+                ? accent.opacity(0.4)
+                : Color(gnxHex: palette.glassBorderHex),
+            horizontalPadding: 6,
+            verticalPadding: 5,
+            radius: 7,
+            font: nil,
+            reduceMotion: reduceMotion
+        )
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -490,7 +584,10 @@ public struct GNXQuickPillButtonStyle: ButtonStyle {
             fillColor: fillColor,
             foregroundColor: foregroundColor,
             borderColor: borderColor,
+            horizontalPadding: horizontalPadding,
+            verticalPadding: verticalPadding,
             radius: radius,
+            font: font,
             reduceMotion: reduceMotion
         )
     }
@@ -500,27 +597,39 @@ public struct GNXQuickPillButtonStyle: ButtonStyle {
         let fillColor: Color
         let foregroundColor: Color
         let borderColor: Color
+        let horizontalPadding: CGFloat
+        let verticalPadding: CGFloat
         let radius: CGFloat
+        let font: Font?
         let reduceMotion: Bool
+        @Environment(\.isEnabled) private var isEnabled
         @State private var hovered = false
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            configuration.label
+            let activeHover = isEnabled && hovered && !configuration.isPressed
+            Group {
+                if let font {
+                    configuration.label.font(font)
+                } else {
+                    configuration.label
+                }
+            }
                 .foregroundColor(foregroundColor)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, verticalPadding)
                 .background(fillColor, in: shape)
-                .overlay(shape.stroke(borderColor, lineWidth: 0.7))
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 0.75))
                 .contentShape(shape)
-                .offset(y: reduceMotion ? 0 : (configuration.isPressed ? 0.5 : (hovered ? -1 : 0)))
+                .opacity(isEnabled ? 1.0 : 0.45)
+                .offset(y: (!reduceMotion && isEnabled) ? (configuration.isPressed ? 0.5 : (hovered ? -1 : 0)) : 0)
                 .shadow(
-                    color: Color.black.opacity(hovered && !configuration.isPressed && !reduceMotion ? 0.14 : 0),
+                    color: Color.black.opacity(activeHover && !reduceMotion ? 0.14 : 0),
                     radius: 6,
                     x: 0,
                     y: 2
                 )
-                .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.97 : 1.0)
+                .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
                 .onHover { hovered = $0 }
@@ -531,12 +640,19 @@ public struct GNXQuickPillButtonStyle: ButtonStyle {
 public struct MacFloatRow<Content: View>: View {
     public let radius: CGFloat
     public let reduceMotion: Bool
+    public let lift: CGFloat
     @ViewBuilder public let content: () -> Content
     @State private var hovered = false
 
-    public init(radius: CGFloat = 10, reduceMotion: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+    public init(
+        radius: CGFloat = 10,
+        reduceMotion: Bool = false,
+        lift: CGFloat = -1.0,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
         self.radius = radius
         self.reduceMotion = reduceMotion
+        self.lift = lift
         self.content = content
     }
 
@@ -545,7 +661,8 @@ public struct MacFloatRow<Content: View>: View {
         content()
             .clipShape(shape)
             .contentShape(shape)
-            .shadow(color: Color.black.opacity(hovered ? 0.08 : 0), radius: hovered ? 6 : 0, x: 0, y: 2)
+            .offset(y: (hovered && !reduceMotion) ? lift : 0)
+            .shadow(color: Color.black.opacity(hovered && !reduceMotion ? 0.12 : 0), radius: hovered ? 8 : 0, x: 0, y: 2)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
             .onHover { hovered = $0 }
     }
