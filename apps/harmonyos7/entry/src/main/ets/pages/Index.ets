@@ -20,7 +20,12 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
+import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { ClipboardNotifier, ClipboardToastPayload, KEY_CLIPBOARD_TOAST_JSON } from '../model/ClipboardNotifier';
+import { ClipboardSseManager } from '../net/ClipboardSseClient';
+import { FolderSyncEngine } from '../model/FolderSync';
 import {
+  DEFAULT_GLASS_STYLE,
   DEFAULT_PROFILE_AVATAR,
   DEFAULT_PROFILE_DEVICE_LABEL,
   DEFAULT_PROFILE_NAME,
@@ -31,6 +36,7 @@ import {
   DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_SCRIM,
   DEFAULT_WALLPAPER_URI,
+  KEY_GLASS_STYLE,
   KEY_PROFILE_AVATAR,
   KEY_PROFILE_DEVICE_LABEL,
   KEY_PROFILE_NAME,
@@ -189,6 +195,7 @@ struct Index {
   @State searchProjects: Project[] = [];
   @State searchContacts: Contact[] = [];
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_SCRIM) private wallpaperScrim: string = DEFAULT_WALLPAPER_SCRIM;
   @StorageLink(KEY_WALLPAPER_BLUR) private wallpaperBlur: string = DEFAULT_WALLPAPER_BLUR;
@@ -202,9 +209,128 @@ struct Index {
   // 落盘后广播；侧边栏搜索源（searchProjects）按最新数据重载，解决冷启动异步
   // 同步/迁移完成后搜索仍显示旧数据的问题
   @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+  @StorageLink('gnx_pending_tab_tick') @Watch('onPendingTabTick') private pendingTabTick: number = 0;
+  @StorageLink(KEY_CLIPBOARD_TOAST_JSON) @Watch('onClipToastJson') private clipToastJson: string = '';
+  @State private clipToast: ClipboardToastPayload | null = null;
+  private clipToastTimer: number = -1;
+  private clipToastActionTimer: number = -1;
+  private clipToastActionPending: boolean = false;
+  private syncPollTimer: number = -1;
+  private syncPollTicks: number = 0;
+
+  private onClipToastJson(): void {
+    if (this.clipToastJson === '') {
+      this.clipToast = null;
+      this.clipToastActionPending = false;
+      return;
+    }
+    try {
+      const parsed: ClipboardToastPayload = JSON.parse(this.clipToastJson) as ClipboardToastPayload;
+      if (parsed && typeof parsed.preview === 'string') {
+        this.clipToastActionPending = false;
+        this.clipToast = parsed;
+        if (this.clipToastTimer >= 0) {
+          clearTimeout(this.clipToastTimer);
+        }
+        this.clipToastTimer = setTimeout(() => {
+          this.dismissClipToast();
+        }, 4000);
+      }
+    } catch (e) {
+      // ignore invalid toast json
+    }
+  }
+
+  private clearClipToastTimers(): void {
+    if (this.clipToastTimer >= 0) {
+      clearTimeout(this.clipToastTimer);
+      this.clipToastTimer = -1;
+    }
+    if (this.clipToastActionTimer >= 0) {
+      clearTimeout(this.clipToastActionTimer);
+      this.clipToastActionTimer = -1;
+    }
+  }
+
+  private dismissClipToast(): void {
+    this.clearClipToastTimers();
+    this.clipToastActionPending = false;
+    this.clipToast = null;
+    ClipboardNotifier.dismissToast();
+  }
+
+  private scheduleDismissClipToast(): void {
+    if (this.clipToastActionPending) {
+      return;
+    }
+    this.clipToastActionPending = true;
+    this.clearClipToastTimers();
+    this.clipToastActionTimer = setTimeout(() => {
+      this.clipToastActionTimer = -1;
+      this.dismissClipToast();
+    }, 40);
+  }
+
+  private scheduleOpenClipToastSettings(): void {
+    if (this.clipToastActionPending) {
+      return;
+    }
+    this.clipToastActionPending = true;
+    this.clearClipToastTimers();
+    this.clipToastActionTimer = setTimeout(() => {
+      this.clipToastActionTimer = -1;
+      this.dismissClipToast();
+      AppStorage.setOrCreate<string>('gnx_pending_settings_category', 'sync');
+      AppStorage.setOrCreate<string>('gnx_pending_settings_focus', 'clipboard');
+      AppStorage.setOrCreate<number>('gnx_pending_settings_tick', Date.now());
+      this.currentTab = 15;
+    }, 40);
+  }
 
   private onDataTick(): void {
     this.searchProjects = loadProjectsAndSchedules();
+  }
+
+  private onPendingTabTick(): void {
+    const tabVal: number | undefined = AppStorage.get<number>('gnx_pending_tab_value');
+    if (tabVal !== undefined && tabVal >= 0) {
+      AppStorage.setOrCreate<number>('gnx_pending_tab_value', -1);
+      this.currentTab = tabVal;
+    }
+  }
+
+  private startForegroundSyncPolling(): void {
+    if (this.syncPollTimer >= 0) {
+      return;
+    }
+    this.syncPollTimer = setInterval(() => {
+      const inFg: boolean | undefined = AppStorage.get<boolean>('gnx_app_in_foreground');
+      if (inFg === false) {
+        return;
+      }
+      this.syncPollTicks += 1;
+      if (ThemeStore.clipboardSyncEnabled()) {
+        // 本地剪贴板上传独立于 SSE 连接态：按 changeCount 轻量防重检测，只要变动立即静默上传
+        ClipboardSyncEngine.trySilentPushLocal(false).catch(() => {
+          // ignore
+        });
+        if (!ClipboardSseManager.isConnected() && this.syncPollTicks % 10 === 0) {
+          // SSE 断线重连期间以 15s 频率兜底拉取对账
+          ClipboardSyncEngine.triggerBackground();
+        }
+      }
+      if (this.syncPollTicks % 20 === 0) {
+        FolderSyncEngine.triggerBackground(this.hostContext());
+      }
+    }, 1500);
+  }
+
+  aboutToDisappear(): void {
+    if (this.syncPollTimer >= 0) {
+      clearInterval(this.syncPollTimer);
+      this.syncPollTimer = -1;
+    }
+    this.clearClipToastTimers();
   }
 
   aboutToAppear(): void {
@@ -212,6 +338,7 @@ struct Index {
     ContactStore.ensureSeeded();
     this.searchProjects = loadProjectsAndSchedules();
     this.searchContacts = ContactStore.load();
+    this.startForegroundSyncPolling();
     // Issue #7 v8 阶段三 + PR #11 审查修复②：旧式单日日程迁移到 ScheduleStore
     // 必须先完成"下行同步 + 旧 Project 操作有效对账"，再基于最新远端状态执行——
     // 迁移在 downSync 成功（远端状态已知）后进行，否则本轮推迟到下次联网启动
@@ -657,8 +784,59 @@ struct Index {
     }
   }
 
+  @Builder
+  clipToastOverlay() {
+    if (this.clipToast !== null) {
+      Column() {
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.text_clipboard'))
+            .fontSize(18)
+            .fontColor([this.activePalette().accent])
+
+          Column({ space: 2 }) {
+            Text('已同步来自 ' + this.clipToast.sourceDevice + ' 的剪贴板')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.clipToast.preview === '' ? '剪贴板内容已更新' : this.clipToast.preview)
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(13)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+            .padding(6)
+            .borderRadius(6)
+            .onClick(() => {
+              this.scheduleDismissClipToast();
+            })
+        }
+        .width(320)
+        .padding({ left: 14, right: 10, top: 10, bottom: 10 })
+        .borderRadius(14)
+        .backgroundColor(this.effectiveSidebarSolid())
+        .border(ThemeStore.glassBorder(
+          this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark
+        ))
+        .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
+        .onClick(() => {
+          this.scheduleOpenClipToastSettings();
+        })
+      }
+      .margin({ top: 18, right: 20 })
+      .zIndex(50)
+    }
+  }
+
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopEnd }) {
       this.backgroundBackdrop()
 
       Row() {
@@ -794,6 +972,8 @@ struct Index {
       }
       .width('100%')
       .height('100%')
+
+      this.clipToastOverlay()
     }
     .width('100%')
     .height('100%')

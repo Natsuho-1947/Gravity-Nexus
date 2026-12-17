@@ -19,6 +19,9 @@
         "name": "ohos.permission.FILE_ACCESS_PERSIST"
       },
       {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
+      },
+      {
         "name": "ohos.permission.READ_CALENDAR",
         "reason": "$string:calendar_permission_reason",
         "usedScene": {
@@ -37,6 +40,16 @@
           ],
           "when": "inuse"
         }
+      },
+      {
+        "name": "ohos.permission.READ_PASTEBOARD",
+        "reason": "$string:pasteboard_permission_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
       }
     ],
     "pages": "$profile:main_pages",
@@ -49,6 +62,9 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
+        "backgroundModes": [
+          "taskKeeping"
+        ],
         "exported": true,
         "skills": [
           {
@@ -60,6 +76,17 @@
             ]
           }
         ]
+      }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "StatusBarAbility",
+        "srcEntry": "./ets/extension/StatusBarAbility.ets",
+        "type": "statusBarView",
+        "extensionProcessMode": "runWithMainProcess",
+        "label": "$string:StatusBarAbility_label",
+        "description": "$string:StatusBarAbility_desc",
+        "exported": false
       }
     ]
   }

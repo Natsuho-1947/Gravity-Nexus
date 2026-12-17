@@ -13,6 +13,9 @@ apps/harmonyos7/entry/build/
 apps/harmonyos7/entry/oh_modules/
 apps/harmonyos7/entry/.cxx/
 apps/harmonyos7/entry/.test/
+apps/macos-sync/.build/
+apps/macos-sync/.swiftpm/
+apps/macos-sync/dist/
 local.properties
 *.hap
 *.p12

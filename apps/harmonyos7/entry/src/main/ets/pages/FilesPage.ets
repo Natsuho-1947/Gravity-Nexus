@@ -642,12 +642,43 @@ export struct FilesPage {
     });
   }
 
+  private isVersionTargetDeletedBy(item: WorkspaceItem): boolean {
+    const verId: string = this.versionsForId;
+    if (verId === '') {
+      return false;
+    }
+    if (!item.isFolder) {
+      return verId === item.fileId;
+    }
+    const files: FileMeta[] = this.files;
+    for (const rf of files) {
+      if (rf.id === verId && FolderSyncEngine.isWithinFolder(rf.name, item.relPath)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private parentDirOf(relPath: string): string {
+    const norm: string = normalizeRelPath(relPath);
+    const idx: number = norm.lastIndexOf('/');
+    return idx >= 0 ? norm.substring(0, idx) : '';
+  }
+
   private confirmDeleteItem(item: WorkspaceItem): void {
-    const scopeHint: string = item.fileId !== ''
-      ? '将同步删除本地副本、云端文件及历史版本，该操作不可恢复。'
-      : '将从本地同步目录删除该待同步文件，该操作不可恢复。';
+    const isFolder: boolean = item.isFolder;
+    let scopeHint: string = '';
+    if (isFolder) {
+      scopeHint = item.childCount > 0
+        ? '将同步删除文件夹及其内 ' + item.childCount + ' 项的本地副本与云端记录，该操作不可恢复。'
+        : '将从本地同步目录删除该空文件夹，该操作不可恢复。';
+    } else {
+      scopeHint = item.fileId !== ''
+        ? '将同步删除本地副本、云端文件及历史版本，该操作不可恢复。'
+        : '将从本地同步目录删除该待同步文件，该操作不可恢复。';
+    }
     this.getUIContext().showAlertDialog({
-      title: '删除文件',
+      title: isFolder ? '删除文件夹' : '删除文件',
       message: '确定删除「' + item.name + '」吗？' + scopeHint,
       autoCancel: true,
       alignment: DialogAlignment.Center,
@@ -660,20 +691,28 @@ export struct FilesPage {
         value: '删除',
         fontColor: $r('app.color.gnx_error'),
         action: () => {
-          FolderSyncEngine.deleteWorkspaceFile(this.ctx(), item.relPath, item.fileId).then(() => {
-            if (this.versionsForId === item.fileId) {
+          const deleteTask: Promise<void> = isFolder
+            ? FolderSyncEngine.deleteWorkspaceFolder(this.ctx(), item.relPath, this.files)
+            : FolderSyncEngine.deleteWorkspaceFile(this.ctx(), item.relPath, item.fileId);
+          deleteTask.then(() => {
+            if (this.isVersionTargetDeletedBy(item)) {
               this.versionsForId = '';
               this.versions = [];
             }
-            if (this.detailItem !== null && this.detailItem.key === item.key) {
+            if ((this.detailItem !== null && this.detailItem.key === item.key) || this.selectedKey === item.key) {
               this.detailItem = null;
               this.selectedKey = '';
             }
-            if (this.clipboard !== null && this.clipboard.relPath === item.relPath) {
+            if (this.clipboard !== null && (isFolder
+              ? FolderSyncEngine.isWithinFolder(this.clipboard.relPath, item.relPath)
+              : this.clipboard.relPath === item.relPath)) {
               FileClipboardStore.clear();
               this.clipboard = null;
             }
-            this.showMessage('已删除：' + item.name, false);
+            if (isFolder && FolderSyncEngine.isWithinFolder(this.currentDir, item.relPath)) {
+              this.currentDir = this.parentDirOf(item.relPath);
+            }
+            this.showMessage((isFolder ? '已删除文件夹：' : '已删除：') + item.name, false);
             this.refreshWorkspace(false);
           }).catch((err: Error) => {
             this.showMessage('删除失败：' + err.message, true);
@@ -1256,6 +1295,18 @@ export struct FilesPage {
           .onClick(() => {
             this.activeMenuKey = '';
             this.openCreateFolder(item.relPath);
+          })
+        MenuItem({ content: '显示简介' })
+          .onClick(() => {
+            this.activeMenuKey = '';
+            this.selectedKey = item.key;
+            this.detailItem = item;
+          })
+        MenuItem({ content: '删除' })
+          .contentFontColor($r('app.color.gnx_error'))
+          .onClick(() => {
+            this.activeMenuKey = '';
+            this.confirmDeleteItem(item);
           })
       } else {
         MenuItem({ content: '打开' })
@@ -2025,6 +2076,17 @@ export struct FilesPage {
                     .onClick(() => {
                       if (this.detailItem !== null) {
                         this.enterDir(this.detailItem.relPath);
+                      }
+                    })
+                }
+                MacFloat({ radius: 6 }) {
+                  Text('删除')
+                    .fontSize(12)
+                    .fontColor($r('app.color.gnx_error'))
+                    .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+                    .onClick(() => {
+                      if (this.detailItem !== null) {
+                        this.confirmDeleteItem(this.detailItem);
                       }
                     })
                 }

@@ -1118,6 +1118,123 @@ export class FolderSyncEngine {
     FolderSyncEngine.bumpTick();
   }
 
+  static isWithinFolder(relPath: string, folderRel: string): boolean {
+    const normFile: string = normalizeRelPath(relPath);
+    const normFolder: string = normalizeRelPath(folderRel);
+    return normFile !== '' && normFolder !== '' &&
+      (normFile === normFolder || normFile.indexOf(normFolder + '/') === 0);
+  }
+
+  /**
+   * 递归删除工作区文件夹：清理本地目录、子项冲突与云端已同步/待同步文件。
+   */
+  static async deleteWorkspaceFolder(context: common.Context | undefined, relDir: string,
+    remoteFiles?: FileMeta[]): Promise<void> {
+    const norm: string = normalizeRelPath(relDir);
+    if (norm === '') {
+      throw new Error('文件夹名称非法');
+    }
+    const cfg: FolderSyncConfig = FolderSyncEngine.ensureConfig(context);
+    let localDeleted: boolean = false;
+    if (cfg.rootDir !== '') {
+      await getSyncFolderFs().deleteDir(cfg.rootDir, norm);
+      localDeleted = true;
+    }
+
+    const baselineMap: Map<string, FileSyncBaseline> = FileBaselineStore.toMap(FileBaselineStore.load());
+    const outboxList: FileOutboxOp[] = FileOutboxStore.load();
+    const targetIds: Map<string, string> = new Map<string, string>();
+
+    for (const entry of baselineMap.entries()) {
+      const path: string = entry[0];
+      const base: FileSyncBaseline = entry[1];
+      if (FolderSyncEngine.isWithinFolder(path, norm) && base.fileId !== '') {
+        targetIds.set(base.fileId, path);
+      }
+    }
+    for (const op of outboxList) {
+      if (FolderSyncEngine.isWithinFolder(op.relPath, norm) && op.fileId !== '' && !targetIds.has(op.fileId)) {
+        targetIds.set(op.fileId, op.relPath);
+      }
+    }
+
+    let remoteSource: FileMeta[] = [];
+    if (remoteFiles !== undefined) {
+      remoteSource = remoteFiles;
+    } else {
+      try {
+        remoteSource = await StorageClient.list();
+      } catch (e) {
+        const err: Error = e as Error;
+        if (!isNetworkFailure(err)) {
+          throw err;
+        }
+        // 离线删除空目录或仅已知基线目录时不因拉取远端列表失败而阻断
+        remoteSource = [];
+      }
+    }
+    for (const m of remoteSource) {
+      const mPath: string = normalizeRelPath(m.name);
+      if (FolderSyncEngine.isWithinFolder(mPath, norm) && m.id !== '') {
+        targetIds.set(m.id, mPath);
+      }
+    }
+
+    const remainingConflicts: FileConflictRecord[] = [];
+    for (const c of FileConflictStore.load()) {
+      if (!FolderSyncEngine.isWithinFolder(c.relPath, norm)) {
+        remainingConflicts.push(c);
+      }
+    }
+    FileConflictStore.save(remainingConflicts);
+
+    for (const entry of targetIds.entries()) {
+      const fid: string = entry[0];
+      const fpath: string = entry[1];
+      try {
+        await StorageClient.remove(fid);
+        baselineMap.delete(fpath);
+      } catch (e) {
+        if (e instanceof StorageApiError && e.status === 404) {
+          baselineMap.delete(fpath);
+          continue;
+        }
+        FileBaselineStore.saveMap(baselineMap);
+        const err: Error = e as Error;
+        if (localDeleted && cfg.enabled && isNetworkFailure(err)) {
+          await FolderSyncEngine.scanAndEnqueue(cfg.rootDir);
+          FolderSyncEngine.bumpTick();
+          return;
+        }
+        throw err;
+      }
+    }
+
+    const toRemovePaths: string[] = [];
+    for (const path of baselineMap.keys()) {
+      if (FolderSyncEngine.isWithinFolder(path, norm)) {
+        toRemovePaths.push(path);
+      }
+    }
+    for (const p of toRemovePaths) {
+      baselineMap.delete(p);
+    }
+    FileBaselineStore.saveMap(baselineMap);
+
+    const remainingOutbox: FileOutboxOp[] = [];
+    for (const op of FileOutboxStore.load()) {
+      if (!FolderSyncEngine.isWithinFolder(op.relPath, norm)) {
+        remainingOutbox.push(op);
+      }
+    }
+    FileOutboxStore.save(remainingOutbox);
+
+    if (cfg.rootDir !== '') {
+      await FolderSyncEngine.scanAndEnqueue(cfg.rootDir);
+    }
+    FolderSyncEngine.bumpTick();
+  }
+
   static triggerBackground(context: common.Context | undefined): void {
     const cfg: FolderSyncConfig = FolderSyncConfigStore.load();
     if (!cfg.enabled || cfg.rootDir === '') {

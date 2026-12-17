@@ -50,3 +50,25 @@ Errors: `401 UNAUTHORIZED`, `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`.
 
 The Home page shows: connection state (`connecting` | `online` | `offline`), `workspaceName`, `phase`, `serverTime`. Tapping the status card retries `GET /workspace/status`.
 首页展示：连接状态（`connecting` / `online` / `offline`）、`workspaceName`、`phase`、`serverTime`。点击状态卡片重试 `GET /workspace/status`。
+
+## Cross-Device Clipboard Sync / 跨端剪贴板同步 (`/clipboard`)
+
+Requires Bearer auth. All entries are UTF-8 plain text (max 48KB) with monotonic `rev`, SHA-256 content hash for anti-echo deduplication, and automatic TTL expiration (`retentionMinutes`, 5–1440).
+需 Bearer 鉴权。条目为 UTF-8 纯文本（上限 48KB），带单调递增值 `rev`、防回环 SHA-256 去重及自动过期时间 `expiresAt`。
+
+- `GET /clipboard` → `{ rev, latest: ClipboardEntry | null, history: ClipboardEntry[] }`
+- `GET /clipboard/events` — SSE event stream (`snapshot`, `clipboard`, `cleared` + `: ping` keepalive) for low-power push sync
+- `POST /clipboard` / `PUT /clipboard` — body `{ text, sourceDevice?, sourcePlatform?, retentionMinutes? }` → `{ ok, deduplicated, rev, latest, history }`
+- `DELETE /clipboard` — clears active entry and history, bumping `rev` → `{ ok, rev, latest: null, history: [] }`
+
+## Public Access & Built-in Lucky Network Management (`/workspace/network`)
+
+Requires Bearer auth. Supports LAN-only minimal mode (`publicAccess.enabled = false`) and optional public HTTPS gateway (`publicAccess.enabled = true`) on any non-443 port (`httpsPort`, default `18443`) with independent DDNS toggle (`ddns.enabled = false` by default so external DDNS-GO never conflicts).
+需 Bearer 鉴权。支持局域网极简模式与可选公网 HTTPS（默认避开 443，内置 DDNS 默认关闭以免与外部 DDNS-GO 冲突）。
+
+- `GET /workspace/network` — redacted network config, `lanUrls`, `publicUrl`, `httpsActive`, `httpsPort`, and cert expiry
+- `POST /workspace/network` — updates `network_config.json` and reloads HTTPS listener + DDNS scheduler
+- `POST /workspace/network/generate-token` — generates and saves a random 32-char `gnx_...` Bearer token
+- `POST /workspace/network/ddns-run` — triggers one DDNS update immediately
+- `POST /workspace/network/cert-issue` — runs ACME v2 DNS-01 certificate issuance/renewal
+- `POST /workspace/network/wan-probe` — probes `https://<domain>:<httpsPort>/health` from server side

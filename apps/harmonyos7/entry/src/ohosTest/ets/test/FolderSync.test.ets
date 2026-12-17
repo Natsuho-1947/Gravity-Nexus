@@ -162,6 +162,32 @@ class MockSyncFolderFs implements SyncFolderFs {
   async deleteFile(_rootDir: string, relPath: string): Promise<void> {
     this.files.delete(normalizeRelPath(relPath));
   }
+
+  async deleteDir(_rootDir: string, relDir: string): Promise<void> {
+    const norm: string = normalizeRelPath(relDir);
+    if (norm === '') {
+      throw new Error('文件夹名称非法');
+    }
+    const prefix: string = norm + '/';
+    const fileKeys: string[] = [];
+    for (const k of this.files.keys()) {
+      if (k === norm || k.indexOf(prefix) === 0) {
+        fileKeys.push(k);
+      }
+    }
+    for (const k of fileKeys) {
+      this.files.delete(k);
+    }
+    const dirKeys: string[] = [];
+    this.dirs.forEach((d: string) => {
+      if (d === norm || d.indexOf(prefix) === 0) {
+        dirKeys.push(d);
+      }
+    });
+    for (const d of dirKeys) {
+      this.dirs.delete(d);
+    }
+  }
 }
 
 class RemoteFileItem {
@@ -765,6 +791,85 @@ export default function folderSyncTest(): void {
       const savedUri: string | null = await FilePickerBridge.saveAs(undefined, 'hello.txt', textBytes('12345'));
       expect(savedUri).assertEqual('file://docs/Downloads/hello.txt#5');
       FilePickerHook.saveAsImpl = null;
+    });
+
+    it('deleteWorkspaceFolderCleansEmptyNestedRemoteAndOfflineQueued', 0, async () => {
+      Sha256Hook.impl = fakeSha;
+      const fsMock: MockSyncFolderFs = new MockSyncFolderFs();
+      const srv: MockStorageServer = new MockStorageServer();
+      SyncFolderFsHook.impl = fsMock;
+      StorageTransportHook.impl = srv;
+      resetFolderSyncState();
+
+      try {
+        // 1. 离线状态删除新建空文件夹，应正常删除本地空目录且不因无网报错
+        srv.offline = true;
+        await FolderSyncEngine.createFolder(undefined, 'empty-dir');
+        expect((await FolderSyncEngine.readLocalSnapshot(undefined)).dirs.indexOf('empty-dir') >= 0).assertTrue();
+        await FolderSyncEngine.deleteWorkspaceFolder(undefined, 'empty-dir', []);
+        expect((await FolderSyncEngine.readLocalSnapshot(undefined)).dirs.indexOf('empty-dir') < 0).assertTrue();
+
+        // 2. 在线删除包含已同步子文件、仅本地文件、仅云端文件及冲突记录的目录，同时不影响同前缀兄弟目录
+        srv.offline = false;
+        await fsMock.writeBytesAtomic('/mock/gnx-sync', 'proj/sub/synced.txt', textBytes('sync-body'));
+        await FolderSyncEngine.syncNow(undefined);
+        await fsMock.writeBytesAtomic('/mock/gnx-sync', 'proj/local-only.txt', textBytes('local-body'));
+        await srv.seed('rf-remote-only', 'proj/remote-only.pdf', 'remote-body', 1);
+        await fsMock.writeBytesAtomic('/mock/gnx-sync', 'proj2/keep.txt', textBytes('keep-body'));
+        await FolderSyncEngine.syncNow(undefined);
+
+        const conf: FileConflictRecord = new FileConflictRecord();
+        conf.id = 'fconf-dir-1';
+        conf.relPath = 'proj/sub/synced.txt';
+        conf.kind = 'dual_edit';
+        FileConflictStore.upsert(conf);
+
+        let syncedId: string = '';
+        for (const f of srv.files.values()) {
+          if (f.name === 'proj/sub/synced.txt') {
+            syncedId = f.id;
+          }
+        }
+        expect(syncedId !== '').assertTrue();
+
+        await FolderSyncEngine.deleteWorkspaceFolder(undefined, 'proj');
+        expect(fsMock.files.has('proj/sub/synced.txt')).assertFalse();
+        expect(fsMock.files.has('proj/local-only.txt')).assertFalse();
+        expect(fsMock.dirs.has('proj')).assertFalse();
+        expect(fsMock.dirs.has('proj/sub')).assertFalse();
+        expect(srv.files.has(syncedId)).assertFalse();
+        expect(srv.files.has('rf-remote-only')).assertFalse();
+        expect(FileConflictStore.load().length).assertEqual(0);
+        // 同前缀兄弟目录与文件必须完好保留
+        expect(fsMock.files.has('proj2/keep.txt')).assertTrue();
+        expect(fsMock.dirs.has('proj2')).assertTrue();
+
+        // 3. 离线删除已同步文件夹时，本地立即删除，远端删除入队并在重连同步后清理云端
+        await FolderSyncEngine.deleteWorkspaceFolder(undefined, 'proj2');
+        expect(fsMock.files.has('proj2/keep.txt')).assertFalse();
+
+        await fsMock.writeBytesAtomic('/mock/gnx-sync', 'offline-dir/doc.md', textBytes('offline-sync'));
+        await FolderSyncEngine.syncNow(undefined);
+        expect(srv.files.size).assertEqual(1);
+
+        srv.offline = true;
+        await FolderSyncEngine.deleteWorkspaceFolder(undefined, 'offline-dir');
+        expect(fsMock.files.has('offline-dir/doc.md')).assertFalse();
+        expect(fsMock.dirs.has('offline-dir')).assertFalse();
+        const outbox: FileOutboxOp[] = FileOutboxStore.load();
+        expect(outbox.length).assertEqual(1);
+        expect(outbox[0].kind).assertEqual('delete');
+        expect(outbox[0].relPath).assertEqual('offline-dir/doc.md');
+
+        srv.offline = false;
+        await FolderSyncEngine.syncNow(undefined);
+        expect(srv.files.size).assertEqual(0);
+        expect(FileOutboxStore.load().length).assertEqual(0);
+      } finally {
+        SyncFolderFsHook.impl = null;
+        StorageTransportHook.impl = null;
+        Sha256Hook.impl = null;
+      }
     });
   });
 }

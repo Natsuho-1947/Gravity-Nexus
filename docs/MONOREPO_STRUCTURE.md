@@ -22,8 +22,8 @@ The backend remains a modular application under `backend/`. The directory layout
 ## 2. Directory ownership
 ## 2. 目录职责
 
-- `apps/`: independently built platform clients. Current applications: `harmonyos7/` and `macos/`. Future platforms are added only when implementation begins.  
-  `apps/`：独立构建的平台客户端。当前应用为 `harmonyos7/` 和 `macos/`。未来平台在真正开始实现时再添加。
+- `apps/`: independently built platform clients. Current applications: `harmonyos7/`, `macos-sync/` (standalone macOS file sync client), and `macos/` (reserved for the full macOS GNX client). Future platforms are added only when implementation begins.  
+  `apps/`：独立构建的平台客户端。当前应用为 `harmonyos7/`、`macos-sync/`（独立 macOS 轻量文件同步客户端）和 `macos/`（预留给完整 macOS 版 GNX 客户端）。未来平台在真正开始实现时再添加。
 - `backend/`: GNX Hub backend and its internal modules. Keep it modular; split deployable services only with a demonstrated operational need.  
   `backend/`：GNX Hub 后端及其内部模块。保持模块化，只有出现明确运维需求时才拆分可独立部署的服务。
 - `packages/api-contracts/`: canonical API definitions, request/response schemas, error envelopes, and compatibility rules.  

@@ -11,10 +11,17 @@ import { CalendarSync } from '../model/CalendarSync';
 import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
 import { FolderSyncEngine } from '../model/FolderSync';
+import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { ClipboardNotifier } from '../model/ClipboardNotifier';
+import { StatusBarController } from '../model/StatusBarController';
+import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
 
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
+  private mainWindowStage: window.WindowStage | undefined = undefined;
+  private windowStageCallback: ((event: window.WindowStageEventType) => void) | undefined = undefined;
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     // D-021：持久化地基——必须在任何 AppStorage 数据访问之前落位。
     // legacy persistProp 先读旧 persistent_storage，随后 ReliableStore 以 gnx_store.json
@@ -44,7 +51,13 @@ export default class EntryAbility extends UIAbility {
     };
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
+    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
+    ClipboardNotifier.setContext(this.context);
+    BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
+    ClipboardSyncEngine.onAppForeground();
+    StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     try {
       const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       AppStorage.setOrCreate<string>('gnx_system_dark', sysDark ? '1' : '0');
@@ -64,17 +77,42 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    ClipboardSyncEngine.stopRealtimeSync();
+    StatusBarController.unregister(this.context);
+    ClipboardNotifier.setContext(undefined);
+    BackgroundKeepAlive.stop(this.context).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
+    this.mainWindowStage = windowStage;
+    this.windowStageCallback = (event: window.WindowStageEventType): void => {
+      if (event === window.WindowStageEventType.SHOWN
+        || event === window.WindowStageEventType.ACTIVE
+        || event === window.WindowStageEventType.RESUMED) {
+        AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
+        ClipboardSyncEngine.onWindowFocusGained();
+      } else if (event === window.WindowStageEventType.HIDDEN) {
+        AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', false);
+      }
+    };
+    try {
+      windowStage.on('windowStageEvent', this.windowStageCallback);
+    } catch (e) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to bind windowStageEvent: %{public}s', JSON.stringify(e));
+    }
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
         return;
+      }
+      if (ThemeStore.clipboardSyncEnabled()) {
+        ClipboardSyncEngine.ensureReadPermission(this.context, false).catch(() => {});
+      } else {
+        ClipboardSyncEngine.refreshReadPermissionState().catch(() => {});
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
     });
@@ -82,6 +120,15 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
+    if (this.mainWindowStage !== undefined && this.windowStageCallback !== undefined) {
+      try {
+        this.mainWindowStage.off('windowStageEvent', this.windowStageCallback);
+      } catch (_e) {
+        // ignore
+      }
+    }
+    this.mainWindowStage = undefined;
+    this.windowStageCallback = undefined;
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
 
@@ -96,12 +143,19 @@ export default class EntryAbility extends UIAbility {
     // PR #18：回前台补一轮系统日历单向同步（外部删除的事件在此重建）
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
+    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
+    ClipboardNotifier.setContext(this.context);
+    BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
+    ClipboardSyncEngine.onAppForeground();
+    StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 
   onBackground(): void {
     // Ability has back to background
+    AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', false);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
 }

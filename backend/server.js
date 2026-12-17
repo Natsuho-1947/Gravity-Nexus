@@ -14,12 +14,19 @@
  * 在后端迁移到 Mac mini 之前，OpenClaw 保持为已注册的占位实现。
  */
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 // Phase 4 Slice 1: pluggable Storage Node prototype (isolated from the task registry).
 // Phase 4 Slice 1：可插拔 Storage Node 原型（与任务登记表隔离）。
 const { FileStore } = require('./storage/store');
 const { handleStorageRoutes } = require('./storage/routes');
+const { ClipboardStore } = require('./clipboard/store');
+const { handleClipboardRoutes, closeAllClipboardStreams } = require('./clipboard/routes');
+const { NetworkConfigStore } = require('./lucky/config');
+const { DdnsScheduler } = require('./lucky/ddns');
+const { resolveActiveCertFiles, issueCertificateDns01, needsAutoRenew } = require('./lucky/acme');
+const { handleNetworkRoutes } = require('./lucky/routes');
 
 // PR #11 review fix: GNX_PORT / GNX_DATA_DIR allow the test suite to spawn an
 // isolated instance on a private port + temp dir so real data is never touched.
@@ -41,6 +48,10 @@ const OPID_WINDOW = 500; // Idempotency window: remember the last N processed op
 const DATA_DIR = process.env.GNX_DATA_DIR && process.env.GNX_DATA_DIR !== ''
   ? process.env.GNX_DATA_DIR
   : path.join(__dirname, 'data');
+const CONFIG_FILE = process.env.GNX_CONFIG_FILE && process.env.GNX_CONFIG_FILE !== ''
+  ? process.env.GNX_CONFIG_FILE : '';
+const networkStore = new NetworkConfigStore({ dataDir: DATA_DIR, configFile: CONFIG_FILE });
+const LISTEN_PORT = networkStore.effectiveLanPort();
 const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 
 function loadTasksFromDisk() {
@@ -721,8 +732,27 @@ const STORAGE_MAX_BYTES = Number(process.env.GNX_STORAGE_MAX_BYTES) > 0
   ? Number(process.env.GNX_STORAGE_MAX_BYTES)
   : 16 * 1024 * 1024;
 storageStore.maxBytes = STORAGE_MAX_BYTES;
+const clipboardStore = new ClipboardStore({ dataDir: DATA_DIR });
+const ddnsScheduler = new DdnsScheduler(networkStore);
 
-const server = http.createServer((req, res) => {
+let httpsServer = null;
+let httpsRuntime = { active: false, port: 0, lastError: '' };
+
+function stopHttpsServer() {
+  return new Promise((resolve) => {
+    if (!httpsServer) {
+      httpsRuntime = { active: false, port: 0, lastError: '' };
+      resolve();
+      return;
+    }
+    const closing = httpsServer;
+    httpsServer = null;
+    closeAllClipboardStreams();
+    closing.close(() => resolve());
+  });
+}
+
+function requestHandler(req, res) {
   let url;
   try {
     url = new URL(req.url, 'http://localhost');
@@ -740,7 +770,7 @@ const server = http.createServer((req, res) => {
 
   // Bearer token check for everything else. / 其余路径一律校验 Bearer token。
   const auth = req.headers['authorization'] || '';
-  if (auth !== 'Bearer ' + TOKEN) {
+  if (auth !== 'Bearer ' + networkStore.effectiveToken()) {
     return sendError(res, 401, 'UNAUTHORIZED', 'Missing or invalid token.');
   }
 
@@ -761,6 +791,24 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (handleClipboardRoutes(req, res, url, {
+    store: clipboardStore,
+    send: send,
+    sendError: sendError,
+  })) {
+    return;
+  }
+
+  if (handleNetworkRoutes(req, res, url, {
+    configStore: networkStore,
+    send: send,
+    sendError: sendError,
+    getHttpsRuntime: () => httpsRuntime,
+    reloadNetworkRuntime: reloadNetworkRuntime,
+  })) {
+    return;
+  }
+
   if (url.pathname === '/workspace/status') {
     if (req.method !== 'GET') {
       return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.');
@@ -774,8 +822,89 @@ const server = http.createServer((req, res) => {
   }
 
   return sendError(res, 404, 'NOT_FOUND', 'Unknown path: ' + url.pathname);
+}
+
+async function reloadNetworkRuntime() {
+  const cfg = networkStore.load();
+  ddnsScheduler.restart();
+  if (cfg.publicAccess.enabled && cfg.publicAccess.ddns.enabled) {
+    ddnsScheduler.triggerSafe();
+  }
+
+  await stopHttpsServer();
+  const pa = cfg.publicAccess;
+  if (!pa.enabled) {
+    return;
+  }
+
+  const creds = resolveActiveCertFiles(networkStore);
+  if (!creds) {
+    httpsRuntime = {
+      active: false,
+      port: pa.httpsPort,
+      lastError: pa.tlsMode === 'acme_dns01'
+        ? '尚未签发 HTTPS 证书，请先点击「签发 / 续期证书」'
+        : '自定义证书路径无效或读取失败',
+    };
+    return;
+  }
+
+  await new Promise((resolve) => {
+    let srv;
+    try {
+      srv = https.createServer({ key: creds.key, cert: creds.cert }, requestHandler);
+      srv.requestTimeout = 0;
+    } catch (err) {
+      httpsRuntime = { active: false, port: pa.httpsPort, lastError: err.message };
+      resolve();
+      return;
+    }
+    srv.on('error', (err) => {
+      httpsRuntime = { active: false, port: pa.httpsPort, lastError: err.message };
+      if (httpsServer === srv) {
+        httpsServer = null;
+      }
+      resolve();
+    });
+    srv.listen(pa.httpsPort, '0.0.0.0', () => {
+      httpsServer = srv;
+      httpsRuntime = { active: true, port: pa.httpsPort, lastError: '' };
+      console.log('[GNX] public HTTPS listening on 0.0.0.0:' + pa.httpsPort);
+      resolve();
+    });
+  });
+}
+
+const server = http.createServer(requestHandler);
+server.requestTimeout = 0;
+
+server.listen(LISTEN_PORT, '0.0.0.0', () => {
+  console.log('[GNX] backend prototype listening on 0.0.0.0:' + LISTEN_PORT + ' (' + PHASE + ')');
+  reloadNetworkRuntime().catch((err) => {
+    console.error('[GNX] failed to initialize public HTTPS runtime: ' + (err && err.message ? err.message : String(err)));
+  });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('[GNX] backend prototype listening on 0.0.0.0:' + PORT + ' (' + PHASE + ')');
-});
+// Auto-renew DNS-01 certificate every 12h when public HTTPS is enabled.
+const certRenewTimer = setInterval(() => {
+  if (needsAutoRenew(networkStore)) {
+    issueCertificateDns01(networkStore)
+      .then(() => reloadNetworkRuntime())
+      .catch(() => {});
+  }
+}, 12 * 60 * 60 * 1000);
+if (certRenewTimer.unref) {
+  certRenewTimer.unref();
+}
+
+function gracefulShutdown() {
+  ddnsScheduler.stop();
+  clearInterval(certRenewTimer);
+  closeAllClipboardStreams();
+  stopHttpsServer().finally(() => {
+    server.close(() => process.exit(0));
+  });
+}
+
+process.on('SIGTERM', gracefulShutdown);
+process.on('SIGINT', gracefulShutdown);

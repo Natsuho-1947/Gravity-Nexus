@@ -214,6 +214,7 @@ export interface SyncFolderFs {
   writeBytesAtomic(rootDir: string, relPath: string, bytes: Uint8Array): Promise<void>;
   writeFromStreamAtomic(rootDir: string, relPath: string, stream: FileStream): Promise<number>;
   deleteFile(rootDir: string, relPath: string): Promise<void>;
+  deleteDir(rootDir: string, relDir: string): Promise<void>;
 }
 
 export class SyncFolderFsHook {
@@ -547,6 +548,69 @@ export class RealSyncFolderFs implements SyncFolderFs {
       fileIo.unlinkSync(full);
     } catch (e) {
       // 已不存在或受限时由上层处理
+    }
+  }
+
+  private removeDirTree(absDir: string): void {
+    const cleanAbs: string = absDir.endsWith('/') ? absDir.substring(0, absDir.length - 1) : absDir;
+    const entries: string[] = fileIo.listFileSync(cleanAbs);
+    for (const name of entries) {
+      if (name === '.' || name === '..') {
+        continue;
+      }
+      const childPart: string = cleanAbs.indexOf('file://') === 0 ? encodeURIComponent(name) : name;
+      const full: string = cleanAbs + '/' + childPart;
+      const stat: fileIo.Stat = fileIo.statSync(full);
+      if (stat.isDirectory()) {
+        this.removeDirTree(full);
+      } else {
+        fileIo.unlinkSync(full);
+      }
+    }
+    fileIo.rmdirSync(cleanAbs);
+  }
+
+  async deleteDir(rootDir: string, relDir: string): Promise<void> {
+    const norm: string = normalizeRelPath(relDir);
+    if (norm === '') {
+      throw new Error('文件夹名称非法');
+    }
+    await this.ensureDir(rootDir);
+    const base: string = this.resolveActiveBase(rootDir);
+    const fsTarget: string = base.indexOf('file://') === 0
+      ? resolveSyncRootPath(base) + '/' + norm : base + '/' + norm;
+    const candidates: string[] = [];
+    if (fsTarget !== '') {
+      candidates.push(fsTarget);
+    }
+    if (base.indexOf('file://') === 0) {
+      candidates.push(this.joinTarget(base, norm));
+    }
+    let lastErr: Error | null = null;
+    for (const candidate of candidates) {
+      let exists: boolean = true;
+      let st: fileIo.Stat | null = null;
+      try {
+        st = fileIo.statSync(candidate);
+      } catch (_e) {
+        exists = false;
+      }
+      if (!exists || st === null) {
+        continue;
+      }
+      try {
+        if (st.isDirectory()) {
+          this.removeDirTree(candidate);
+        } else {
+          fileIo.unlinkSync(candidate);
+        }
+        return;
+      } catch (err) {
+        lastErr = err as Error;
+      }
+    }
+    if (lastErr !== null) {
+      throw lastErr;
     }
   }
 }
