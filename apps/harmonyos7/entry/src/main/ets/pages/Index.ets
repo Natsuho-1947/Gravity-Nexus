@@ -213,17 +213,21 @@ struct Index {
   @StorageLink(KEY_CLIPBOARD_TOAST_JSON) @Watch('onClipToastJson') private clipToastJson: string = '';
   @State private clipToast: ClipboardToastPayload | null = null;
   private clipToastTimer: number = -1;
+  private clipToastActionTimer: number = -1;
+  private clipToastActionPending: boolean = false;
   private syncPollTimer: number = -1;
   private syncPollTicks: number = 0;
 
   private onClipToastJson(): void {
     if (this.clipToastJson === '') {
       this.clipToast = null;
+      this.clipToastActionPending = false;
       return;
     }
     try {
       const parsed: ClipboardToastPayload = JSON.parse(this.clipToastJson) as ClipboardToastPayload;
       if (parsed && typeof parsed.preview === 'string') {
+        this.clipToastActionPending = false;
         this.clipToast = parsed;
         if (this.clipToastTimer >= 0) {
           clearTimeout(this.clipToastTimer);
@@ -237,21 +241,50 @@ struct Index {
     }
   }
 
-  private dismissClipToast(): void {
+  private clearClipToastTimers(): void {
     if (this.clipToastTimer >= 0) {
       clearTimeout(this.clipToastTimer);
       this.clipToastTimer = -1;
     }
+    if (this.clipToastActionTimer >= 0) {
+      clearTimeout(this.clipToastActionTimer);
+      this.clipToastActionTimer = -1;
+    }
+  }
+
+  private dismissClipToast(): void {
+    this.clearClipToastTimers();
+    this.clipToastActionPending = false;
     this.clipToast = null;
     ClipboardNotifier.dismissToast();
   }
 
-  private openClipToastSettings(): void {
-    this.dismissClipToast();
-    AppStorage.setOrCreate<string>('gnx_pending_settings_category', 'sync');
-    AppStorage.setOrCreate<string>('gnx_pending_settings_focus', 'clipboard');
-    AppStorage.setOrCreate<number>('gnx_pending_settings_tick', Date.now());
-    this.currentTab = 15;
+  private scheduleDismissClipToast(): void {
+    if (this.clipToastActionPending) {
+      return;
+    }
+    this.clipToastActionPending = true;
+    this.clearClipToastTimers();
+    this.clipToastActionTimer = setTimeout(() => {
+      this.clipToastActionTimer = -1;
+      this.dismissClipToast();
+    }, 40);
+  }
+
+  private scheduleOpenClipToastSettings(): void {
+    if (this.clipToastActionPending) {
+      return;
+    }
+    this.clipToastActionPending = true;
+    this.clearClipToastTimers();
+    this.clipToastActionTimer = setTimeout(() => {
+      this.clipToastActionTimer = -1;
+      this.dismissClipToast();
+      AppStorage.setOrCreate<string>('gnx_pending_settings_category', 'sync');
+      AppStorage.setOrCreate<string>('gnx_pending_settings_focus', 'clipboard');
+      AppStorage.setOrCreate<number>('gnx_pending_settings_tick', Date.now());
+      this.currentTab = 15;
+    }, 40);
   }
 
   private onDataTick(): void {
@@ -297,10 +330,7 @@ struct Index {
       clearInterval(this.syncPollTimer);
       this.syncPollTimer = -1;
     }
-    if (this.clipToastTimer >= 0) {
-      clearTimeout(this.clipToastTimer);
-      this.clipToastTimer = -1;
-    }
+    this.clearClipToastTimers();
   }
 
   aboutToAppear(): void {
@@ -758,50 +788,47 @@ struct Index {
   clipToastOverlay() {
     if (this.clipToast !== null) {
       Column() {
-        MacFloat({ lift: -1, radius: 14 }) {
-          Row({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.text_clipboard'))
-              .fontSize(18)
-              .fontColor([this.activePalette().accent])
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.text_clipboard'))
+            .fontSize(18)
+            .fontColor([this.activePalette().accent])
 
-            Column({ space: 2 }) {
-              Text('已同步来自 ' + this.clipToast.sourceDevice + ' 的剪贴板')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeStore.textPrimary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.clipToast.preview === '' ? '剪贴板内容已更新' : this.clipToast.preview)
-                .fontSize(11)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-
-            MacFloat({ lift: -0.5, radius: 6 }) {
-              SymbolGlyph($r('sys.symbol.xmark'))
-                .fontSize(13)
-                .fontColor([ThemeStore.textTertiary(this.textLight)])
-                .padding(4)
-                .onClick(() => {
-                  this.dismissClipToast();
-                })
-            }
+          Column({ space: 2 }) {
+            Text('已同步来自 ' + this.clipToast.sourceDevice + ' 的剪贴板')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.clipToast.preview === '' ? '剪贴板内容已更新' : this.clipToast.preview)
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-          .width(320)
-          .padding({ left: 14, right: 12, top: 10, bottom: 10 })
-          .borderRadius(14)
-          .backgroundColor(this.effectiveSidebarSolid())
-          .border(ThemeStore.glassBorder(
-            this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark
-          ))
-          .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
-          .onClick(() => {
-            this.openClipToastSettings();
-          })
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(13)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+            .padding(6)
+            .borderRadius(6)
+            .onClick(() => {
+              this.scheduleDismissClipToast();
+            })
         }
+        .width(320)
+        .padding({ left: 14, right: 10, top: 10, bottom: 10 })
+        .borderRadius(14)
+        .backgroundColor(this.effectiveSidebarSolid())
+        .border(ThemeStore.glassBorder(
+          this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark
+        ))
+        .shadow({ radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
+        .onClick(() => {
+          this.scheduleOpenClipToastSettings();
+        })
       }
       .margin({ top: 18, right: 20 })
       .zIndex(50)

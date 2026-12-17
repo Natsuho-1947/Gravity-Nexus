@@ -559,7 +559,7 @@ public struct GNXQuickPillButtonStyle: ButtonStyle {
     public static func icon(
         palette: GNXPalette,
         active: Bool = false,
-        accent: Color = .accentColor,
+        accent: Color = .primary,
         reduceMotion: Bool = false
     ) -> GNXQuickPillButtonStyle {
         GNXQuickPillButtonStyle(

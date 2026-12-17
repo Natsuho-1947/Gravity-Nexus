@@ -84,6 +84,7 @@ public struct MainSyncWindowView: View {
 
             mainSplitLayout(palette: palette, accent: accent)
         }
+        .tint(accent)
         .preferredColorScheme(surfaceIsDark ? .dark : .light)
     }
 
@@ -447,6 +448,8 @@ public struct MenuBarQuickView: View {
         }
         .padding(14)
         .frame(width: 290)
+        .tint(accent)
+        .preferredColorScheme(GNXTheme.resolvedSurfaceIsDark(palette: palette, theme: model.theme) ? .dark : .light)
     }
 
     private func statPill(title: String, count: Int, color: Color) -> some View {

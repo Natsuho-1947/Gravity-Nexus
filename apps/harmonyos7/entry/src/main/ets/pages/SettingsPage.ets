@@ -192,6 +192,8 @@ export struct SettingsPage {
   private scrollOffsets: Record<string, number> = {};
   private pendingScrollY: number = 0;
   private needsScrollRestore: boolean = false;
+  private pendingScrollToBottom: boolean = false;
+  private scrollBottomTimer: number = -1;
 
   private readonly categories: string[] = ['appearance', 'account', 'sync', 'notify'];
   private readonly categoryLabels: string[] = ['外观与壁纸', '账号与资料', '连接与同步', '提醒与通知'];
@@ -218,6 +220,14 @@ export struct SettingsPage {
     }
   }
 
+  aboutToDisappear(): void {
+    if (this.scrollBottomTimer >= 0) {
+      clearTimeout(this.scrollBottomTimer);
+      this.scrollBottomTimer = -1;
+    }
+    this.pendingScrollToBottom = false;
+  }
+
   private onPendingNavTick(): void {
     this.applyPendingNavigation();
   }
@@ -234,9 +244,21 @@ export struct SettingsPage {
       this.activeCategory = 'sync';
       this.pendingScrollY = 0;
       this.needsScrollRestore = false;
-      setTimeout(() => {
-        this.detailScroller.scrollEdge(Edge.Bottom);
-      }, 60);
+      this.pendingScrollToBottom = true;
+      if (this.scrollBottomTimer >= 0) {
+        clearTimeout(this.scrollBottomTimer);
+      }
+      this.scrollBottomTimer = setTimeout(() => {
+        this.scrollBottomTimer = -1;
+        if (this.pendingScrollToBottom) {
+          this.pendingScrollToBottom = false;
+          try {
+            this.detailScroller.scrollEdge(Edge.Bottom);
+          } catch (_err) {
+            // 页面未完成绑定或已销毁时静默跳过，避免 100004 崩溃
+          }
+        }
+      }, 90);
     }
   }
 
@@ -1687,9 +1709,20 @@ export struct SettingsPage {
         .padding({ left: 24, right: 28, top: 24, bottom: 32 })
         .alignItems(HorizontalAlign.Start)
         .onAreaChange(() => {
-          if (this.needsScrollRestore) {
+          if (this.pendingScrollToBottom) {
+            this.pendingScrollToBottom = false;
+            try {
+              this.detailScroller.scrollEdge(Edge.Bottom);
+            } catch (_err) {
+              // ignore scroller unbound
+            }
+          } else if (this.needsScrollRestore) {
             this.needsScrollRestore = false;
-            this.detailScroller.scrollTo({ xOffset: 0, yOffset: this.pendingScrollY });
+            try {
+              this.detailScroller.scrollTo({ xOffset: 0, yOffset: this.pendingScrollY });
+            } catch (_err) {
+              // ignore scroller unbound
+            }
           }
         })
       }

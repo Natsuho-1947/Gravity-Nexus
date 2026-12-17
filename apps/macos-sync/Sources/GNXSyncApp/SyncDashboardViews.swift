@@ -1250,25 +1250,29 @@ public struct DirectoryConnectionSectionView: View {
                     if model.config.serverToken == SyncFolderConfig.defaultServerToken {
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.shield.fill")
-                                .foregroundColor(.orange)
+                                .foregroundColor(accent)
                             Text("公网访问建议立即更换默认开发口令 `gnx-dev-token`")
                                 .font(.system(size: 11))
-                                .foregroundColor(.orange)
+                                .foregroundColor(.primary)
                             Spacer()
                             Button("生成 32 位强口令") {
                                 Task { await model.generateStrongTokenAndApply() }
                             }
                             .buttonStyle(
                                 GNXQuickPillButtonStyle.primary(
-                                    accent: .orange,
-                                    onAccent: .white,
+                                    accent: accent,
+                                    onAccent: Color(gnxHex: palette.onAccentHex),
                                     reduceMotion: model.theme.reduceMotion,
                                     compact: true
                                 )
                             )
                         }
                         .padding(8)
-                        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        .background(Color(gnxHex: palette.navActiveBgHex), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(accent.opacity(0.35), lineWidth: 0.75)
+                        )
                     } else {
                         HStack {
                             Text("强访问令牌已启用")
