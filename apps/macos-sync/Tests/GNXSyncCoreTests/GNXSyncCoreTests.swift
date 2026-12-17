@@ -1,0 +1,384 @@
+import Foundation
+import Testing
+@testable import GNXSyncCore
+
+private final class InMemoryStorageServer: StorageTransport, @unchecked Sendable {
+    struct StoredFile {
+        var meta: FileMeta
+        var bytes: Data
+    }
+
+    struct UploadSession {
+        var id: String
+        var name: String
+        var mimeType: String
+        var totalSize: Int64
+        var chunkSize: Int
+        var totalChunks: Int
+        var expectedSha256: String
+        var fileId: String
+        var baseRev: Int
+        var chunks: [Int: Data] = [:]
+    }
+
+    private let lock = NSLock()
+    var files: [String: StoredFile] = [:]
+    var sessions: [String: UploadSession] = [:]
+    var cancelledUploadIds: [String] = []
+    var forceChunkHashMismatchOnFirstPut = false
+    var nextIdCounter = 1
+
+    func seedFile(id: String, name: String, text: String, rev: Int = 1) {
+        lock.lock()
+        defer { lock.unlock() }
+        let data = Data(text.utf8)
+        let meta = FileMeta(
+            id: id,
+            name: name,
+            size: Int64(data.count),
+            mimeType: PathSafety.mimeType(forRelPath: name),
+            sha256: PathSafety.sha256Hex(data: data),
+            rev: rev,
+            createdAt: "2026-12-17T00:00:00.000Z",
+            updatedAt: "2026-12-17T00:00:00.000Z"
+        )
+        files[id] = StoredFile(meta: meta, bytes: data)
+    }
+
+    func send(
+        method: String,
+        path: String,
+        headers: [String: String],
+        body: Data?
+    ) async throws -> StorageResponse {
+        try handleSync(method: method, path: path, headers: headers, body: body)
+    }
+
+    private func handleSync(
+        method: String,
+        path: String,
+        headers: [String: String],
+        body: Data?
+    ) throws -> StorageResponse {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if path == "/health" {
+            return StorageResponse(status: 200, body: Data("{\"status\":\"ok\"}".utf8))
+        }
+        if path == "/workspace/status" {
+            return StorageResponse(status: 200, body: Data("{\"workspaceName\":\"Gravity Nexus\"}".utf8))
+        }
+        if path == "/files" && method == "GET" {
+            let list = FileListPayload(files: files.values.map(\.meta).sorted { $0.name < $1.name })
+            let data = try JSONEncoder().encode(list)
+            return StorageResponse(status: 200, body: data)
+        }
+        if path == "/files/uploads" && method == "POST" {
+            let json = try JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any] ?? [:]
+            let name = json["name"] as? String ?? ""
+            let mimeType = json["mimeType"] as? String ?? "application/octet-stream"
+            let totalSize = Int64((json["totalSize"] as? NSNumber)?.int64Value ?? 0)
+            let chunkSize = Int((json["chunkSize"] as? NSNumber)?.intValue ?? 512 * 1024)
+            let expectedSha = (json["expectedSha256"] as? String ?? "").lowercased()
+            let fileId = json["fileId"] as? String ?? ""
+            let baseRev = Int((json["baseRev"] as? NSNumber)?.intValue ?? -1)
+            let totalChunks = max(1, Int(ceil(Double(totalSize) / Double(max(1, chunkSize)))))
+            let uid = "up-\(nextIdCounter)"
+            nextIdCounter += 1
+            sessions[uid] = UploadSession(
+                id: uid,
+                name: name,
+                mimeType: mimeType,
+                totalSize: totalSize,
+                chunkSize: chunkSize,
+                totalChunks: totalChunks,
+                expectedSha256: expectedSha,
+                fileId: fileId,
+                baseRev: baseRev
+            )
+            let info = UploadSessionInfo(uploadId: uid, chunkSize: chunkSize, totalChunks: totalChunks, uploadedIndices: [])
+            return StorageResponse(status: 201, body: try JSONEncoder().encode(info))
+        }
+
+        if path.hasPrefix("/files/uploads/") {
+            let tail = String(path.dropFirst("/files/uploads/".count))
+            let parts = tail.split(separator: "/").map(String.init)
+            if parts.count == 1 {
+                let uid = parts[0]
+                if method == "GET" {
+                    guard let s = sessions[uid] else {
+                        return StorageResponse(status: 404, body: Data("{\"error\":{\"code\":\"UPLOAD_NOT_FOUND\"}}".utf8))
+                    }
+                    let info = UploadSessionInfo(
+                        uploadId: uid,
+                        chunkSize: s.chunkSize,
+                        totalChunks: s.totalChunks,
+                        uploadedIndices: s.chunks.keys.sorted()
+                    )
+                    return StorageResponse(status: 200, body: try JSONEncoder().encode(info))
+                }
+                if method == "DELETE" {
+                    sessions.removeValue(forKey: uid)
+                    cancelledUploadIds.append(uid)
+                    return StorageResponse(status: 200, body: Data("{\"ok\":true}".utf8))
+                }
+            } else if parts.count == 3 && parts[1] == "chunks" && method == "PUT" {
+                let uid = parts[0]
+                let index = Int(parts[2]) ?? -1
+                if forceChunkHashMismatchOnFirstPut {
+                    forceChunkHashMismatchOnFirstPut = false
+                    return StorageResponse(status: 400, body: Data("{\"error\":{\"code\":\"HASH_MISMATCH\",\"message\":\"Chunk SHA-256 mismatch.\"}}".utf8))
+                }
+                guard var s = sessions[uid] else {
+                    return StorageResponse(status: 404)
+                }
+                s.chunks[index] = body ?? Data()
+                sessions[uid] = s
+                return StorageResponse(status: 200, body: Data("{\"ok\":true}".utf8))
+            } else if parts.count == 2 && parts[1] == "complete" && method == "POST" {
+                let uid = parts[0]
+                guard let s = sessions[uid] else {
+                    return StorageResponse(status: 404)
+                }
+                var assembled = Data()
+                for idx in 0..<s.totalChunks {
+                    assembled.append(s.chunks[idx] ?? Data())
+                }
+                let actualSha = PathSafety.sha256Hex(data: assembled)
+                if !s.expectedSha256.isEmpty && s.expectedSha256 != actualSha {
+                    return StorageResponse(status: 400, body: Data("{\"error\":{\"code\":\"HASH_MISMATCH\",\"message\":\"SHA-256 mismatch\"}}".utf8))
+                }
+                let targetId: String
+                let newRev: Int
+                if !s.fileId.isEmpty {
+                    guard let existing = files[s.fileId] else {
+                        return StorageResponse(status: 404)
+                    }
+                    if existing.meta.rev != s.baseRev {
+                        return StorageResponse(status: 409, body: Data("{\"error\":{\"code\":\"REV_CONFLICT\"}}".utf8))
+                    }
+                    targetId = s.fileId
+                    newRev = existing.meta.rev + 1
+                } else {
+                    targetId = "file-\(nextIdCounter)"
+                    nextIdCounter += 1
+                    newRev = 1
+                }
+                let meta = FileMeta(
+                    id: targetId,
+                    name: s.name,
+                    size: Int64(assembled.count),
+                    mimeType: s.mimeType,
+                    sha256: actualSha,
+                    rev: newRev,
+                    createdAt: "2026-12-17T01:00:00.000Z",
+                    updatedAt: "2026-12-17T01:00:00.000Z"
+                )
+                files[targetId] = StoredFile(meta: meta, bytes: assembled)
+                sessions.removeValue(forKey: uid)
+                return StorageResponse(status: 201, body: try JSONEncoder().encode(meta))
+            }
+        }
+
+        if path.hasPrefix("/files/") && path.hasSuffix("/content") && method == "GET" {
+            let trimmed = String(path.dropFirst("/files/".count).dropLast("/content".count))
+            guard let stored = files[trimmed] else {
+                return StorageResponse(status: 404)
+            }
+            return StorageResponse(
+                status: 200,
+                headers: [
+                    "X-File-Sha256": stored.meta.sha256,
+                    "X-File-Rev": String(stored.meta.rev)
+                ],
+                body: stored.bytes
+            )
+        }
+
+        if path.hasPrefix("/files/") && method == "DELETE" {
+            let fid = String(path.dropFirst("/files/".count))
+            files.removeValue(forKey: fid)
+            return StorageResponse(status: 200, body: Data("{\"ok\":true}".utf8))
+        }
+
+        return StorageResponse(status: 404)
+    }
+}
+
+private func makeTempDir() throws -> URL {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("gnx-mac-sync-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+@Suite("GNXSyncCore Tests")
+struct GNXSyncCoreTests {
+    @Test("Path safety & conflict naming parity with HarmonyOS")
+    func pathSafetyAndConflictCopyNamingParity() {
+        #expect(PathSafety.normalizeRelPath("docs\\sub/readme.md") == "docs/sub/readme.md")
+        #expect(PathSafety.normalizeRelPath(" /a//b/ ") == "a/b")
+        #expect(PathSafety.normalizeRelPath("../secret.txt") == "")
+        #expect(PathSafety.normalizeRelPath("docs/./note.md") == "")
+        #expect(PathSafety.normalizeRelPath("bad\u{0}name") == "")
+
+        #expect(
+            PathSafety.conflictCopyRelPath("docs/note.md", tag: "20261217-1200")
+            == "docs/note (conflict 20261217-1200).md"
+        )
+        #expect(
+            PathSafety.conflictCopyRelPath("README", tag: "20261217-1200")
+            == "README (conflict 20261217-1200)"
+        )
+    }
+
+    @Test("GNX 6 palettes & follow-system theme resolution")
+    func themePalettesAndFollowSystemResolution() {
+        #expect(GNXTheme.palettes.count == 6)
+        #expect(GNXTheme.palette(id: "warm_gold").accentHex == "#B8860B")
+        #expect(GNXTheme.palette(id: "obsidian_violet").accentHex == "#A78BFA")
+        #expect(GNXTheme.palette(id: "titanium_silver").onAccentHex == "#111215")
+
+        let followCfg = ThemeConfig(
+            themeId: "warm_gold",
+            followSystem: true,
+            lastLightThemeId: "glacier_blue",
+            lastDarkThemeId: "pine_terminal"
+        )
+        #expect(GNXTheme.resolvePalette(config: followCfg, systemIsDark: false).id == "glacier_blue")
+        #expect(GNXTheme.resolvePalette(config: followCfg, systemIsDark: true).id == "pine_terminal")
+
+        let manualCfg = ThemeConfig(themeId: "obsidian_violet", followSystem: false)
+        #expect(GNXTheme.resolvePalette(config: manualCfg, systemIsDark: false).id == "obsidian_violet")
+    }
+
+    @Test("Atomic state persistence & clipboard/notes switches round-trip")
+    func stateStoreAtomicRoundTripWithExtensionSwitches() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SyncStateStore(directoryURL: dir)
+        store.update { state in
+            state.config.rootDir = "/tmp/gnx-folder"
+            state.config.accountName = "Natsuho"
+            state.config.deviceLabel = "Mac mini"
+            state.theme.glassStyle = .clear
+            state.extensions.clipboard.enabled = true
+            state.extensions.clipboard.syncTextOnly = false
+            state.extensions.notes.enabled = true
+            state.extensions.notes.syncGnxNotes = true
+            state.extensions.notes.syncHarmonyNotes = true
+            state.extensions.notes.syncMacNotes = false
+        }
+
+        let reloaded = SyncStateStore(directoryURL: dir).load()
+        #expect(reloaded.config.rootDir == "/tmp/gnx-folder")
+        #expect(reloaded.config.accountName == "Natsuho")
+        #expect(reloaded.theme.glassStyle == .clear)
+        #expect(reloaded.extensions.clipboard.enabled)
+        #expect(!reloaded.extensions.clipboard.syncTextOnly)
+        #expect(reloaded.extensions.notes.enabled)
+        #expect(reloaded.extensions.notes.syncHarmonyNotes)
+        #expect(!reloaded.extensions.notes.syncMacNotes)
+    }
+
+    @Test("Chunked upload & mismatch cancels upload session cleanly")
+    func storageClientChunkedUploadAndMismatchCancelCleanup() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SyncStateStore(directoryURL: dir)
+        let server = InMemoryStorageServer()
+        let client = StorageClient(transport: server, stateStore: store)
+
+        let payloadFile = dir.appendingPathComponent("big.txt")
+        let content = String(repeating: "GNX-SYNC-CHUNK-", count: 10)
+        try Data(content.utf8).write(to: payloadFile)
+
+        server.forceChunkHashMismatchOnFirstPut = true
+        do {
+            _ = try await client.uploadFileChunked(fileURL: payloadFile, relPath: "big.txt", chunkSize: 16)
+            Issue.record("Expected chunk hash mismatch error")
+        } catch let err as StorageApiError {
+            #expect(err.code == "HASH_MISMATCH")
+        }
+        #expect(server.cancelledUploadIds.count == 1)
+        #expect(store.load().uploadSessions.isEmpty)
+
+        let meta = try await client.uploadFileChunked(fileURL: payloadFile, relPath: "big.txt", chunkSize: 16)
+        #expect(meta.name == "big.txt")
+        #expect(meta.rev == 1)
+        #expect(meta.sha256 == PathSafety.sha256Hex(data: Data(content.utf8)))
+    }
+
+    @Test("4-way folder sync, conflict copy resolution & synced/unsynced classification")
+    func folderSyncEngineUploadDownloadConflictAndInspection() async throws {
+        let stateDir = try makeTempDir()
+        let syncRoot = try makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: stateDir)
+            try? FileManager.default.removeItem(at: syncRoot)
+        }
+
+        let store = SyncStateStore(directoryURL: stateDir)
+        let server = InMemoryStorageServer()
+
+        store.update { state in
+            state.config.enabled = true
+            state.config.rootDir = syncRoot.path
+        }
+
+        try Data("hello mac sync".utf8).write(to: syncRoot.appendingPathComponent("hello.txt"))
+        let subDir = syncRoot.appendingPathComponent("docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try Data("# Note".utf8).write(to: subDir.appendingPathComponent("plan.md"))
+        try Data().write(to: syncRoot.appendingPathComponent("empty.txt"))
+        try Data("junk".utf8).write(to: syncRoot.appendingPathComponent(".DS_Store"))
+
+        let engine = FolderSyncEngine(store: store, transportFactory: { _ in server })
+
+        _ = await engine.scanAndEnqueue()
+        let before = await engine.inspectWorkspace()
+        #expect(before.syncedRows.isEmpty)
+        #expect(before.unsyncedRows.filter { $0.state == .unsyncedLocal }.map(\.relPath) == ["docs/plan.md", "hello.txt"])
+        #expect(before.unsyncedRows.filter { $0.state == .skippedEmpty }.map(\.relPath) == ["empty.txt"])
+
+        server.seedFile(id: "folds-1", name: "from-folds.md", text: "from HarmonyOS", rev: 1)
+
+        let s1 = await engine.syncNow()
+        #expect(s1.uploaded == 2)
+        #expect(s1.downloaded == 1)
+        #expect(s1.conflicts == 0)
+        #expect(s1.skippedEmpty == 1)
+
+        let downloadedText = try String(contentsOf: syncRoot.appendingPathComponent("from-folds.md"), encoding: .utf8)
+        #expect(downloadedText == "from HarmonyOS")
+
+        let after = await engine.inspectWorkspace()
+        #expect(after.syncedRows.map(\.relPath) == ["docs/plan.md", "from-folds.md", "hello.txt"])
+        #expect(after.unsyncedRows.filter { $0.state == .unsyncedLocal }.isEmpty)
+
+        try Data("mac-local-edit".utf8).write(to: syncRoot.appendingPathComponent("from-folds.md"))
+        server.seedFile(id: "folds-1", name: "from-folds.md", text: "folds-remote-edit", rev: 2)
+
+        let s2 = await engine.syncNow()
+        #expect(s2.conflictsAdded == 1)
+        #expect(s2.conflicts == 1)
+
+        let inspectionConflict = await engine.inspectWorkspace()
+        #expect(inspectionConflict.conflictRows.count == 1)
+        let conflictId = inspectionConflict.conflictRows[0].conflictId
+
+        let res = try await engine.resolveConflict(conflictId: conflictId, action: .saveCopy)
+        #expect(res.downloaded == 1)
+        let resolvedMain = try String(contentsOf: syncRoot.appendingPathComponent("from-folds.md"), encoding: .utf8)
+        #expect(resolvedMain == "folds-remote-edit")
+
+        let allFiles = try FileManager.default.contentsOfDirectory(atPath: syncRoot.path)
+        let conflictCopy = allFiles.first { $0.hasPrefix("from-folds (conflict ") && $0.hasSuffix(").md") }
+        let copyName = try #require(conflictCopy)
+        let copyText = try String(contentsOf: syncRoot.appendingPathComponent(copyName), encoding: .utf8)
+        #expect(copyText == "mac-local-edit")
+    }
+}
