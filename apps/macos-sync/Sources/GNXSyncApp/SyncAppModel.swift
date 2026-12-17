@@ -27,12 +27,22 @@ public enum SyncSettingsTab: String, CaseIterable, Identifiable {
 @MainActor
 public final class SyncAppModel: ObservableObject {
     public let store: SyncStateStore
+    public let networkStore: BackendNetworkConfigStore
     public let engine: FolderSyncEngine
+    public let backendManager = LocalBackendManager()
 
     @Published public var selectedTab: SyncSettingsTab = .files
     @Published public var config: SyncFolderConfig
     @Published public var theme: ThemeConfig
     @Published public var extensions: SyncExtensionsConfig
+    @Published public var networkConfig: BackendNetworkConfig
+    @Published public var networkRuntime: NetworkRuntimeStatus?
+    @Published public var backendRunning: Bool = false
+    @Published public var backendManagedByApp: Bool = false
+    @Published public var launchAgentInstalled: Bool = false
+    @Published public var publicActionStatus: String = ""
+    @Published public var publicActionIsError: Bool = false
+    @Published public var publicBusy: Bool = false
     @Published public var inspection: WorkspaceInspection = WorkspaceInspection()
     @Published public var conflicts: [FileConflictRecord] = []
     @Published public var isSyncing: Bool = false
@@ -57,14 +67,20 @@ public final class SyncAppModel: ObservableObject {
     private var appearanceObserver: NSObjectProtocol?
     private var lastRemoteSnapshot: [FileMeta] = []
 
-    public init(store: SyncStateStore = SyncStateStore()) {
+    public init(
+        store: SyncStateStore = SyncStateStore(),
+        networkStore: BackendNetworkConfigStore = BackendNetworkConfigStore()
+    ) {
         self.store = store
+        self.networkStore = networkStore
         self.engine = FolderSyncEngine(store: store)
         let snapshot = store.load()
         self.config = snapshot.config
         self.theme = snapshot.theme
         self.extensions = snapshot.extensions
         self.conflicts = snapshot.conflicts
+        self.networkConfig = networkStore.load()
+        self.launchAgentInstalled = backendManager.isLaunchAgentInstalled
         self.systemIsDark = Self.detectSystemDark()
 
         self.appearanceObserver = DistributedNotificationCenter.default().addObserver(
@@ -79,6 +95,7 @@ public final class SyncAppModel: ObservableObject {
 
         Task {
             await self.refreshLocalScan()
+            await self.refreshBackendAndNetworkStatus()
             self.restartBackgroundWatchers()
             self.restartClipboardWatcher()
             if self.extensions.clipboard.enabled {
@@ -590,5 +607,253 @@ public final class SyncAppModel: ObservableObject {
             source.resume()
             dirWatcher = source
         }
+    }
+
+    // MARK: - Built-in Lucky & Local Backend Hosting
+
+    public func refreshBackendAndNetworkStatus() async {
+        let lanPort = networkConfig.lanPort
+        let reachable = await backendManager.isLocalHealthReachable(port: lanPort)
+        backendRunning = reachable
+        backendManagedByApp = backendManager.isManagedByApp
+        launchAgentInstalled = backendManager.isLaunchAgentInstalled
+
+        guard reachable else {
+            networkRuntime = nil
+            return
+        }
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+        if let rt = try? await client.fetchNetworkStatus() {
+            networkRuntime = rt
+        }
+    }
+
+    public func startLocalBackend() async {
+        publicActionIsError = false
+        publicActionStatus = "正在启动本机后端服务…"
+        do {
+            try backendManager.start(networkStore: networkStore)
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            await refreshBackendAndNetworkStatus()
+            if backendRunning {
+                publicActionStatus = "本机服务已启动（:\(networkConfig.lanPort)）"
+                if extensions.clipboard.enabled {
+                    await syncClipboardNow(pushCurrent: false)
+                }
+            } else {
+                publicActionIsError = true
+                publicActionStatus = backendManager.lastLogLine.isEmpty
+                    ? "服务未能监听端口，请检查是否已有进程占用"
+                    : backendManager.lastLogLine
+            }
+        } catch {
+            publicActionIsError = true
+            publicActionStatus = error.localizedDescription
+        }
+    }
+
+    public func stopLocalBackend() {
+        backendManager.stop()
+        backendManagedByApp = false
+        publicActionIsError = false
+        publicActionStatus = "已停止由客户端托管的服务进程"
+        Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            await refreshBackendAndNetworkStatus()
+        }
+    }
+
+    public func setLaunchAgentEnabled(_ enabled: Bool) async {
+        publicActionIsError = false
+        do {
+            if enabled {
+                try backendManager.installLaunchAgent(networkStore: networkStore)
+                publicActionStatus = "已安装开机后台自启（LaunchAgent）"
+            } else {
+                try backendManager.uninstallLaunchAgent()
+                publicActionStatus = "已移除开机后台自启"
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            await refreshBackendAndNetworkStatus()
+        } catch {
+            publicActionIsError = true
+            publicActionStatus = "设置开机自启失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func saveAndApplyNetworkConfig(_ updated: BackendNetworkConfig, applyClientURL: Bool = false) async {
+        publicBusy = true
+        defer { publicBusy = false }
+
+        var next = updated
+        // 保留已保存但界面留空的敏感字段
+        let existing = networkStore.load()
+        if next.authToken.isEmpty {
+            next.authToken = existing.authToken
+        }
+        if next.publicAccess.dnsToken.isEmpty {
+            next.publicAccess.dnsToken = existing.publicAccess.dnsToken
+        }
+        if next.publicAccess.dnsKeySecret.isEmpty {
+            next.publicAccess.dnsKeySecret = existing.publicAccess.dnsKeySecret
+        }
+
+        networkStore.save(next)
+        networkConfig = next
+
+        if applyClientURL && next.publicAccess.enabled && !next.publicAccess.publicBaseURL.isEmpty {
+            saveConnectionAndAccount(
+                serverURL: next.publicAccess.publicBaseURL,
+                token: config.serverToken,
+                accountName: config.accountName,
+                deviceLabel: config.deviceLabel,
+                intervalSec: config.autoSyncIntervalSec
+            )
+        }
+
+        await refreshBackendAndNetworkStatus()
+        if backendRunning {
+            let localClient = StorageClient(baseURL: "http://127.0.0.1:\(next.lanPort)", token: config.serverToken)
+            do {
+                let rt = try await localClient.pushNetworkConfig(next)
+                networkRuntime = rt
+                publicActionIsError = false
+                if next.publicAccess.enabled {
+                    publicActionStatus = rt.httpsActive
+                        ? "公网 HTTPS 已监听 :\(rt.httpsPort)\(next.publicAccess.ddns.enabled ? " · 内置 DDNS 已激活" : " · 沿用外部 DDNS")"
+                        : (rt.httpsError.isEmpty ? "外网配置已保存" : "配置已保存，HTTPS 待就绪：\(rt.httpsError)")
+                } else {
+                    publicActionStatus = "已切换为局域网极简同步模式"
+                }
+            } catch {
+                publicActionIsError = true
+                publicActionStatus = "配置已存盘，热更新失败：\(error.localizedDescription)"
+            }
+        } else {
+            publicActionIsError = false
+            publicActionStatus = "网络配置已保存；启动本机服务后立即生效"
+        }
+    }
+
+    public func generateStrongTokenAndApply() async {
+        publicBusy = true
+        defer { publicBusy = false }
+
+        let lanURL = "http://127.0.0.1:\(networkConfig.lanPort)"
+        let localClient = StorageClient(baseURL: lanURL, token: config.serverToken)
+        var newToken: String = ""
+
+        if await backendManager.isLocalHealthReachable(port: networkConfig.lanPort),
+           let remoteToken = try? await localClient.generateStrongServerToken() {
+            newToken = remoteToken
+        } else {
+            var bytes = [UInt8](repeating: 0, count: 24)
+            _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+            let b64 = Data(bytes).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            newToken = "gnx_\(b64)"
+        }
+
+        var next = networkConfig
+        next.authToken = newToken
+        networkStore.save(next)
+        networkConfig = next
+
+        saveConnectionAndAccount(
+            serverURL: config.serverURL,
+            token: newToken,
+            accountName: config.accountName,
+            deviceLabel: config.deviceLabel,
+            intervalSec: config.autoSyncIntervalSec
+        )
+        publicActionIsError = false
+        publicActionStatus = "已生成 32 位强访问令牌并同步到客户端"
+        await refreshBackendAndNetworkStatus()
+    }
+
+    public func issueAcmeCertificate() async {
+        await saveAndApplyNetworkConfig(networkConfig)
+        guard backendRunning else {
+            publicActionIsError = true
+            publicActionStatus = "请先启动本机服务后再签发证书"
+            return
+        }
+        publicBusy = true
+        defer { publicBusy = false }
+        let localClient = StorageClient(baseURL: "http://127.0.0.1:\(networkConfig.lanPort)", token: config.serverToken)
+        do {
+            let res = try await localClient.issueAcmeCertNow()
+            publicActionIsError = false
+            publicActionStatus = res.httpsActive == true
+                ? "证书签发成功，HTTPS 已监听 :\(res.httpsPort ?? networkConfig.publicAccess.httpsPort)"
+                : "证书签发成功"
+            await refreshBackendAndNetworkStatus()
+        } catch {
+            publicActionIsError = true
+            publicActionStatus = error.localizedDescription
+        }
+    }
+
+    public func runDdnsNow() async {
+        await saveAndApplyNetworkConfig(networkConfig)
+        guard backendRunning else {
+            publicActionIsError = true
+            publicActionStatus = "请先启动本机服务后再更新 DDNS"
+            return
+        }
+        publicBusy = true
+        defer { publicBusy = false }
+        let localClient = StorageClient(baseURL: "http://127.0.0.1:\(networkConfig.lanPort)", token: config.serverToken)
+        do {
+            let res = try await localClient.triggerDdnsNow()
+            publicActionIsError = false
+            publicActionStatus = res.status ?? "DDNS 更新完成"
+            await refreshBackendAndNetworkStatus()
+        } catch {
+            publicActionIsError = true
+            publicActionStatus = error.localizedDescription
+        }
+    }
+
+    public func probePublicEndpoint() async {
+        guard backendRunning else {
+            publicActionIsError = true
+            publicActionStatus = "请先启动本机服务"
+            return
+        }
+        publicBusy = true
+        defer { publicBusy = false }
+        let localClient = StorageClient(baseURL: "http://127.0.0.1:\(networkConfig.lanPort)", token: config.serverToken)
+        do {
+            let res = try await localClient.probePublicEndpoint(url: "")
+            publicActionIsError = !res.ok
+            publicActionStatus = res.ok
+                ? "✓ 公网 HTTPS 穿透可达：\(res.url)"
+                : "✕ 探测未通（\(res.url)）：\(res.error ?? "请检查路由器端口转发")"
+        } catch {
+            publicActionIsError = true
+            publicActionStatus = error.localizedDescription
+        }
+    }
+
+    public func copyPairingSummaryForPhone() {
+        let bestURL: String
+        if networkConfig.publicAccess.enabled, !networkConfig.publicAccess.publicBaseURL.isEmpty {
+            bestURL = networkConfig.publicAccess.publicBaseURL
+        } else if let firstLan = networkRuntime?.lanUrls.first {
+            bestURL = firstLan
+        } else {
+            bestURL = config.serverURL
+        }
+        let payload = """
+        GNX 服务端连接配置
+        服务端地址: \(bestURL)
+        访问令牌(Token): \(config.serverToken)
+        """
+        writePasteboardText(payload)
+        publicActionIsError = false
+        publicActionStatus = "已复制手机端配置（地址：\(bestURL)）"
     }
 }

@@ -19,6 +19,19 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/GNXSyncApp"
 chmod +x "$MACOS_DIR/GNXSyncApp"
 
+BACKEND_SRC="$REPO_ROOT/backend"
+if [ -f "$BACKEND_SRC/server.js" ]; then
+  BACKEND_DST="$RESOURCES_DIR/backend"
+  rm -rf "$BACKEND_DST"
+  mkdir -p "$BACKEND_DST"
+  cp "$BACKEND_SRC/server.js" "$BACKEND_DST/"
+  for sub in storage clipboard lucky; do
+    if [ -d "$BACKEND_SRC/$sub" ]; then
+      cp -R "$BACKEND_SRC/$sub" "$BACKEND_DST/"
+    fi
+  done
+fi
+
 if [ -f "$LOGO_PNG" ] && command -v iconutil >/dev/null 2>&1; then
   TMP_ICONSET="$ROOT_DIR/.build/AppIcon.iconset"
   BASE_ICON="$ROOT_DIR/.build/AppIcon1024.png"

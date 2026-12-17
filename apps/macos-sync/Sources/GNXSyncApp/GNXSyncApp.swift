@@ -4,6 +4,7 @@ import SwiftUI
 
 public final class GNXSyncAppDelegate: NSObject, NSApplicationDelegate {
     public var reopenHandler: (() -> Void)?
+    public var terminateHandler: (() -> Void)?
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
@@ -14,6 +15,10 @@ public final class GNXSyncAppDelegate: NSObject, NSApplicationDelegate {
             reopenHandler?()
         }
         return true
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        terminateHandler?()
     }
 }
 
@@ -37,6 +42,9 @@ public struct GNXSyncApp: App {
                         NSApp.activate(ignoringOtherApps: true)
                         openWindow(id: "main")
                     }
+                    appDelegate.terminateHandler = { [weak model] in
+                        model?.backendManager.stop()
+                    }
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -51,6 +59,9 @@ public struct GNXSyncApp: App {
                 appDelegate.reopenHandler = {
                     NSApp.activate(ignoringOtherApps: true)
                     openWindow(id: "main")
+                }
+                appDelegate.terminateHandler = { [weak model] in
+                    model?.backendManager.stop()
                 }
             }
         }

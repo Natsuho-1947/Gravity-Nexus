@@ -1,3 +1,4 @@
+import AppKit
 import GNXSyncCore
 import SwiftUI
 
@@ -242,7 +243,7 @@ public struct FilesStatusSectionView: View {
     }
 }
 
-// MARK: - 2. 目录与连接设置
+// MARK: - 2. 目录与连接设置（支持局域网极简模式 + 公网内置 Lucky 开关）
 
 public struct DirectoryConnectionSectionView: View {
     @ObservedObject public var model: SyncAppModel
@@ -250,6 +251,21 @@ public struct DirectoryConnectionSectionView: View {
     @State private var draftToken: String = ""
     @State private var intervalSec: Int = 30
     @State private var showToken: Bool = false
+
+    @State private var publicEnabled: Bool = false
+    @State private var publicDomain: String = ""
+    @State private var publicHttpsPortText: String = "18443"
+    @State private var tlsMode: PublicTlsMode = .acmeDns01
+    @State private var customCertPath: String = ""
+    @State private var customKeyPath: String = ""
+    @State private var acmeEmail: String = ""
+    @State private var dnsProvider: DnsProviderKind = .cloudflare
+    @State private var dnsToken: String = ""
+    @State private var dnsKeyId: String = ""
+    @State private var dnsKeySecret: String = ""
+    @State private var ddnsEnabled: Bool = false
+    @State private var ddnsRecordType: DdnsRecordType = .ipv4
+    @State private var ddnsIntervalText: String = "300"
 
     public var body: some View {
         let palette = model.resolvedPalette
@@ -270,8 +286,7 @@ public struct DirectoryConnectionSectionView: View {
                         .truncationMode(.middle)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(gnxHex: palette.navActiveBgHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .background(Color(gnxHex: palette.navActiveBgHex), in: RoundedRectangle(cornerRadius: 8))
 
                     Button("选择目录…") {
                         model.pickSyncDirectory()
@@ -298,8 +313,21 @@ public struct DirectoryConnectionSectionView: View {
             }
 
             GNXGlassCard(palette: palette, theme: model.theme) {
-                Text("GNX Storage Node 连接")
-                    .font(.system(size: 14, weight: .semibold))
+                HStack {
+                    Text("服务端与连接")
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(model.backendRunning ? Color.green : Color.secondary.opacity(0.4))
+                            .frame(width: 8, height: 8)
+                        Text(model.backendRunning
+                             ? (model.backendManagedByApp ? "本机服务运行中 · 托管" : "本机服务运行中")
+                             : "本机服务未启动")
+                            .font(.system(size: 11))
+                            .foregroundColor(model.backendRunning ? .green : .secondary)
+                    }
+                }
 
                 LabeledContent("服务端地址") {
                     TextField("http://127.0.0.1:8765", text: $draftURL)
@@ -322,7 +350,7 @@ public struct DirectoryConnectionSectionView: View {
                     }
                 }
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Button("保存连接配置") {
                         model.saveConnectionAndAccount(
                             serverURL: draftURL,
@@ -340,18 +368,345 @@ public struct DirectoryConnectionSectionView: View {
                     }
                     .buttonStyle(.bordered)
 
+                    Button("复制手机配置") {
+                        model.copyPairingSummaryForPhone()
+                    }
+                    .buttonStyle(.bordered)
+
                     if !model.connectionStatus.isEmpty {
                         Text(model.connectionStatus)
                             .font(.system(size: 11))
                             .foregroundColor(model.connectionStatus.hasPrefix("✓") ? .green : .secondary)
                     }
                 }
+
+                Divider()
+
+                HStack(spacing: 10) {
+                    if !model.backendRunning {
+                        Button("启动本机服务") {
+                            Task { await model.startLocalBackend() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                    } else if model.backendManagedByApp {
+                        Button("停止托管服务") {
+                            model.stopLocalBackend()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Toggle("开机后台自启", isOn: Binding(
+                        get: { model.launchAgentInstalled },
+                        set: { val in Task { await model.setLaunchAgentEnabled(val) } }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(accent)
+
+                    Spacer()
+
+                    if let lanFirst = model.networkRuntime?.lanUrls.first {
+                        Text("局域网：\(lanFirst)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            GNXGlassCard(palette: palette, theme: model.theme) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("公网访问与内置 Lucky（有公网 IP 适用）")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(publicEnabled
+                             ? "支持高位端口原生 HTTPS（避开 443）、DNS-01 证书与独立 DDNS 开关"
+                             : "当前仅局域网同步（默认隐藏外网设置，保持界面极简）")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { publicEnabled },
+                        set: { v in
+                            publicEnabled = v
+                            Task { await model.saveAndApplyNetworkConfig(buildNetworkConfigDraft()) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(accent)
+                }
+
+                if publicEnabled {
+                    Divider()
+
+                    if model.config.serverToken == SyncFolderConfig.defaultServerToken {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .foregroundColor(.orange)
+                            Text("公网访问建议立即更换默认开发口令 `gnx-dev-token`")
+                                .font(.system(size: 11))
+                                .foregroundColor(.orange)
+                            Spacer()
+                            Button("生成 32 位强口令") {
+                                Task { await model.generateStrongTokenAndApply() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                            .controlSize(.small)
+                        }
+                        .padding(8)
+                        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    } else {
+                        HStack {
+                            Text("强访问令牌已启用")
+                                .font(.system(size: 11))
+                                .foregroundColor(.green)
+                            Spacer()
+                            Button("轮换 32 位新口令") {
+                                Task { await model.generateStrongTokenAndApply() }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    LabeledContent("公网域名") {
+                        TextField("gnx.example.com", text: $publicDomain)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    LabeledContent("公网 HTTPS 端口") {
+                        HStack(spacing: 8) {
+                            TextField("18443", text: $publicHttpsPortText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 96)
+                            Text("避开 443 · 路由器将该端口转发至本机同端口")
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Spacer()
+                        }
+                    }
+
+                    Picker("HTTPS 证书方式", selection: $tlsMode) {
+                        ForEach(PublicTlsMode.allCases, id: \.self) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if tlsMode == .acmeDns01 {
+                        Picker("DNS 服务商", selection: $dnsProvider) {
+                            ForEach(DnsProviderKind.allCases) { p in
+                                Text(p.displayName).tag(p)
+                            }
+                        }
+
+                        if dnsProvider == .cloudflare || dnsProvider == .webhook {
+                            LabeledContent(dnsProvider == .webhook ? "Webhook URL" : "API Token") {
+                                SecureField(
+                                    model.networkRuntime?.config.publicAccess.hasDnsToken == true
+                                        ? "已保存（留空保留原密钥）"
+                                        : (dnsProvider == .webhook ? "https://..." : "Cloudflare DNS:Edit Token"),
+                                    text: $dnsToken
+                                )
+                                .textFieldStyle(.roundedBorder)
+                            }
+                        } else {
+                            LabeledContent("AccessKey / SecretId") {
+                                TextField("Key ID", text: $dnsKeyId)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            LabeledContent("SecretKey") {
+                                SecureField(
+                                    model.networkRuntime?.config.publicAccess.hasDnsKeySecret == true
+                                        ? "已保存（留空保留原密钥）" : "Key Secret",
+                                    text: $dnsKeySecret
+                                )
+                                .textFieldStyle(.roundedBorder)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField("ACME 通知邮箱（可选）", text: $acmeEmail)
+                                .textFieldStyle(.roundedBorder)
+                            Button("签发 / 续期证书") {
+                                Task {
+                                    model.networkConfig = buildNetworkConfigDraft()
+                                    await model.issueAcmeCertificate()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(model.publicBusy)
+                        }
+
+                        if let certExp = model.networkRuntime?.certExpiresAt, !certExp.isEmpty {
+                            Text("证书已就绪（到期时间：\(String(certExp.prefix(10)))）")
+                                .font(.system(size: 11))
+                                .foregroundColor(.green)
+                        } else if let status = model.networkRuntime?.config.publicAccess.certStatus.lastStatus, !status.isEmpty {
+                            Text(status)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                        }
+                    } else {
+                        HStack {
+                            TextField("证书路径 (.pem / fullchain.crt)", text: $customCertPath)
+                                .textFieldStyle(.roundedBorder)
+                            Button("选择证书…") {
+                                pickPemFile(title: "选择 HTTPS 公钥证书 (.pem / .crt)") { customCertPath = $0 }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        HStack {
+                            TextField("私钥路径 (.key)", text: $customKeyPath)
+                                .textFieldStyle(.roundedBorder)
+                            Button("选择私钥…") {
+                                pickPemFile(title: "选择 HTTPS 私钥文件 (.key / .pem)") { customKeyPath = $0 }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    Divider()
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("启用内置 DDNS（自动解析公网 IP）")
+                                .font(.system(size: 13, weight: .medium))
+                            Text(ddnsEnabled
+                                 ? "将定时向 DNS 服务商更新域名的公网 IP 记录"
+                                 : "已关闭：适合已有 DDNS-GO / 路由器解析的用户，不会冲突")
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $ddnsEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .tint(accent)
+                    }
+
+                    if ddnsEnabled {
+                        HStack(spacing: 10) {
+                            Picker("记录类型", selection: $ddnsRecordType) {
+                                ForEach(DdnsRecordType.allCases) { r in
+                                    Text(r.displayName).tag(r)
+                                }
+                            }
+                            .frame(maxWidth: 230)
+                            TextField("间隔秒", text: $ddnsIntervalText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 72)
+                            Button("立即更新解析") {
+                                Task {
+                                    model.networkConfig = buildNetworkConfigDraft()
+                                    await model.runDdnsNow()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(model.publicBusy)
+                        }
+                        if let ddnsStatus = model.networkRuntime?.config.publicAccess.ddns.lastStatus, !ddnsStatus.isEmpty {
+                            Text(ddnsStatus)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("保存并启用公网") {
+                            Task { await model.saveAndApplyNetworkConfig(buildNetworkConfigDraft()) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .disabled(model.publicBusy)
+
+                        Button("检测公网 HTTPS 连通性") {
+                            Task { await model.probePublicEndpoint() }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.publicBusy)
+
+                        Button("外网地址填入客户端") {
+                            Task {
+                                await model.saveAndApplyNetworkConfig(buildNetworkConfigDraft(), applyClientURL: true)
+                                draftURL = model.config.serverURL
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.publicBusy || publicDomain.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+
+                if !model.publicActionStatus.isEmpty {
+                    Text(model.publicActionStatus)
+                        .font(.system(size: 11))
+                        .foregroundColor(model.publicActionIsError ? .red : .secondary)
+                }
             }
         }
         .onAppear {
-            draftURL = model.config.serverURL
-            draftToken = model.config.serverToken
-            intervalSec = model.config.autoSyncIntervalSec
+            syncDraftsFromModel()
+            Task { await model.refreshBackendAndNetworkStatus() }
+        }
+        .onChange(of: model.config.serverToken) { _, newToken in
+            draftToken = newToken
+        }
+    }
+
+    private func syncDraftsFromModel() {
+        draftURL = model.config.serverURL
+        draftToken = model.config.serverToken
+        intervalSec = model.config.autoSyncIntervalSec
+
+        let pa = model.networkConfig.publicAccess
+        publicEnabled = pa.enabled
+        publicDomain = pa.domain
+        publicHttpsPortText = String(pa.httpsPort)
+        tlsMode = pa.tlsMode
+        customCertPath = pa.customCertPath
+        customKeyPath = pa.customKeyPath
+        acmeEmail = pa.acmeEmail
+        dnsProvider = pa.dnsProvider
+        dnsToken = pa.dnsToken
+        dnsKeyId = pa.dnsKeyId
+        dnsKeySecret = pa.dnsKeySecret
+        ddnsEnabled = pa.ddns.enabled
+        ddnsRecordType = pa.ddns.recordType
+        ddnsIntervalText = String(pa.ddns.intervalSec)
+    }
+
+    private func buildNetworkConfigDraft() -> BackendNetworkConfig {
+        var next = model.networkConfig
+        next.publicAccess.enabled = publicEnabled
+        next.publicAccess.domain = publicDomain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        next.publicAccess.httpsPort = max(1, min(65535, Int(publicHttpsPortText) ?? 18443))
+        next.publicAccess.tlsMode = tlsMode
+        next.publicAccess.customCertPath = customCertPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.publicAccess.customKeyPath = customKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.publicAccess.acmeEmail = acmeEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.publicAccess.dnsProvider = dnsProvider
+        next.publicAccess.dnsToken = dnsToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.publicAccess.dnsKeyId = dnsKeyId.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.publicAccess.dnsKeySecret = dnsKeySecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.publicAccess.ddns.enabled = ddnsEnabled
+        next.publicAccess.ddns.recordType = ddnsRecordType
+        next.publicAccess.ddns.intervalSec = max(60, min(86400, Int(ddnsIntervalText) ?? 300))
+        return next
+    }
+
+    private func pickPemFile(title: String, onSelect: (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = title
+        if panel.runModal() == .OK, let url = panel.url {
+            onSelect(url.path)
         }
     }
 }

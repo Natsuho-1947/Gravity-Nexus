@@ -487,4 +487,35 @@ struct GNXSyncCoreTests {
             syncTextOnly: true
         ))
     }
+
+    @Test("Backend network config & Built-in Lucky dual-mode switches")
+    func backendNetworkConfigAndDdnsDefaults() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let netStore = BackendNetworkConfigStore(directoryURL: dir)
+        let initial = netStore.load()
+        #expect(initial.lanPort == 8765)
+        #expect(initial.publicAccess.enabled == false)
+        #expect(initial.publicAccess.ddns.enabled == false)
+        #expect(initial.publicAccess.httpsPort == 18443)
+        #expect(initial.publicAccess.publicBaseURL == "")
+
+        var updated = initial
+        updated.authToken = "gnx_custom_secret_token"
+        updated.publicAccess.enabled = true
+        updated.publicAccess.domain = "gnx.example.com"
+        updated.publicAccess.httpsPort = 18443
+        updated.publicAccess.ddns.enabled = false
+        netStore.save(updated)
+
+        let reloaded = netStore.load()
+        #expect(reloaded.publicAccess.enabled == true)
+        #expect(reloaded.publicAccess.ddns.enabled == false)
+        #expect(reloaded.publicAccess.publicBaseURL == "https://gnx.example.com:18443")
+
+        var stdPort = updated
+        stdPort.publicAccess.httpsPort = 443
+        #expect(stdPort.publicAccess.publicBaseURL == "https://gnx.example.com")
+    }
 }
