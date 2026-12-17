@@ -45,6 +45,7 @@ export default class EntryAbility extends UIAbility {
     };
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
     // 跨端剪贴板：启动时若已开启则静默拉取最新远端剪贴板
     ClipboardSyncEngine.triggerBackground();
@@ -99,6 +100,7 @@ export default class EntryAbility extends UIAbility {
     // PR #18：回前台补一轮系统日历单向同步（外部删除的事件在此重建）
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
     // 跨端剪贴板：启动时若已开启则静默拉取最新远端剪贴板
     ClipboardSyncEngine.triggerBackground();
@@ -107,6 +109,7 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     // Ability has back to background
+    AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', false);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }
 }

@@ -20,6 +20,8 @@ import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
+import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { FolderSyncEngine } from '../model/FolderSync';
 import {
   DEFAULT_PROFILE_AVATAR,
   DEFAULT_PROFILE_DEVICE_LABEL,
@@ -202,9 +204,35 @@ struct Index {
   // 落盘后广播；侧边栏搜索源（searchProjects）按最新数据重载，解决冷启动异步
   // 同步/迁移完成后搜索仍显示旧数据的问题
   @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
+  private syncPollTimer: number = -1;
+  private syncPollTicks: number = 0;
 
   private onDataTick(): void {
     this.searchProjects = loadProjectsAndSchedules();
+  }
+
+  private startForegroundSyncPolling(): void {
+    if (this.syncPollTimer >= 0) {
+      return;
+    }
+    this.syncPollTimer = setInterval(() => {
+      const inFg: boolean | undefined = AppStorage.get<boolean>('gnx_app_in_foreground');
+      if (inFg === false) {
+        return;
+      }
+      this.syncPollTicks += 1;
+      ClipboardSyncEngine.triggerBackground();
+      if (this.syncPollTicks % 10 === 0) {
+        FolderSyncEngine.triggerBackground(this.hostContext());
+      }
+    }, 3000);
+  }
+
+  aboutToDisappear(): void {
+    if (this.syncPollTimer >= 0) {
+      clearInterval(this.syncPollTimer);
+      this.syncPollTimer = -1;
+    }
   }
 
   aboutToAppear(): void {
@@ -212,6 +240,7 @@ struct Index {
     ContactStore.ensureSeeded();
     this.searchProjects = loadProjectsAndSchedules();
     this.searchContacts = ContactStore.load();
+    this.startForegroundSyncPolling();
     // Issue #7 v8 阶段三 + PR #11 审查修复②：旧式单日日程迁移到 ScheduleStore
     // 必须先完成"下行同步 + 旧 Project 操作有效对账"，再基于最新远端状态执行——
     // 迁移在 downSync 成功（远端状态已知）后进行，否则本轮推迟到下次联网启动

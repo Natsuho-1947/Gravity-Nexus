@@ -465,6 +465,14 @@ struct GNXSyncCoreTests {
         let cleared = try await client.clearClipboard()
         #expect(cleared.rev == 3)
         #expect(cleared.latest == nil)
+
+        // Switching to a fresh backend starting at rev=1 must still auto-apply!
+        let freshServer = InMemoryStorageServer()
+        let freshClient = StorageClient(transport: freshServer)
+        _ = try await freshClient.pushClipboard(text: "Fresh Reset", sourceDevice: "Fold S", sourcePlatform: "harmonyos")
+        let resetPull = try await coordinator.pullRemote(config: cfg, deviceLabel: "Mac mini", client: freshClient)
+        #expect(resetPull.snapshot.rev == 1)
+        #expect(resetPull.textToApplyLocally == "Fresh Reset")
     }
 
     @Test("Pasteboard filtering: blocks concealed secrets, file URLs & oversize text")

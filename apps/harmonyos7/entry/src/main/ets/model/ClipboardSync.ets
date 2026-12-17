@@ -55,6 +55,7 @@ export interface PersistedClipboardState {
   rev: number;
   lastPushedSha256: string;
   lastAppliedSha256: string;
+  lastAppliedId: string;
   latest: ClipboardEntry | null;
   history: ClipboardEntry[];
   lastSyncAt: string;
@@ -67,6 +68,7 @@ function defaultState(): PersistedClipboardState {
     rev: 0,
     lastPushedSha256: '',
     lastAppliedSha256: '',
+    lastAppliedId: '',
     latest: null,
     history: [],
     lastSyncAt: '',
@@ -108,6 +110,7 @@ export class ClipboardSyncEngine {
         rev: typeof parsed.rev === 'number' ? parsed.rev : 0,
         lastPushedSha256: typeof parsed.lastPushedSha256 === 'string' ? parsed.lastPushedSha256 : '',
         lastAppliedSha256: typeof parsed.lastAppliedSha256 === 'string' ? parsed.lastAppliedSha256 : '',
+        lastAppliedId: typeof parsed.lastAppliedId === 'string' ? parsed.lastAppliedId : '',
         latest: parsed.latest !== undefined && parsed.latest !== null ? parsed.latest : null,
         history: parsed.history instanceof Array ? parsed.history : [],
         lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : '',
@@ -155,6 +158,9 @@ export class ClipboardSyncEngine {
     );
     state.rev = res.rev;
     state.lastPushedSha256 = sha;
+    if (res.latest !== null) {
+      state.lastAppliedId = res.latest.id;
+    }
     state.latest = res.latest;
     state.history = res.history;
     state.lastSyncAt = new Date().toISOString();
@@ -183,18 +189,23 @@ export class ClipboardSyncEngine {
   static async pullRemote(applyToPasteboard: boolean): Promise<PersistedClipboardState> {
     let state: PersistedClipboardState = ClipboardSyncEngine.loadState();
     const snap: ClipboardSnapshot = await ClipboardClient.fetch();
-    const hadNewRev: boolean = snap.rev > state.rev;
+    const hadNewEntry: boolean = snap.latest !== null
+      && (snap.rev !== state.rev || snap.latest.id !== state.lastAppliedId);
     state.rev = snap.rev;
     state.latest = snap.latest;
     state.history = snap.history;
     state.lastSyncAt = new Date().toISOString();
     state.statusIsError = false;
 
-    if (applyToPasteboard && snap.latest !== null && hadNewRev) {
+    if (snap.latest === null) {
+      state.lastAppliedId = '';
+    } else if (applyToPasteboard && hadNewEntry) {
       const remote: ClipboardEntry = snap.latest;
-      const fromOtherDevice: boolean = remote.sourceDevice !== ClipboardSyncEngine.deviceLabel();
+      const fromOtherDevice: boolean = remote.sourceDevice !== ClipboardSyncEngine.deviceLabel()
+        || remote.sourcePlatform !== 'harmonyos';
       const unseenSha: boolean = remote.sha256 !== state.lastPushedSha256
         && remote.sha256 !== state.lastAppliedSha256;
+      state.lastAppliedId = remote.id;
       if (fromOtherDevice && unseenSha && ThemeStore.clipboardAutoWrite()) {
         await ClipboardSyncEngine.bridge().writeText(remote.text);
         state.lastAppliedSha256 = remote.sha256;
@@ -218,6 +229,7 @@ export class ClipboardSyncEngine {
     await ClipboardSyncEngine.bridge().writeText(entry.text);
     state.lastAppliedSha256 = entry.sha256;
     state.lastPushedSha256 = entry.sha256;
+    state.lastAppliedId = entry.id;
     state.statusIsError = false;
     state.statusMsg = '已复制到 Fold S 系统剪贴板';
     ClipboardSyncEngine.saveState(state);
@@ -230,6 +242,7 @@ export class ClipboardSyncEngine {
       rev: snap.rev,
       lastPushedSha256: '',
       lastAppliedSha256: '',
+      lastAppliedId: '',
       latest: null,
       history: [],
       lastSyncAt: new Date().toISOString(),

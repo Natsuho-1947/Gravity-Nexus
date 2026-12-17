@@ -211,5 +211,47 @@ export default function clipboardSyncTest() {
       expect(cleared.latest === null).assertTrue();
       expect(cleared.history.length).assertEqual(0);
     });
+
+    it('recovers and auto-pulls when backend rev resets after server restart or switch', 0, async () => {
+      ThemeStore.setClipboardSyncEnabled(true);
+      ThemeStore.setClipboardAutoWrite(true);
+      bridge.denySilentRead = true;
+
+      // Client sees rev=3 first
+      const sha1: string = await mockSha(new Uint8Array([79, 108, 100]));
+      server.rev = 3;
+      server.history = [{
+        id: 'old-3',
+        rev: 3,
+        kind: 'text',
+        text: 'Old',
+        sha256: sha1,
+        sourceDevice: 'Mac mini',
+        sourcePlatform: 'macos',
+        createdAt: '2026-12-17T08:00:00.000Z',
+        expiresAt: '2026-12-17T09:00:00.000Z'
+      }];
+      const st1: PersistedClipboardState = await ClipboardSyncEngine.pullRemote(true);
+      expect(st1.rev).assertEqual(3);
+      expect(bridge.text).assertEqual('Old');
+
+      // Simulate backend switched/reset -> rev drops to 1 with new id
+      const sha2: string = await mockSha(new Uint8Array([78, 101, 119]));
+      server.rev = 1;
+      server.history = [{
+        id: 'fresh-1',
+        rev: 1,
+        kind: 'text',
+        text: 'New',
+        sha256: sha2,
+        sourceDevice: 'Mac mini',
+        sourcePlatform: 'macos',
+        createdAt: '2026-12-17T08:10:00.000Z',
+        expiresAt: '2026-12-17T09:10:00.000Z'
+      }];
+      const st2: PersistedClipboardState = await ClipboardSyncEngine.pullRemote(true);
+      expect(st2.rev).assertEqual(1);
+      expect(bridge.text).assertEqual('New');
+    });
   });
 }

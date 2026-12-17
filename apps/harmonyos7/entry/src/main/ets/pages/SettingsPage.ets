@@ -197,6 +197,9 @@ export struct SettingsPage {
     this.draftDevice = this.deviceLabel;
     this.draftUrl = this.serverUrl;
     this.draftToken = this.serverToken;
+    if (ThemeStore.clipboardSyncEnabled()) {
+      this.pullClipboardNow();
+    }
   }
 
   private hostContext(): common.Context | undefined {

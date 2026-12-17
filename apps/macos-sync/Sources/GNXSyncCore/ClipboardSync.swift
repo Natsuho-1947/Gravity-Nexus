@@ -161,6 +161,7 @@ public struct ClipboardPullOutcome: Equatable, Sendable {
 /// 跨端剪贴板双向协调器（带 SHA-256 防回环去重）
 public actor ClipboardSyncCoordinator {
     private var lastRemoteRev: Int = -1
+    private var lastRemoteEntryId: String = ""
     private var lastPushedSha256: String = ""
     private var lastAppliedRemoteSha256: String = ""
 
@@ -168,6 +169,7 @@ public actor ClipboardSyncCoordinator {
 
     public func resetTracking() {
         lastRemoteRev = -1
+        lastRemoteEntryId = ""
         lastPushedSha256 = ""
         lastAppliedRemoteSha256 = ""
     }
@@ -196,7 +198,10 @@ public actor ClipboardSyncCoordinator {
             retentionMinutes: config.retentionMinutes
         )
         lastPushedSha256 = sha
-        lastRemoteRev = max(lastRemoteRev, result.rev)
+        lastRemoteRev = result.rev
+        if let latest = result.latest {
+            lastRemoteEntryId = latest.id
+        }
         return result
     }
 
@@ -208,17 +213,23 @@ public actor ClipboardSyncCoordinator {
         let snapshot = try await client.fetchClipboard()
         var applyText: String? = nil
 
-        if let latest = snapshot.latest, snapshot.rev > lastRemoteRev {
-            lastRemoteRev = snapshot.rev
-            if config.autoWriteToPasteboard,
-               latest.sha256 != lastPushedSha256,
-               latest.sha256 != lastAppliedRemoteSha256,
-               latest.sourceDevice != deviceLabel {
-                lastAppliedRemoteSha256 = latest.sha256
-                applyText = latest.text
+        if let latest = snapshot.latest {
+            let isNewSnapshot = (snapshot.rev != lastRemoteRev || latest.id != lastRemoteEntryId)
+            if isNewSnapshot {
+                lastRemoteRev = snapshot.rev
+                lastRemoteEntryId = latest.id
+                let fromOtherEndpoint = (latest.sourcePlatform != "macos" || latest.sourceDevice != deviceLabel)
+                if config.autoWriteToPasteboard,
+                   latest.sha256 != lastPushedSha256,
+                   latest.sha256 != lastAppliedRemoteSha256,
+                   fromOtherEndpoint {
+                    lastAppliedRemoteSha256 = latest.sha256
+                    applyText = latest.text
+                }
             }
-        } else if snapshot.latest == nil {
-            lastRemoteRev = max(lastRemoteRev, snapshot.rev)
+        } else {
+            lastRemoteRev = snapshot.rev
+            lastRemoteEntryId = ""
         }
 
         return ClipboardPullOutcome(snapshot: snapshot, textToApplyLocally: applyText)

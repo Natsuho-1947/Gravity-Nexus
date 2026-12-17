@@ -98,6 +98,9 @@ public final class SyncAppModel: ObservableObject {
             await self.refreshBackendAndNetworkStatus()
             self.restartBackgroundWatchers()
             self.restartClipboardWatcher()
+            if self.config.enabled && !self.config.rootDir.isEmpty {
+                await self.syncNow()
+            }
             if self.extensions.clipboard.enabled {
                 await self.syncClipboardNow(pushCurrent: false)
             }
@@ -220,7 +223,12 @@ public final class SyncAppModel: ObservableObject {
         statusIsError = false
         statusMessage = "已绑定同步目录：\(path)"
         restartBackgroundWatchers()
-        Task { await refreshLocalScan() }
+        Task {
+            await refreshLocalScan()
+            if config.enabled {
+                await syncNow()
+            }
+        }
     }
 
     public func openFolderInFinder(relPath: String = "") {
@@ -256,6 +264,12 @@ public final class SyncAppModel: ObservableObject {
         restartBackgroundWatchers()
         statusIsError = false
         statusMessage = "连接与账号设置已保存"
+        Task {
+            await clipboardCoordinator.resetTracking()
+            if extensions.clipboard.enabled {
+                await syncClipboardNow(pushCurrent: false)
+            }
+        }
     }
 
     public func setFolderSyncEnabled(_ enabled: Bool) {
@@ -585,11 +599,13 @@ public final class SyncAppModel: ObservableObject {
         guard config.enabled, !config.rootDir.isEmpty else { return }
 
         let interval = TimeInterval(max(5, config.autoSyncIntervalSec))
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        let folderTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.syncNow()
             }
         }
+        RunLoop.main.add(folderTimer, forMode: .common)
+        timer = folderTimer
 
         let fd = open(config.rootDir, O_EVTONLY)
         if fd >= 0 {
