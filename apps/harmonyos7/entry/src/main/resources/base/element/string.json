@@ -17,6 +17,10 @@
       "value": "将 GNX 日程同步到系统日历的专属账户，方便在系统日历中查看"
     },
     {
+      "name": "pasteboard_permission_reason",
+      "value": "在前台或回到窗口时读取本机新复制的文本并双向同步至跨端设备"
+    },
+    {
       "name": "StatusBarAbility_label",
       "value": "GNX 剪贴板"
     },

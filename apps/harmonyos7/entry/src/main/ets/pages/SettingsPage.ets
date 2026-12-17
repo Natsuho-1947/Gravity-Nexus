@@ -70,7 +70,11 @@ import {
 import { PhotoImportBridge, PhotoImportResult } from '../net/PhotoImportBridge';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { ScheduleProposalStore } from '../model/Schedule';
-import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
+import {
+  ClipboardSyncEngine,
+  KEY_CLIPBOARD_READ_PERMISSION,
+  PersistedClipboardState
+} from '../model/ClipboardSync';
 import { ClipboardNotifier } from '../model/ClipboardNotifier';
 import { BackgroundKeepAlive, KEY_KEEPALIVE_STATUS } from '../model/BackgroundKeepAlive';
 import { ClipboardEntry } from '../net/ClipboardClient';
@@ -163,6 +167,7 @@ export struct SettingsPage {
   @StorageLink(KEY_CLIPBOARD_STATE) private clipStateJson: string = DEFAULT_CLIPBOARD_STATE;
   @StorageLink(KEY_CLIPBOARD_SSE_CONNECTED) private clipSseConnected: boolean = false;
   @StorageLink(KEY_KEEPALIVE_STATUS) private clipKeepAliveStatus: string = '';
+  @StorageLink(KEY_CLIPBOARD_READ_PERMISSION) private clipReadPerm: string = 'unknown';
 
   @StorageLink(KEY_NOTIFY_ENABLED) private notifyEnabledRaw: string = DEFAULT_NOTIFY_ENABLED;
   @StorageLink(KEY_NOTIFY_PROPOSALS) private notifyProposalsRaw: string = DEFAULT_NOTIFY_PROPOSALS;
@@ -207,6 +212,7 @@ export struct SettingsPage {
     this.draftUrl = this.serverUrl;
     this.draftToken = this.serverToken;
     this.applyPendingNavigation();
+    ClipboardSyncEngine.refreshReadPermissionState().catch(() => {});
     if (ThemeStore.clipboardSyncEnabled()) {
       this.pullClipboardNow();
     }
@@ -1285,6 +1291,7 @@ export struct SettingsPage {
                 BackgroundKeepAlive.syncWithClipboardSetting(this.hostContext()).catch(() => {});
                 if (isOn) {
                   ClipboardSyncEngine.startRealtimeSync();
+                  ClipboardSyncEngine.ensureReadPermission(this.hostContext(), true).catch(() => {});
                   this.pullClipboardNow();
                 } else {
                   ClipboardSyncEngine.stopRealtimeSync();
@@ -1315,6 +1322,51 @@ export struct SettingsPage {
           .width('100%')
 
           this.clipNotifyToggleRow()
+
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('本机剪贴板自动读取权限')
+                .fontSize(13)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text(this.clipReadPerm === 'granted'
+                ? '已授权：在 GNX 内复制或切回窗口时自动上传至 Mac'
+                : '需授权 READ_PASTEBOARD，否则仅可通过下方安全“粘贴”按钮手动上传')
+                .fontSize(11)
+                .fontColor(this.clipReadPerm === 'granted'
+                  ? ThemeStore.textTertiary(this.textLight)
+                  : '#FF9F0A')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            if (this.clipReadPerm === 'granted') {
+              Text('已开启')
+                .fontSize(11)
+                .fontColor(this.palette().accent)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(8)
+                .backgroundColor(this.palette().navActiveBg)
+            } else {
+              MacFloat({ radius: 9 }) {
+                Text('一键授权')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeStore.onAccent(this.themeId))
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .borderRadius(9)
+                  .backgroundColor(this.palette().accent)
+                  .onClick(() => {
+                    ClipboardSyncEngine.ensureReadPermission(this.hostContext(), true)
+                      .then((granted: boolean) => {
+                        this.clipLocalHint = granted
+                          ? '已授予剪贴板读取权限，可自动双向同步'
+                          : '未获得自动读取权限，可前往系统隐私设置允许 GNX 读取剪贴板，或直接点“粘贴”发送';
+                      });
+                  })
+              }
+            }
+          }
+          .width('100%')
 
           Column({ space: 6 }) {
             Text('云端保留时长')

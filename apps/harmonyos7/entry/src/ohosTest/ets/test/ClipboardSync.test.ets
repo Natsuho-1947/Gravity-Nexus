@@ -360,5 +360,33 @@ export default function clipboardSyncTest() {
       await ClipboardSyncEngine.applyRemoteSnapshot(snapOff, true);
       expect(AppStorage.get<string>(KEY_CLIPBOARD_TOAST_JSON)).assertEqual('');
     });
+
+    it('preserves pending changeCount when background read fails and auto-pushes once window regains focus', 0, async () => {
+      ThemeStore.setClipboardSyncEnabled(true);
+      bridge.denySilentRead = true;
+      bridge.text = 'Copied in browser on Fold S';
+      bridge.changeCount = 9;
+
+      // 首次后台/失焦触发尝试失败：不得吞掉 changeCount，也不应在同个被拒计数上空转刷接口
+      await ClipboardSyncEngine.trySilentPushLocal(false);
+      const readsAfterDeny: number = bridge.readCalls;
+      expect(readsAfterDeny).assertEqual(1);
+
+      await ClipboardSyncEngine.trySilentPushLocal(false);
+      expect(bridge.readCalls).assertEqual(readsAfterDeny);
+
+      // 切回 GNX 窗口获焦（bypassDenied = true），再次尝试读取并成功上传到服务端
+      bridge.denySilentRead = false;
+      await ClipboardSyncEngine.trySilentPushLocal(true);
+      expect(bridge.readCalls).assertEqual(readsAfterDeny + 1);
+      const pushedState: PersistedClipboardState = ClipboardSyncEngine.loadState();
+      expect(pushedState.latest !== null).assertTrue();
+      expect(pushedState.latest!.text).assertEqual('Copied in browser on Fold S');
+      expect(pushedState.latest!.sourcePlatform).assertEqual('harmonyos');
+
+      // 上传成功后同一 changeCount 不重复触发读取
+      await ClipboardSyncEngine.trySilentPushLocal(true);
+      expect(bridge.readCalls).assertEqual(readsAfterDeny + 1);
+    });
   });
 }

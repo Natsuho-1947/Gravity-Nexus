@@ -664,6 +664,24 @@ export struct HomePage {
       });
   }
 
+  private pushClipboardFromHome(): void {
+    if (this.clipBusy) {
+      return;
+    }
+    this.clipBusy = true;
+    this.clipActionHint = '推送中…';
+    ClipboardSyncEngine.pushFromPasteButton()
+      .then((st: PersistedClipboardState) => {
+        this.clipActionHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipActionHint = '推送失败：' + err.message;
+      })
+      .finally(() => {
+        this.clipBusy = false;
+      });
+  }
+
   private clearClipboardFromHome(): void {
     if (this.clipBusy) {
       return;
@@ -722,6 +740,25 @@ export struct HomePage {
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeStore.textPrimary(this.textLight))
             .layoutWeight(1)
+
+          MacFloat({ radius: 14 }) {
+            PasteButton({
+              icon: PasteIconStyle.LINES,
+              text: PasteDescription.PASTE,
+              buttonType: ButtonType.Capsule
+            })
+              .fontSize(11)
+              .fontColor(ThemeStore.onAccent(this.themeId))
+              .backgroundColor(ThemeStore.accent(this.themeId))
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                if (result === PasteButtonOnClickResult.SUCCESS) {
+                  this.pushClipboardFromHome();
+                } else {
+                  this.clipActionHint = '未获取粘贴授权，请重试';
+                }
+              })
+          }
 
           Row({ space: 5 }) {
             Circle({ width: 6, height: 6 })

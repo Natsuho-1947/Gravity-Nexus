@@ -30,6 +30,14 @@ struct StatusBarPanel {
   @State private busy: boolean = false;
   @State private hintMsg: string = '';
 
+  aboutToAppear(): void {
+    if (ThemeStore.clipboardSyncEnabled()) {
+      ClipboardSyncEngine.trySilentPushLocal(true).catch(() => {
+        // ignore
+      });
+    }
+  }
+
   private palette(): ThemePalette {
     return ThemeStore.paletteById(this.themeId);
   }
