@@ -181,6 +181,35 @@ public struct StorageClient: Sendable {
         }
     }
 
+    public func listVersions(id: String) async throws -> [VersionMeta] {
+        let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let resp = try await transport.send(method: "GET", path: "/files/\(encodedId)/versions", headers: [:], body: nil)
+        guard resp.status == 200 else {
+            throw makeError(resp, fallback: "获取版本历史失败")
+        }
+        let decoded = try JSONDecoder().decode(VersionListPayload.self, from: resp.body)
+        return decoded.versions
+    }
+
+    public func downloadVersion(id: String, rev: Int) async throws -> DownloadResult {
+        let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let resp = try await transport.send(
+            method: "GET",
+            path: "/files/\(encodedId)/versions/\(rev)/content",
+            headers: [:],
+            body: nil
+        )
+        guard resp.status == 200 else {
+            throw makeError(resp, fallback: "下载历史版本失败")
+        }
+        let expected = (resp.headers["x-file-sha256"] ?? "").lowercased()
+        let actual = PathSafety.sha256Hex(data: resp.body)
+        if expected.isEmpty || expected != actual {
+            throw StorageApiError(status: resp.status, code: "HASH_MISMATCH", message: "版本文件 SHA-256 校验失败，已拒绝保存")
+        }
+        return DownloadResult(data: resp.body, sha256: actual, rev: rev)
+    }
+
     public func uploadFileChunked(
         fileURL: URL,
         relPath: String,

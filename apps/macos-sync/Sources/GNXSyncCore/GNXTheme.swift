@@ -82,6 +82,10 @@ public struct ThemeConfig: Codable, Equatable, Sendable {
     public var glassBlur: Int
     public var glassOpacity: Int
     public var reduceMotion: Bool
+    public var wallpaperUri: String
+    public var wallpaperScrim: Int
+    public var wallpaperBlur: Int
+    public var wallpaperIsDark: Bool
 
     public init(
         themeId: String = "warm_gold",
@@ -91,7 +95,11 @@ public struct ThemeConfig: Codable, Equatable, Sendable {
         glassStyle: GlassStyle = .frosted,
         glassBlur: Int = 22,
         glassOpacity: Int = 24,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        wallpaperUri: String = "",
+        wallpaperScrim: Int = 22,
+        wallpaperBlur: Int = 4,
+        wallpaperIsDark: Bool = false
     ) {
         self.themeId = themeId
         self.followSystem = followSystem
@@ -101,6 +109,77 @@ public struct ThemeConfig: Codable, Equatable, Sendable {
         self.glassBlur = max(4, min(36, glassBlur))
         self.glassOpacity = max(8, min(55, glassOpacity))
         self.reduceMotion = reduceMotion
+        self.wallpaperUri = wallpaperUri
+        self.wallpaperScrim = max(0, min(80, wallpaperScrim))
+        self.wallpaperBlur = max(0, min(28, wallpaperBlur))
+        self.wallpaperIsDark = wallpaperIsDark
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case themeId
+        case followSystem
+        case lastLightThemeId
+        case lastDarkThemeId
+        case glassStyle
+        case glassBlur
+        case glassOpacity
+        case reduceMotion
+        case wallpaperUri
+        case wallpaperScrim
+        case wallpaperBlur
+        case wallpaperIsDark
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            themeId: try c.decodeIfPresent(String.self, forKey: .themeId) ?? "warm_gold",
+            followSystem: try c.decodeIfPresent(Bool.self, forKey: .followSystem) ?? true,
+            lastLightThemeId: try c.decodeIfPresent(String.self, forKey: .lastLightThemeId) ?? "warm_gold",
+            lastDarkThemeId: try c.decodeIfPresent(String.self, forKey: .lastDarkThemeId) ?? "obsidian_violet",
+            glassStyle: try c.decodeIfPresent(GlassStyle.self, forKey: .glassStyle) ?? .frosted,
+            glassBlur: try c.decodeIfPresent(Int.self, forKey: .glassBlur) ?? 22,
+            glassOpacity: try c.decodeIfPresent(Int.self, forKey: .glassOpacity) ?? 24,
+            reduceMotion: try c.decodeIfPresent(Bool.self, forKey: .reduceMotion) ?? false,
+            wallpaperUri: try c.decodeIfPresent(String.self, forKey: .wallpaperUri) ?? "",
+            wallpaperScrim: try c.decodeIfPresent(Int.self, forKey: .wallpaperScrim) ?? 22,
+            wallpaperBlur: try c.decodeIfPresent(Int.self, forKey: .wallpaperBlur) ?? 4,
+            wallpaperIsDark: try c.decodeIfPresent(Bool.self, forKey: .wallpaperIsDark) ?? false
+        )
+    }
+}
+
+public struct WallpaperPreset: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let subtitle: String
+    public let isDark: Bool
+    public let bgTopHex: String
+    public let bgMidHex: String
+    public let bgBottomHex: String
+    public let glowAHex: String
+    public let glowBHex: String
+
+    public init(
+        id: String,
+        name: String,
+        subtitle: String,
+        isDark: Bool,
+        bgTopHex: String,
+        bgMidHex: String,
+        bgBottomHex: String,
+        glowAHex: String,
+        glowBHex: String
+    ) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.isDark = isDark
+        self.bgTopHex = bgTopHex
+        self.bgMidHex = bgMidHex
+        self.bgBottomHex = bgBottomHex
+        self.glowAHex = glowAHex
+        self.glowBHex = glowBHex
     }
 }
 
@@ -204,6 +283,56 @@ public enum GNXTheme {
             cardSurfaceHex: "#25272C"
         )
     ]
+
+    public static let wallpaperPresets: [WallpaperPreset] = [
+        WallpaperPreset(
+            id: "preset:horizon",
+            name: "深海微澜",
+            subtitle: "Mac 夜间深蓝柔和渐变",
+            isDark: true,
+            bgTopHex: "#0F172A",
+            bgMidHex: "#1E293B",
+            bgBottomHex: "#334155",
+            glowAHex: "#4838BDF8",
+            glowBHex: "#36818CF8"
+        ),
+        WallpaperPreset(
+            id: "preset:aurora",
+            name: "静谧极光",
+            subtitle: "曜石深空与紫青极光",
+            isDark: true,
+            bgTopHex: "#0B1020",
+            bgMidHex: "#1B1738",
+            bgBottomHex: "#111827",
+            glowAHex: "#52A78BFA",
+            glowBHex: "#3B2DD4BF"
+        ),
+        WallpaperPreset(
+            id: "preset:linen",
+            name: "极简铝箔",
+            subtitle: "Mac 银灰漫反射光面",
+            isDark: false,
+            bgTopHex: "#F8FAFC",
+            bgMidHex: "#E2E8F0",
+            bgBottomHex: "#CBD5E1",
+            glowAHex: "#38FFFFFF",
+            glowBHex: "#2E64748B"
+        )
+    ]
+
+    public static func wallpaperPreset(id: String) -> WallpaperPreset? {
+        wallpaperPresets.first(where: { $0.id == id })
+    }
+
+    public static func resolvedSurfaceIsDark(palette: GNXPalette, theme: ThemeConfig) -> Bool {
+        if let preset = wallpaperPreset(id: theme.wallpaperUri) {
+            return preset.isDark
+        }
+        if !theme.wallpaperUri.isEmpty {
+            return theme.wallpaperIsDark
+        }
+        return palette.isDark
+    }
 
     public static func palette(id: String) -> GNXPalette {
         palettes.first(where: { $0.id == id }) ?? palettes[0]

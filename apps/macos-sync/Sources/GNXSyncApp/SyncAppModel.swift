@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import GNXSyncCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 public enum SyncSettingsTab: String, CaseIterable, Identifiable {
     case files = "文件同步"
@@ -44,6 +45,12 @@ public final class SyncAppModel: ObservableObject {
     @Published public var publicActionIsError: Bool = false
     @Published public var publicBusy: Bool = false
     @Published public var inspection: WorkspaceInspection = WorkspaceInspection()
+    @Published public var localDirectories: [String] = []
+    @Published public var currentWorkspaceDir: String = ""
+    @Published public var copiedWorkspaceFile: FileClipboardPayload?
+    @Published public var versionTarget: WorkspaceNode?
+    @Published public var versionItems: [VersionMeta] = []
+    @Published public var versionLoading: Bool = false
     @Published public var conflicts: [FileConflictRecord] = []
     @Published public var isSyncing: Bool = false
     @Published public var statusMessage: String = ""
@@ -153,6 +160,7 @@ public final class SyncAppModel: ObservableObject {
         self.inspection = next
         self.conflicts = store.load().conflicts
         self.config = store.load().config
+        self.localDirectories = WorkspaceBrowser.listLocalDirectories(rootDir: self.config.rootDir)
     }
 
     public func syncNow() async {
@@ -177,6 +185,7 @@ public final class SyncAppModel: ObservableObject {
         let latestState = store.load()
         self.conflicts = latestState.conflicts
         self.config = latestState.config
+        self.localDirectories = WorkspaceBrowser.listLocalDirectories(rootDir: self.config.rootDir)
 
         if summary.offline {
             statusIsError = true
@@ -200,6 +209,260 @@ public final class SyncAppModel: ObservableObject {
             statusIsError = true
             statusMessage = "处理冲突失败：\(error.localizedDescription)"
         }
+    }
+
+    // MARK: - Finder Workspace Actions
+
+    public func createWorkspaceFolder(named rawName: String) async {
+        guard !config.rootDir.isEmpty else {
+            statusIsError = true
+            statusMessage = "请先绑定同步目录"
+            return
+        }
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "")
+            .replacingOccurrences(of: "\\", with: "")
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {
+            statusIsError = true
+            statusMessage = "请输入合法的文件夹名称"
+            return
+        }
+        let rel = currentWorkspaceDir.isEmpty ? trimmed : "\(currentWorkspaceDir)/\(trimmed)"
+        let targetURL = URL(fileURLWithPath: config.rootDir, isDirectory: true).appendingPathComponent(rel, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: targetURL, withIntermediateDirectories: true)
+            statusIsError = false
+            statusMessage = "已新建文件夹「\(trimmed)」"
+            await refreshLocalScan()
+        } catch {
+            statusIsError = true
+            statusMessage = "新建文件夹失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func importFilesIntoWorkspace(immediatelySync: Bool = false) async {
+        guard !config.rootDir.isEmpty else {
+            statusIsError = true
+            statusMessage = "请先在设置中绑定本地同步文件夹"
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = immediatelySync ? "上传到当前目录" : "导入到当前目录"
+        panel.message = "选择要添加到 Gravity Nexus 工作区的文件"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        let baseDirURL = targetDirectoryURL()
+        try? FileManager.default.createDirectory(at: baseDirURL, withIntermediateDirectories: true)
+
+        var imported = 0
+        for srcURL in panel.urls {
+            let uniqueName = uniqueFileName(in: baseDirURL, preferred: srcURL.lastPathComponent)
+            let destURL = baseDirURL.appendingPathComponent(uniqueName)
+            do {
+                try FileManager.default.copyItem(at: srcURL, to: destURL)
+                imported += 1
+            } catch {
+                statusIsError = true
+                statusMessage = "导入「\(srcURL.lastPathComponent)」失败：\(error.localizedDescription)"
+            }
+        }
+        guard imported > 0 else { return }
+        statusIsError = false
+        statusMessage = "已添加 \(imported) 个文件到\(currentWorkspaceDir.isEmpty ? "根目录" : currentWorkspaceDir)"
+        await refreshLocalScan()
+        if immediatelySync || config.enabled {
+            await syncNow()
+        }
+    }
+
+    public func copyWorkspaceFile(_ node: WorkspaceNode) {
+        guard !node.isFolder else { return }
+        copiedWorkspaceFile = FileClipboardPayload(
+            relPath: node.relPath,
+            name: node.name,
+            fileId: node.fileId,
+            isRemoteOnly: node.syncStatus == .remoteOnly,
+            size: node.size,
+            sha256: node.sha256
+        )
+        statusIsError = false
+        statusMessage = "已复制「\(node.name)」，切换目录后右键或点「+」即可粘贴"
+    }
+
+    public func pasteCopiedWorkspaceFile() async {
+        guard let item = copiedWorkspaceFile, !config.rootDir.isEmpty else { return }
+        let destDirURL = targetDirectoryURL()
+        try? FileManager.default.createDirectory(at: destDirURL, withIntermediateDirectories: true)
+        let uniqueName = uniqueFileName(in: destDirURL, preferred: item.name)
+        let destURL = destDirURL.appendingPathComponent(uniqueName)
+
+        let rootURL = URL(fileURLWithPath: config.rootDir, isDirectory: true)
+        let srcLocalURL = rootURL.appendingPathComponent(item.relPath)
+        do {
+            if FileManager.default.fileExists(atPath: srcLocalURL.path) {
+                try FileManager.default.copyItem(at: srcLocalURL, to: destURL)
+            } else if !item.fileId.isEmpty {
+                let client = StorageClient(baseURL: config.serverURL, token: config.serverToken, stateStore: store)
+                let res = try await client.download(id: item.fileId)
+                try res.data.write(to: destURL, options: .atomic)
+            } else {
+                statusIsError = true
+                statusMessage = "源文件已不在本地，无法粘贴"
+                return
+            }
+            statusIsError = false
+            statusMessage = "已粘贴为「\(uniqueName)」"
+            await refreshLocalScan()
+            if config.enabled {
+                await syncNow()
+            }
+        } catch {
+            statusIsError = true
+            statusMessage = "粘贴失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func openWorkspaceNode(_ node: WorkspaceNode) async {
+        if node.isFolder {
+            currentWorkspaceDir = node.relPath
+            return
+        }
+        guard !config.rootDir.isEmpty else { return }
+        let rootURL = URL(fileURLWithPath: config.rootDir, isDirectory: true)
+        let localURL = rootURL.appendingPathComponent(node.relPath)
+        if FileManager.default.fileExists(atPath: localURL.path) {
+            NSWorkspace.shared.open(localURL)
+            return
+        }
+        if await downloadWorkspaceNode(node) {
+            if FileManager.default.fileExists(atPath: localURL.path) {
+                NSWorkspace.shared.open(localURL)
+            }
+        }
+    }
+
+    @discardableResult
+    public func downloadWorkspaceNode(_ node: WorkspaceNode) async -> Bool {
+        guard !node.isFolder, !node.fileId.isEmpty, !config.rootDir.isEmpty else { return false }
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken, stateStore: store)
+        do {
+            let res = try await client.download(id: node.fileId)
+            let targetURL = URL(fileURLWithPath: config.rootDir, isDirectory: true).appendingPathComponent(node.relPath)
+            try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try res.data.write(to: targetURL, options: .atomic)
+            store.update { state in
+                state.baselines.removeAll(where: { $0.relPath == node.relPath })
+                state.baselines.append(FileSyncBaseline(
+                    relPath: node.relPath,
+                    fileId: node.fileId,
+                    rev: res.rev,
+                    sha256: res.sha256,
+                    size: Int64(res.data.count),
+                    syncedAt: ISO8601DateFormatter().string(from: Date())
+                ))
+            }
+            statusIsError = false
+            statusMessage = "已下载「\(node.name)」到本地"
+            await refreshLocalScan()
+            return true
+        } catch {
+            statusIsError = true
+            statusMessage = "下载失败：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func deleteWorkspaceNode(_ node: WorkspaceNode) async {
+        guard !config.rootDir.isEmpty else { return }
+        let rootURL = URL(fileURLWithPath: config.rootDir, isDirectory: true)
+        let localURL = rootURL.appendingPathComponent(node.relPath)
+        do {
+            if node.syncStatus == .remoteOnly, !node.fileId.isEmpty {
+                let client = StorageClient(baseURL: config.serverURL, token: config.serverToken, stateStore: store)
+                try await client.remove(id: node.fileId)
+                lastRemoteSnapshot.removeAll(where: { $0.id == node.fileId })
+            }
+            if FileManager.default.fileExists(atPath: localURL.path) {
+                try FileManager.default.removeItem(at: localURL)
+            }
+            if currentWorkspaceDir == node.relPath || currentWorkspaceDir.hasPrefix("\(node.relPath)/") {
+                currentWorkspaceDir = WorkspaceBrowser.parentDir(of: node.relPath)
+            }
+            statusIsError = false
+            statusMessage = "已删除「\(node.name)」"
+            await refreshLocalScan()
+            if config.enabled && node.syncStatus != .remoteOnly {
+                await syncNow()
+            }
+        } catch {
+            statusIsError = true
+            statusMessage = "删除失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func loadVersions(for node: WorkspaceNode) async {
+        guard !node.isFolder, !node.fileId.isEmpty else { return }
+        versionTarget = node
+        versionItems = []
+        versionLoading = true
+        defer { versionLoading = false }
+
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken, stateStore: store)
+        do {
+            let list = try await client.listVersions(id: node.fileId)
+            versionItems = list.sorted(by: { $0.rev > $1.rev })
+        } catch {
+            statusIsError = true
+            statusMessage = "加载历史版本失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func downloadHistoricalVersion(node: WorkspaceNode, version: VersionMeta) async {
+        guard !node.fileId.isEmpty else { return }
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken, stateStore: store)
+        do {
+            let res = try await client.downloadVersion(id: node.fileId, rev: version.rev)
+            let panel = NSSavePanel()
+            let nsName = node.name as NSString
+            let stem = nsName.deletingPathExtension
+            let ext = nsName.pathExtension
+            panel.nameFieldStringValue = ext.isEmpty ? "\(stem)_v\(version.rev)" : "\(stem)_v\(version.rev).\(ext)"
+            if !config.rootDir.isEmpty {
+                panel.directoryURL = targetDirectoryURL()
+            }
+            if panel.runModal() == .OK, let dest = panel.url {
+                try res.data.write(to: dest, options: .atomic)
+                statusIsError = false
+                statusMessage = "已导出历史版本 v\(version.rev) 到「\(dest.lastPathComponent)」"
+                await refreshLocalScan()
+            }
+        } catch {
+            statusIsError = true
+            statusMessage = "下载历史版本失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func targetDirectoryURL() -> URL {
+        let root = URL(fileURLWithPath: config.rootDir, isDirectory: true)
+        let norm = PathSafety.normalizeRelPath(currentWorkspaceDir)
+        return norm.isEmpty ? root : root.appendingPathComponent(norm, isDirectory: true)
+    }
+
+    private func uniqueFileName(in dirURL: URL, preferred: String) -> String {
+        let clean = preferred.replacingOccurrences(of: "/", with: "_")
+        let nsName = clean as NSString
+        let stem = nsName.deletingPathExtension
+        let ext = nsName.pathExtension
+        var candidate = clean
+        var idx = 1
+        while FileManager.default.fileExists(atPath: dirURL.appendingPathComponent(candidate).path) {
+            candidate = ext.isEmpty ? "\(stem) (\(idx))" : "\(stem) (\(idx)).\(ext)"
+            idx += 1
+        }
+        return candidate
     }
 
     // MARK: - Config & Directory
@@ -385,7 +648,7 @@ public final class SyncAppModel: ObservableObject {
             ) {
                 applyClipboardSnapshot(rev: res.rev, latest: res.latest, history: res.history)
                 clipboardIsError = false
-                clipboardStatus = res.deduplicated ? "云端已是最新相同文本" : "已推送到跨端剪贴板（v\(res.rev)）"
+                clipboardStatus = res.deduplicated ? "云端已是最新相同文本" : "已推送到跨端剪贴板"
             }
         } catch {
             clipboardIsError = true
@@ -441,8 +704,8 @@ public final class SyncAppModel: ObservableObject {
             clipboardStatus = "已同步远端剪贴板（来自 \(outcome.snapshot.latest?.sourceDevice ?? "其他设备")）"
         } else if clipboardIsError || clipboardSSEConnected {
             clipboardStatus = clipboardSSEConnected
-                ? "实时推送已连接（v\(outcome.snapshot.rev)）"
-                : "已连接（v\(outcome.snapshot.rev)）"
+                ? "实时推送已连接"
+                : "已连接跨端剪贴板"
         }
         clipboardIsError = false
     }
@@ -571,7 +834,7 @@ public final class SyncAppModel: ObservableObject {
                 ) {
                     applyClipboardSnapshot(rev: res.rev, latest: res.latest, history: res.history)
                     clipboardIsError = false
-                    clipboardStatus = res.deduplicated ? "已与云端同步" : "已自动上传本机剪贴板（v\(res.rev)）"
+                    clipboardStatus = res.deduplicated ? "已与云端同步" : "已自动上传本机剪贴板"
                 }
             } catch {
                 clipboardIsError = true
@@ -643,6 +906,98 @@ public final class SyncAppModel: ObservableObject {
             state.theme.reduceMotion = reduce
         }
         theme = store.load().theme
+    }
+
+    public func selectWallpaper(_ uri: String, isDark: Bool? = nil) {
+        store.update { state in
+            state.theme.wallpaperUri = uri
+            if let isDark {
+                state.theme.wallpaperIsDark = isDark
+            } else if let preset = GNXTheme.wallpaperPreset(id: uri) {
+                state.theme.wallpaperIsDark = preset.isDark
+            } else if uri.isEmpty {
+                state.theme.wallpaperIsDark = false
+            }
+        }
+        theme = store.load().theme
+    }
+
+    public func setWallpaperScrim(_ pct: Int) {
+        store.update { state in
+            state.theme.wallpaperScrim = max(0, min(80, pct))
+        }
+        theme = store.load().theme
+    }
+
+    public func setWallpaperBlur(_ radius: Int) {
+        store.update { state in
+            state.theme.wallpaperBlur = max(0, min(28, radius))
+        }
+        theme = store.load().theme
+    }
+
+    public func pickCustomWallpaper() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "设为背景壁纸"
+        panel.message = "选择一张桌面/照片图片作为 GNX Sync 自定义背景"
+        guard panel.runModal() == .OK, let srcURL = panel.url else { return }
+
+        let dir = SyncStateStore.defaultStateDirectory().appendingPathComponent("wallpapers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let existing = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            for item in existing {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+        let ext = srcURL.pathExtension.isEmpty ? "png" : srcURL.pathExtension
+        let destURL = dir.appendingPathComponent("gnx_wallpaper_\(Int(Date().timeIntervalSince1970)).\(ext)")
+        do {
+            try FileManager.default.copyItem(at: srcURL, to: destURL)
+            let isDark = Self.estimateImageIsDark(at: destURL)
+            selectWallpaper(destURL.path, isDark: isDark)
+            statusIsError = false
+            statusMessage = "已应用自定义背景壁纸"
+        } catch {
+            statusIsError = true
+            statusMessage = "导入壁纸失败：\(error.localizedDescription)"
+        }
+    }
+
+    private static func estimateImageIsDark(at url: URL) -> Bool {
+        guard let image = NSImage(contentsOf: url),
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return false
+        }
+        let width = 16
+        let height = 16
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return false
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var lumaSum = 0.0
+        var count = 0.0
+        for i in stride(from: 0, to: pixels.count - 3, by: 4) {
+            if pixels[i + 3] > 16 {
+                lumaSum += 0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2])
+                count += 1
+            }
+        }
+        let avg = count > 0 ? lumaSum / count : 180.0
+        return avg < 142.0
     }
 
     // MARK: - Watchers
@@ -916,22 +1271,44 @@ public final class SyncAppModel: ObservableObject {
         }
     }
 
-    public func copyPairingSummaryForPhone() {
-        let bestURL: String
-        if networkConfig.publicAccess.enabled, !networkConfig.publicAccess.publicBaseURL.isEmpty {
-            bestURL = networkConfig.publicAccess.publicBaseURL
-        } else if let firstLan = networkRuntime?.lanUrls.first {
-            bestURL = firstLan
+    public func copyLanPairingSummary() {
+        let lanURL: String
+        if let firstLan = networkRuntime?.lanUrls.first {
+            lanURL = firstLan
+        } else if !config.serverURL.hasPrefix("https://") {
+            lanURL = config.serverURL
         } else {
-            bestURL = config.serverURL
+            lanURL = "http://127.0.0.1:\(networkConfig.lanPort)"
         }
         let payload = """
-        GNX 服务端连接配置
-        服务端地址: \(bestURL)
+        GNX 局域网服务端连接配置
+        服务端地址: \(lanURL)
         访问令牌(Token): \(config.serverToken)
         """
         writePasteboardText(payload)
         publicActionIsError = false
-        publicActionStatus = "已复制手机端配置（地址：\(bestURL)）"
+        publicActionStatus = "已复制局域网配置（地址：\(lanURL)）"
+        connectionStatus = "✓ 已复制局域网配置"
+    }
+
+    public func copyPublicPairingSummary() {
+        let baseURL = networkConfig.publicAccess.publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseURL.isEmpty else {
+            publicActionIsError = true
+            publicActionStatus = "请先填写公网域名后再复制公网配置"
+            return
+        }
+        let payload = """
+        GNX 公网服务端连接配置
+        服务端地址: \(baseURL)
+        访问令牌(Token): \(config.serverToken)
+        """
+        writePasteboardText(payload)
+        publicActionIsError = false
+        publicActionStatus = "已复制公网配置（地址：\(baseURL)）"
+    }
+
+    public func copyPairingSummaryForPhone() {
+        copyLanPairingSummary()
     }
 }

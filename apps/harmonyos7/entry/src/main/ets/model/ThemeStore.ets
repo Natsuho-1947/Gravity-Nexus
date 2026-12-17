@@ -39,6 +39,7 @@ export const KEY_SERVER_TOKEN = 'gnx_server_token';
 export const KEY_CALENDAR_SYNC_ENABLED = 'gnx_calendar_sync_enabled';
 export const KEY_CLIPBOARD_SYNC_ENABLED = 'gnx_clipboard_sync_enabled';
 export const KEY_CLIPBOARD_AUTO_WRITE = 'gnx_clipboard_auto_write';
+export const KEY_CLIPBOARD_NOTIFY_ENABLED = 'gnx_clipboard_notify_enabled';
 export const KEY_CLIPBOARD_RETENTION_MINUTES = 'gnx_clipboard_retention_minutes';
 export const KEY_CLIPBOARD_STATE = 'gnx_clipboard_state';
 
@@ -73,6 +74,7 @@ export const DEFAULT_SERVER_TOKEN = 'gnx-dev-token';
 export const DEFAULT_CALENDAR_SYNC_ENABLED = '1';
 export const DEFAULT_CLIPBOARD_SYNC_ENABLED = '0';
 export const DEFAULT_CLIPBOARD_AUTO_WRITE = '1';
+export const DEFAULT_CLIPBOARD_NOTIFY_ENABLED = '1';
 export const DEFAULT_CLIPBOARD_RETENTION_MINUTES = '60';
 export const DEFAULT_CLIPBOARD_STATE = '';
 
@@ -393,6 +395,7 @@ export class ThemeStore {
     AppStorage.setOrCreate<string>(KEY_CALENDAR_SYNC_ENABLED, DEFAULT_CALENDAR_SYNC_ENABLED);
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_SYNC_ENABLED, DEFAULT_CLIPBOARD_SYNC_ENABLED);
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_AUTO_WRITE, DEFAULT_CLIPBOARD_AUTO_WRITE);
+    AppStorage.setOrCreate<string>(KEY_CLIPBOARD_NOTIFY_ENABLED, DEFAULT_CLIPBOARD_NOTIFY_ENABLED);
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_RETENTION_MINUTES, DEFAULT_CLIPBOARD_RETENTION_MINUTES);
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_STATE, DEFAULT_CLIPBOARD_STATE);
     AppStorage.setOrCreate<string>(KEY_NOTIFY_ENABLED, DEFAULT_NOTIFY_ENABLED);
@@ -746,6 +749,14 @@ export class ThemeStore {
 
   static setClipboardAutoWrite(enabled: boolean): void {
     ReliableStore.setString(KEY_CLIPBOARD_AUTO_WRITE, enabled ? '1' : '0');
+  }
+
+  static clipboardNotifyEnabled(): boolean {
+    return AppStorage.get<string>(KEY_CLIPBOARD_NOTIFY_ENABLED) !== '0';
+  }
+
+  static setClipboardNotifyEnabled(enabled: boolean): void {
+    ReliableStore.setString(KEY_CLIPBOARD_NOTIFY_ENABLED, enabled ? '1' : '0');
   }
 
   static clipboardRetentionMinutes(): number {

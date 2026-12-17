@@ -2,239 +2,851 @@ import AppKit
 import GNXSyncCore
 import SwiftUI
 
-public enum SyncFileFilter: String, CaseIterable, Identifiable {
-    case all = "全部"
-    case unsynced = "本地未同步"
-    case synced = "已同步"
-    case remoteOnly = "仅云端"
+// MARK: - 1. 文件库（Mac Finder 树形工作区 · 与 GNX 保持一致）
 
-    public var id: String { rawValue }
+private enum WorkspaceIconHelper {
+    static func symbol(for kind: WorkspaceFileKind) -> String {
+        switch kind {
+        case .folder: return "folder.fill"
+        case .image: return "photo.fill"
+        case .video: return "film.fill"
+        case .audio: return "music.note"
+        case .pdf: return "doc.richtext.fill"
+        case .sheet: return "tablecells.fill"
+        case .doc: return "doc.text.fill"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .archive: return "doc.zipper"
+        case .other: return "doc.fill"
+        }
+    }
+
+    static func color(for kind: WorkspaceFileKind, accent: Color) -> Color {
+        switch kind {
+        case .folder: return Color(red: 0.22, green: 0.65, blue: 0.96)
+        case .image: return Color(red: 0.68, green: 0.36, blue: 0.92)
+        case .video: return Color(red: 0.39, green: 0.40, blue: 0.95)
+        case .audio: return Color(red: 0.96, green: 0.52, blue: 0.16)
+        case .pdf: return Color(red: 0.89, green: 0.25, blue: 0.25)
+        case .sheet: return Color(red: 0.16, green: 0.72, blue: 0.42)
+        case .doc: return Color(red: 0.20, green: 0.50, blue: 0.94)
+        case .code: return Color(red: 0.08, green: 0.66, blue: 0.64)
+        case .archive: return accent
+        case .other: return .secondary
+        }
+    }
+
+    static func statusColor(_ status: WorkspaceEntryStatus, accent: Color) -> Color {
+        switch status {
+        case .folder: return Color(red: 0.22, green: 0.65, blue: 0.96)
+        case .synced: return .green
+        case .pending: return accent
+        case .remoteOnly: return .blue
+        case .conflict: return .orange
+        }
+    }
 }
-
-// MARK: - 1. 文件同步状态（已同步 / 本地未同步 / 冲突裁决）
 
 public struct FilesStatusSectionView: View {
     @ObservedObject public var model: SyncAppModel
-    @State private var filter: SyncFileFilter = .all
+    @State private var filter: WorkspaceFilterMode = .all
+    @State private var sortMode: WorkspaceSortMode = .nameAsc
+    @State private var searchQuery: String = ""
+    @State private var isGridView: Bool = true
+    @State private var selectedKey: String = ""
+    @State private var showSettingsDrawer: Bool = false
+    @State private var showNewFolderPrompt: Bool = false
+    @State private var newFolderName: String = ""
+    @State private var pendingDeleteNode: WorkspaceNode?
+    @State private var syncSpinAngle: Double = 0
+
+    private let gridColumns = [GridItem(.adaptive(minimum: 112, maximum: 136), spacing: 10)]
 
     public var body: some View {
         let palette = model.resolvedPalette
         let accent = Color(gnxHex: palette.accentHex)
+        let nodes = currentNodes()
+        let selectedNode = nodes.first(where: { $0.key == selectedKey })
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             GNXGlassCard(palette: palette, theme: model.theme, paddingAmount: 14) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Image(systemName: model.config.enabled ? "arrow.triangle.2.circlepath.circle.fill" : "pause.circle")
-                                .foregroundColor(model.config.enabled ? accent : .secondary)
-                            Text(model.config.rootDir.isEmpty ? "尚未选择同步目录" : (model.config.rootDir as NSString).lastPathComponent)
-                                .font(.system(size: 14, weight: .semibold))
-                            Text(model.config.enabled ? "自动同步已开启" : "同步已暂停")
-                                .font(.system(size: 11))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(Color(gnxHex: palette.navActiveBgHex))
-                                .foregroundColor(accent)
-                                .clipShape(Capsule())
-                        }
-                        Text(model.config.lastSyncAt.isEmpty
-                             ? "配置好本地目录与服务端后即可与鸿蒙端双向同步"
-                             : "上次同步：\(model.config.lastSyncAt)")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
+                topFinderToolbar(palette: palette, accent: accent)
 
-                    Button("扫描") {
-                        Task { await model.refreshLocalScan() }
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button(model.isSyncing ? "同步中…" : "立即同步") {
-                        Task { await model.syncNow() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .disabled(model.isSyncing)
+                if showNewFolderPrompt {
+                    newFolderBar(palette: palette, accent: accent)
                 }
 
-                if !model.statusMessage.isEmpty {
-                    Text(model.statusMessage)
-                        .font(.system(size: 11))
-                        .foregroundColor(model.statusIsError ? .red : .secondary)
+                if showSettingsDrawer {
+                    workspaceSettingsPanel(palette: palette, accent: accent)
+                }
+
+                filterSortSearchBar(palette: palette, accent: accent)
+
+                if !model.conflicts.isEmpty {
+                    conflictsBanner(palette: palette, accent: accent)
+                }
+
+                Divider()
+
+                workspaceCanvas(nodes: nodes, palette: palette, accent: accent)
+
+                if let target = model.versionTarget {
+                    Divider()
+                    versionHistoryDrawer(node: target, palette: palette, accent: accent)
+                }
+
+                Divider()
+
+                bottomInfoBar(nodes: nodes, selectedNode: selectedNode, accent: accent)
+            }
+        }
+        .alert("确认删除", isPresented: Binding(
+            get: { pendingDeleteNode != nil },
+            set: { if !$0 { pendingDeleteNode = nil } }
+        )) {
+            Button("取消", role: .cancel) {
+                pendingDeleteNode = nil
+            }
+            Button("删除", role: .destructive) {
+                if let target = pendingDeleteNode {
+                    pendingDeleteNode = nil
+                    if selectedKey == target.key {
+                        selectedKey = ""
+                    }
+                    Task { await model.deleteWorkspaceNode(target) }
                 }
             }
-
-            if !model.conflicts.isEmpty {
-                GNXGlassCard(palette: palette, theme: model.theme, paddingAmount: 14) {
-                    HStack {
-                        Label("待处理同步冲突（\(model.conflicts.count) 项）", systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.orange)
-                        Spacer()
-                    }
-                    ForEach(model.conflicts) { conflict in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(conflict.relPath)
-                                .font(.system(size: 12, weight: .medium))
-                            Text("类型：\(conflict.kind.rawValue) · 远端 v\(conflict.remoteRev)（\(formatBytes(conflict.remoteSize))）· 本地（\(formatBytes(conflict.localSize))）")
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                            HStack(spacing: 8) {
-                                Button("保留本地") {
-                                    Task { await model.resolveConflict(id: conflict.id, action: .keepLocal) }
-                                }
-                                .buttonStyle(.bordered)
-                                Button("采用远端") {
-                                    Task { await model.resolveConflict(id: conflict.id, action: .takeRemote) }
-                                }
-                                .buttonStyle(.bordered)
-                                if conflict.kind == .dualEdit {
-                                    Button("另存本地副本 + 拉取远端") {
-                                        Task { await model.resolveConflict(id: conflict.id, action: .saveCopy) }
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(accent)
-                                }
-                            }
-                        }
-                        .padding(10)
-                        .background(Color.orange.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                }
+        } message: {
+            if let target = pendingDeleteNode {
+                Text(target.isFolder
+                     ? "确定删除文件夹「\(target.name)」及其所有内容吗？开启自动同步时将同步移除云端对应文件。"
+                     : "确定删除「\(target.name)」吗？")
             }
-
-            // 已同步 vs 本地未同步统计与列表
-            GNXGlassCard(palette: palette, theme: model.theme, paddingAmount: 14) {
-                HStack(spacing: 8) {
-                    ForEach(SyncFileFilter.allCases) { item in
-                        let badge = countForFilter(item)
-                        let active = filter == item
-                        let pillShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        Button {
-                            filter = item
-                        } label: {
-                            Text("\(item.rawValue) (\(badge))")
-                                .font(.system(size: 12, weight: active ? .semibold : .regular))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(active ? accent : Color(gnxHex: palette.navActiveBgHex), in: pillShape)
-                                .foregroundColor(active ? Color(gnxHex: palette.onAccentHex) : .primary)
-                                .contentShape(pillShape)
-                        }
-                        .buttonStyle(
-                            GNXCardButtonStyle(
-                                radius: 8,
-                                reduceMotion: model.theme.reduceMotion,
-                                hoverTint: active ? .clear : Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
-                            )
-                        )
-                    }
-                    Spacer()
-                    if !model.config.rootDir.isEmpty {
-                        Button("在 Finder 中打开") {
-                            model.openFolderInFinder()
-                        }
-                        .buttonStyle(.link)
-                        .font(.system(size: 12))
-                    }
+        }
+        .onChange(of: model.isSyncing) { _, syncing in
+            if syncing && !model.theme.reduceMotion {
+                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                    syncSpinAngle = 360
                 }
-
-                let rows = filteredRows()
-                if rows.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "tray")
-                            .font(.system(size: 24))
-                            .foregroundColor(.secondary)
-                        Text(model.config.rootDir.isEmpty ? "请先选择同步文件夹" : "当前分类下暂无文件")
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(rows) { row in
-                            HStack(spacing: 10) {
-                                Image(systemName: iconForRow(row))
-                                    .foregroundColor(colorForRow(row, accent: accent))
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.relPath)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .lineLimit(1)
-                                    Text(row.detailNote)
-                                        .font(.system(size: 11))
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                if row.size > 0 {
-                                    Text(formatBytes(row.size))
-                                        .font(.system(size: 11))
-                                        .foregroundColor(.secondary)
-                                }
-                                Button("定位") {
-                                    model.openFolderInFinder(relPath: row.relPath)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.6))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                }
+            } else {
+                syncSpinAngle = 0
             }
         }
     }
 
-    private func countForFilter(_ item: SyncFileFilter) -> Int {
+    @ViewBuilder
+    private func topFinderToolbar(palette: GNXPalette, accent: Color) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                selectedKey = ""
+                model.currentWorkspaceDir = WorkspaceBrowser.parentDir(of: model.currentWorkspaceDir)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(model.currentWorkspaceDir.isEmpty)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    let crumbs = WorkspaceBrowser.breadcrumbs(for: model.currentWorkspaceDir)
+                    ForEach(Array(crumbs.enumerated()), id: \.element.id) { idx, seg in
+                        if idx > 0 {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                        }
+                        Button {
+                            selectedKey = ""
+                            model.currentWorkspaceDir = seg.relPath
+                        } label: {
+                            Text(seg.label)
+                                .font(.system(size: 13, weight: idx == crumbs.count - 1 ? .semibold : .regular))
+                                .foregroundColor(idx == crumbs.count - 1 ? .primary : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 2) {
+                toolbarIconButton(systemName: "square.grid.2x2", active: isGridView, palette: palette, accent: accent) {
+                    isGridView = true
+                }
+                toolbarIconButton(systemName: "list.bullet", active: !isGridView, palette: palette, accent: accent) {
+                    isGridView = false
+                }
+            }
+            .padding(2)
+            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+
+            Menu {
+                Button("新建文件夹", systemImage: "folder.badge.plus") {
+                    newFolderName = ""
+                    showNewFolderPrompt = true
+                }
+                Button("导入文件到本地目录…", systemImage: "doc.badge.plus") {
+                    Task { await model.importFilesIntoWorkspace(immediatelySync: false) }
+                }
+                Button("上传新文件并立即同步…", systemImage: "arrow.up.doc") {
+                    Task { await model.importFilesIntoWorkspace(immediatelySync: true) }
+                }
+                if let clip = model.copiedWorkspaceFile {
+                    Divider()
+                    Button("粘贴「\(clip.name)」", systemImage: "doc.on.clipboard") {
+                        Task { await model.pasteCopiedWorkspaceFile() }
+                    }
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 26, height: 24)
+            .disabled(model.config.rootDir.isEmpty)
+
+            Button {
+                Task { await model.syncNow() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(syncSpinAngle))
+                    Text(model.isSyncing ? "同步中" : "同步")
+                        .font(.system(size: 12, weight: .medium))
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(accent)
+            .disabled(model.isSyncing)
+
+            Button {
+                showSettingsDrawer.toggle()
+            } label: {
+                Image(systemName: showSettingsDrawer ? "gearshape.fill" : "gearshape")
+                    .font(.system(size: 12))
+                    .foregroundColor(showSettingsDrawer ? accent : .secondary)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("文件库设置")
+        }
+
+        if !model.statusMessage.isEmpty {
+            Text(model.statusMessage)
+                .font(.system(size: 11))
+                .foregroundColor(model.statusIsError ? .red : .secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func toolbarIconButton(
+        systemName: String,
+        active: Bool,
+        palette: GNXPalette,
+        accent: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11))
+                .foregroundColor(active ? accent : .secondary)
+                .frame(width: 22, height: 20)
+                .background(active ? Color(gnxHex: palette.navActiveBgHex) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func newFolderBar(palette: GNXPalette, accent: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "folder.badge.plus")
+                .foregroundColor(accent)
+            TextField("输入新文件夹名称…", text: $newFolderName)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    let name = newFolderName
+                    showNewFolderPrompt = false
+                    newFolderName = ""
+                    Task { await model.createWorkspaceFolder(named: name) }
+                }
+            Button("创建") {
+                let name = newFolderName
+                showNewFolderPrompt = false
+                newFolderName = ""
+                Task { await model.createWorkspaceFolder(named: name) }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(accent)
+            Button("取消") {
+                showNewFolderPrompt = false
+                newFolderName = ""
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(8)
+        .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    @ViewBuilder
+    private func workspaceSettingsPanel(palette: GNXPalette, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("工作区同步设置")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text(model.config.lastSyncAt.isEmpty ? "尚未同步" : "上次同步：\(model.config.lastSyncAt)")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+            HStack(spacing: 8) {
+                Text(model.config.rootDir.isEmpty ? "尚未绑定本地文件夹" : model.config.rootDir)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Button("选择目录…") {
+                    model.pickSyncDirectory()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                if !model.config.rootDir.isEmpty {
+                    Button("在 Finder 中打开") {
+                        model.openFolderInFinder(relPath: model.currentWorkspaceDir)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            HStack(spacing: 12) {
+                Toggle("自动同步", isOn: Binding(
+                    get: { model.config.enabled },
+                    set: { model.setFolderSyncEnabled($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
+
+                Spacer()
+
+                Button("立即扫描") {
+                    Task { await model.refreshLocalScan() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("重置断点会话") {
+                    model.resetCredentialsAndSessions()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private func filterSortSearchBar(palette: GNXPalette, accent: Color) -> some View {
+        HStack(spacing: 8) {
+            ForEach(WorkspaceFilterMode.allCases) { item in
+                let badge = countForFilter(item)
+                let active = filter == item
+                let pillShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                Button {
+                    selectedKey = ""
+                    filter = item
+                } label: {
+                    Text("\(item.rawValue) (\(badge))")
+                        .font(.system(size: 11, weight: active ? .semibold : .regular))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(active ? accent : Color(gnxHex: palette.navActiveBgHex), in: pillShape)
+                        .foregroundColor(active ? Color(gnxHex: palette.onAccentHex) : .primary)
+                        .contentShape(pillShape)
+                }
+                .buttonStyle(
+                    GNXCardButtonStyle(
+                        radius: 7,
+                        reduceMotion: model.theme.reduceMotion,
+                        hoverTint: active ? .clear : Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
+                    )
+                )
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                TextField("搜索文件名…", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .frame(width: 120)
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+
+            Picker("排序", selection: $sortMode) {
+                ForEach(WorkspaceSortMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 84)
+        }
+    }
+
+    @ViewBuilder
+    private func conflictsBanner(palette: GNXPalette, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("待处理同步冲突（\(model.conflicts.count) 项）", systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.orange)
+
+            ForEach(model.conflicts) { conflict in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(conflict.relPath)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        Text("\(conflict.kind.rawValue) · 远端 \(formatBytes(conflict.remoteSize)) · 本地 \(formatBytes(conflict.localSize))")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("保留本地") {
+                        Task { await model.resolveConflict(id: conflict.id, action: .keepLocal) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    Button("采用远端") {
+                        Task { await model.resolveConflict(id: conflict.id, action: .takeRemote) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    if conflict.kind == .dualEdit {
+                        Button("保留副本") {
+                            Task { await model.resolveConflict(id: conflict.id, action: .saveCopy) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        .tint(accent)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    @ViewBuilder
+    private func workspaceCanvas(nodes: [WorkspaceNode], palette: GNXPalette, accent: Color) -> some View {
+        Group {
+            if nodes.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: model.config.rootDir.isEmpty ? "folder.badge.questionmark" : "tray")
+                        .font(.system(size: 28))
+                        .foregroundColor(.secondary)
+                    Text(model.config.rootDir.isEmpty
+                         ? "尚未设置同步目录，点击右上角齿轮按钮绑定 Mac 本地目录"
+                         : (currentDirEmptyMessage()))
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 220)
+            } else if isGridView {
+                LazyVGrid(columns: gridColumns, spacing: 10) {
+                    ForEach(nodes) { node in
+                        finderTile(node: node, palette: palette, accent: accent)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+            } else {
+                VStack(spacing: 5) {
+                    ForEach(nodes) { node in
+                        finderRow(node: node, palette: palette, accent: accent)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedKey = ""
+        }
+        .contextMenu {
+            blankContextMenu()
+        }
+    }
+
+    @ViewBuilder
+    private func finderTile(node: WorkspaceNode, palette: GNXPalette, accent: Color) -> some View {
+        let selected = selectedKey == node.key
+        let tileShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let iconColor = WorkspaceIconHelper.color(for: node.kind, accent: accent)
+        let badgeColor = WorkspaceIconHelper.statusColor(node.syncStatus, accent: accent)
+
+        VStack(spacing: 7) {
+            HStack {
+                Spacer(minLength: 0)
+                statusBadgeView(node: node, accent: accent, badgeColor: badgeColor)
+            }
+
+            Image(systemName: WorkspaceIconHelper.symbol(for: node.kind))
+                .font(.system(size: 32, weight: .medium))
+                .foregroundColor(iconColor)
+                .frame(height: 36)
+
+            Text(node.name)
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(height: 28, alignment: .top)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity)
+        .background(
+            selected ? Color(gnxHex: palette.navActiveBgHex) : Color(gnxHex: palette.navActiveBgHex).opacity(0.32),
+            in: tileShape
+        )
+        .overlay(
+            tileShape.stroke(
+                selected ? accent : Color.clear,
+                lineWidth: selected ? 1.5 : 0
+            )
+        )
+        .contentShape(tileShape)
+        .onTapGesture(count: 2) {
+            selectedKey = node.key
+            Task { await model.openWorkspaceNode(node) }
+        }
+        .onTapGesture(count: 1) {
+            selectedKey = node.key
+        }
+        .contextMenu {
+            nodeContextMenu(node: node)
+        }
+    }
+
+    @ViewBuilder
+    private func finderRow(node: WorkspaceNode, palette: GNXPalette, accent: Color) -> some View {
+        let selected = selectedKey == node.key
+        let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let iconColor = WorkspaceIconHelper.color(for: node.kind, accent: accent)
+        let badgeColor = WorkspaceIconHelper.statusColor(node.syncStatus, accent: accent)
+
+        HStack(spacing: 10) {
+            Image(systemName: WorkspaceIconHelper.symbol(for: node.kind))
+                .font(.system(size: 15))
+                .foregroundColor(iconColor)
+                .frame(width: 20)
+
+            Text(node.name)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            statusBadgeView(node: node, accent: accent, badgeColor: badgeColor)
+
+            Text(node.isFolder ? (node.childCount == 0 ? "空" : "\(node.childCount) 项") : formatBytes(node.size))
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+                .frame(width: 68, alignment: .trailing)
+
+            if !node.updatedAt.isEmpty {
+                Text(String(node.updatedAt.prefix(10)))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .frame(width: 74, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            selected ? Color(gnxHex: palette.navActiveBgHex) : Color(gnxHex: palette.navActiveBgHex).opacity(0.32),
+            in: rowShape
+        )
+        .overlay(
+            rowShape.stroke(selected ? accent : Color.clear, lineWidth: selected ? 1.2 : 0)
+        )
+        .contentShape(rowShape)
+        .onTapGesture(count: 2) {
+            selectedKey = node.key
+            Task { await model.openWorkspaceNode(node) }
+        }
+        .onTapGesture(count: 1) {
+            selectedKey = node.key
+        }
+        .contextMenu {
+            nodeContextMenu(node: node)
+        }
+    }
+
+    @ViewBuilder
+    private func statusBadgeView(node: WorkspaceNode, accent: Color, badgeColor: Color) -> some View {
+        if node.isFolder {
+            HStack(spacing: 3) {
+                if node.conflictCount > 0 {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 8))
+                        .foregroundColor(.orange)
+                } else if node.unsyncedCount > 0 {
+                    Circle().fill(accent).frame(width: 5, height: 5)
+                }
+                Text(node.childCount == 0 ? "空" : "\(node.childCount)")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.07), in: Capsule())
+        } else {
+            HStack(spacing: 3) {
+                Image(systemName: syncSymbol(node.syncStatus))
+                    .font(.system(size: 8, weight: .bold))
+                Text(node.syncStatus.label)
+                    .font(.system(size: 9, weight: .medium))
+            }
+            .foregroundColor(badgeColor)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(badgeColor.opacity(0.14), in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    private func nodeContextMenu(node: WorkspaceNode) -> some View {
+        if node.isFolder {
+            Button("打开文件夹") {
+                selectedKey = ""
+                model.currentWorkspaceDir = node.relPath
+            }
+            if !model.config.rootDir.isEmpty {
+                Button("在 Finder 中显示") {
+                    model.openFolderInFinder(relPath: node.relPath)
+                }
+            }
+            Divider()
+            Button("删除文件夹", role: .destructive) {
+                pendingDeleteNode = node
+            }
+        } else {
+            Button(node.syncStatus == .remoteOnly ? "下载并打开" : "打开文件") {
+                Task { await model.openWorkspaceNode(node) }
+            }
+            if node.syncStatus == .remoteOnly || !node.fileId.isEmpty {
+                Button("下载到本地") {
+                    Task { await model.downloadWorkspaceNode(node) }
+                }
+            }
+            Button("复制") {
+                model.copyWorkspaceFile(node)
+            }
+            if let clip = model.copiedWorkspaceFile {
+                Button("粘贴「\(clip.name)」到当前目录") {
+                    Task { await model.pasteCopiedWorkspaceFile() }
+                }
+            }
+            if !node.fileId.isEmpty {
+                Button("查看历史版本") {
+                    Task { await model.loadVersions(for: node) }
+                }
+            }
+            if node.syncStatus != .remoteOnly && !model.config.rootDir.isEmpty {
+                Button("在 Finder 中定位") {
+                    model.openFolderInFinder(relPath: node.relPath)
+                }
+            }
+            Divider()
+            Button("删除", role: .destructive) {
+                pendingDeleteNode = node
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func blankContextMenu() -> some View {
+        Button("新建文件夹") {
+            newFolderName = ""
+            showNewFolderPrompt = true
+        }
+        .disabled(model.config.rootDir.isEmpty)
+
+        Button("导入文件到当前目录…") {
+            Task { await model.importFilesIntoWorkspace(immediatelySync: false) }
+        }
+        .disabled(model.config.rootDir.isEmpty)
+
+        if let clip = model.copiedWorkspaceFile {
+            Button("粘贴「\(clip.name)」") {
+                Task { await model.pasteCopiedWorkspaceFile() }
+            }
+            .disabled(model.config.rootDir.isEmpty)
+        }
+
+        Divider()
+
+        Button("立即同步") {
+            Task { await model.syncNow() }
+        }
+        .disabled(model.isSyncing || model.config.rootDir.isEmpty)
+
+        if !model.config.rootDir.isEmpty {
+            Button("在 Finder 中打开") {
+                model.openFolderInFinder(relPath: model.currentWorkspaceDir)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func versionHistoryDrawer(node: WorkspaceNode, palette: GNXPalette, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("版本历史：\(node.name)", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button("关闭") {
+                    model.versionTarget = nil
+                    model.versionItems = []
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            if model.versionLoading {
+                ProgressView()
+                    .controlSize(.small)
+            } else if model.versionItems.isEmpty {
+                Text("暂无历史版本")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(model.versionItems) { ver in
+                    HStack(spacing: 10) {
+                        Text("v\(ver.rev)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(accent)
+                        Text(formatBytes(ver.size))
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                        Text(ver.updatedAt)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("下载此版本") {
+                            Task { await model.downloadHistoricalVersion(node: node, version: ver) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.4), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    @ViewBuilder
+    private func bottomInfoBar(nodes: [WorkspaceNode], selectedNode: WorkspaceNode?, accent: Color) -> some View {
+        HStack(spacing: 8) {
+            if let item = selectedNode {
+                Image(systemName: WorkspaceIconHelper.symbol(for: item.kind))
+                    .font(.system(size: 12))
+                    .foregroundColor(WorkspaceIconHelper.color(for: item.kind, accent: accent))
+                Text(item.name)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Text("· \(item.kind.displayName)")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                if item.isFolder {
+                    Text("· \(item.childCount) 项（已同步 \(item.syncedCount) / 未同步 \(item.unsyncedCount)）")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                } else {
+                    Text("· \(formatBytes(item.size)) · \(item.syncStatus.label)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                    if !item.updatedAt.isEmpty {
+                        Text("· \(String(item.updatedAt.prefix(16)).replacingOccurrences(of: "T", with: " "))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            } else {
+                Text("当前位置：\(model.currentWorkspaceDir.isEmpty ? "根目录" : model.currentWorkspaceDir) · 共 \(nodes.count) 项")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                if let clip = model.copiedWorkspaceFile {
+                    Text("· 已复制「\(clip.name)」")
+                        .font(.system(size: 11))
+                        .foregroundColor(accent)
+                }
+            }
+            Spacer()
+        }
+    }
+
+    private func currentNodes() -> [WorkspaceNode] {
+        WorkspaceBrowser.buildNodes(
+            currentDir: model.currentWorkspaceDir,
+            inspection: model.inspection,
+            localDirs: model.localDirectories,
+            filter: filter,
+            searchQuery: searchQuery,
+            sortMode: sortMode
+        )
+    }
+
+    private func currentDirEmptyMessage() -> String {
+        if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "没有匹配「\(searchQuery)」的文件"
+        }
+        return filter == .all ? "当前文件夹为空，可右键新建文件夹或导入文件" : "当前筛选下暂无文件"
+    }
+
+    private func countForFilter(_ item: WorkspaceFilterMode) -> Int {
         switch item {
         case .all: return model.inspection.totalCount
-        case .unsynced: return model.inspection.unsyncedRows.count
+        case .unsynced: return model.inspection.unsyncedRows.count + model.inspection.conflictRows.count
         case .synced: return model.inspection.syncedRows.count
         case .remoteOnly: return model.inspection.remoteOnlyRows.count
         }
     }
 
-    private func filteredRows() -> [WorkspaceSyncRow] {
-        switch filter {
-        case .all:
-            return model.inspection.conflictRows
-                + model.inspection.unsyncedRows
-                + model.inspection.remoteOnlyRows
-                + model.inspection.syncedRows
-        case .unsynced:
-            return model.inspection.unsyncedRows
-        case .synced:
-            return model.inspection.syncedRows
-        case .remoteOnly:
-            return model.inspection.remoteOnlyRows
-        }
-    }
-
-    private func iconForRow(_ row: WorkspaceSyncRow) -> String {
-        switch row.state {
-        case .synced: return "checkmark.circle.fill"
-        case .unsyncedLocal: return "arrow.up.circle.fill"
-        case .pendingDelete: return "trash.circle.fill"
-        case .conflict: return "exclamationmark.triangle.fill"
+    private func syncSymbol(_ status: WorkspaceEntryStatus) -> String {
+        switch status {
+        case .folder: return "folder"
+        case .synced: return "checkmark"
+        case .pending: return "arrow.up"
         case .remoteOnly: return "icloud.and.arrow.down"
-        case .skippedEmpty: return "doc"
-        }
-    }
-
-    private func colorForRow(_ row: WorkspaceSyncRow, accent: Color) -> Color {
-        switch row.state {
-        case .synced: return .green
-        case .unsyncedLocal, .pendingDelete: return accent
-        case .conflict: return .orange
-        case .remoteOnly: return .blue
-        case .skippedEmpty: return .secondary
+        case .conflict: return "exclamationmark"
         }
     }
 
@@ -368,8 +980,8 @@ public struct DirectoryConnectionSectionView: View {
                     }
                     .buttonStyle(.bordered)
 
-                    Button("复制手机配置") {
-                        model.copyPairingSummaryForPhone()
+                    Button("复制局域网配置") {
+                        model.copyLanPairingSummary()
                     }
                     .buttonStyle(.bordered)
 
@@ -420,7 +1032,7 @@ public struct DirectoryConnectionSectionView: View {
                         Text("公网访问与内置 Lucky（有公网 IP 适用）")
                             .font(.system(size: 14, weight: .semibold))
                         Text(publicEnabled
-                             ? "支持高位端口原生 HTTPS（避开 443）、DNS-01 证书与独立 DDNS 开关"
+                             ? "支持高位端口原生 HTTPS、DNS-01 证书与独立 DDNS 开关"
                              : "当前仅局域网同步（默认隐藏外网设置，保持界面极简）")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
@@ -639,6 +1251,12 @@ public struct DirectoryConnectionSectionView: View {
                         }
                         .buttonStyle(.bordered)
                         .disabled(model.publicBusy || publicDomain.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                        Button("复制公网配置") {
+                            model.copyPublicPairingSummary()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(publicDomain.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
 
@@ -726,7 +1344,7 @@ public struct ExtensionsSyncSectionView: View {
                     Label("同步剪贴板（Mac ↔ Fold S）", systemImage: "doc.on.clipboard")
                         .font(.system(size: 14, weight: .semibold))
                     Spacer()
-                    Text(model.extensions.clipboard.enabled ? "已开启 · v\(model.clipboardRev)" : "已关闭")
+                    Text(model.extensions.clipboard.enabled ? "已开启" : "已关闭")
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
@@ -811,7 +1429,7 @@ public struct ExtensionsSyncSectionView: View {
                                     Text(entry.text)
                                         .font(.system(size: 12))
                                         .lineLimit(2)
-                                    Text("v\(entry.rev) · 来自 \(entry.sourceDevice)（\(entry.sourcePlatform)）")
+                                    Text("来自 \(entry.sourceDevice)（\(entry.sourcePlatform)）")
                                         .font(.system(size: 10))
                                         .foregroundColor(.secondary)
                                 }
@@ -1035,11 +1653,145 @@ public struct AccountAppearanceSectionView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .tint(accent)
+
+                Divider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("背景壁纸与自定义图片")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(model.theme.wallpaperUri.isEmpty
+                             ? "当前：跟随主题渐变"
+                             : (GNXTheme.wallpaperPreset(id: model.theme.wallpaperUri)?.name ?? "当前：自定义本地壁纸"))
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("选择本地图片…") {
+                        model.pickCustomWallpaper()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if !model.theme.wallpaperUri.isEmpty {
+                        Button("恢复主题底色") {
+                            model.selectWallpaper("")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                    let defaultSelected = model.theme.wallpaperUri.isEmpty
+                    wallpaperOptionCard(
+                        title: "主题原生渐变",
+                        subtitle: palette.name,
+                        selected: defaultSelected,
+                        isDark: palette.isDark,
+                        topHex: palette.bgTopHex,
+                        bottomHex: palette.bgBottomHex,
+                        accent: accent,
+                        reduceMotion: model.theme.reduceMotion
+                    ) {
+                        model.selectWallpaper("")
+                    }
+
+                    ForEach(GNXTheme.wallpaperPresets) { preset in
+                        wallpaperOptionCard(
+                            title: preset.name,
+                            subtitle: preset.subtitle,
+                            selected: model.theme.wallpaperUri == preset.id,
+                            isDark: preset.isDark,
+                            topHex: preset.bgTopHex,
+                            bottomHex: preset.bgBottomHex,
+                            accent: accent,
+                            reduceMotion: model.theme.reduceMotion
+                        ) {
+                            model.selectWallpaper(preset.id, isDark: preset.isDark)
+                        }
+                    }
+                }
+
+                if !model.theme.wallpaperUri.isEmpty {
+                    HStack {
+                        Text("壁纸模糊：\(model.theme.wallpaperBlur)")
+                            .font(.system(size: 12))
+                            .frame(width: 100, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(model.theme.wallpaperBlur) },
+                                set: { model.setWallpaperBlur(Int($0)) }
+                            ),
+                            in: 0...28,
+                            step: 1
+                        )
+                        .tint(accent)
+                    }
+
+                    HStack {
+                        Text("背景压暗：\(model.theme.wallpaperScrim)%")
+                            .font(.system(size: 12))
+                            .frame(width: 100, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(model.theme.wallpaperScrim) },
+                                set: { model.setWallpaperScrim(Int($0)) }
+                            ),
+                            in: 0...80,
+                            step: 1
+                        )
+                        .tint(accent)
+                    }
+                }
             }
         }
         .onAppear {
             draftAccount = model.config.accountName
             draftDevice = model.config.deviceLabel
         }
+    }
+
+    @ViewBuilder
+    private func wallpaperOptionCard(
+        title: String,
+        subtitle: String,
+        selected: Bool,
+        isDark: Bool,
+        topHex: String,
+        bottomHex: String,
+        accent: Color,
+        reduceMotion: Bool,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isDark ? .white : .black)
+                Text(subtitle)
+                    .font(.system(size: 9))
+                    .foregroundColor(isDark ? .white.opacity(0.68) : .black.opacity(0.6))
+                    .lineLimit(1)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                LinearGradient(
+                    colors: [Color(gnxHex: topHex), Color(gnxHex: bottomHex)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: shape
+            )
+            .overlay(
+                shape.stroke(selected ? accent : Color.gray.opacity(0.28), lineWidth: selected ? 2 : 0.8)
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(
+            GNXCardButtonStyle(radius: 9, reduceMotion: reduceMotion, hoverTint: .clear)
+        )
     }
 }

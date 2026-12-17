@@ -17,6 +17,8 @@ import { ClipboardEntry, ClipboardPushResult, ClipboardSnapshot } from '../../..
 import { ClipboardSseEvent, ClipboardSseParser } from '../../../main/ets/net/ClipboardSseClient';
 import { util } from '@kit.ArkTS';
 import { Sha256Hook } from '../../../main/ets/util/Sha256';
+import { ClipboardNotifier, KEY_CLIPBOARD_TOAST_JSON } from '../../../main/ets/model/ClipboardNotifier';
+import { StatusBarController } from '../../../main/ets/model/StatusBarController';
 import { ThemeStore } from '../../../main/ets/model/ThemeStore';
 
 function mockSha(bytes: Uint8Array): Promise<string> {
@@ -298,6 +300,65 @@ export default function clipboardSyncTest() {
       const stAfterPush: PersistedClipboardState = ClipboardSyncEngine.loadState();
       expect(stAfterPush.latest !== null).assertTrue();
       expect(stAfterPush.latest!.text).assertEqual('Fold S copied locally');
+    });
+
+    it('emits toast notification payload when enabled and formats bounded status bar hover tips', 0, async () => {
+      ThemeStore.setClipboardSyncEnabled(true);
+      ThemeStore.setClipboardAutoWrite(true);
+      ThemeStore.setClipboardNotifyEnabled(true);
+      ClipboardNotifier.resetForTest();
+
+      const snapOn: ClipboardSnapshot = {
+        rev: 11,
+        latest: {
+          id: 'c-11',
+          rev: 11,
+          kind: 'text',
+          text: '来自 Mac 的通知验证文本',
+          sha256: 'sha-notify-11',
+          sourceDevice: 'Mac mini',
+          sourcePlatform: 'macos',
+          createdAt: '2026-12-17T09:00:00.000Z',
+          expiresAt: '2026-12-17T10:00:00.000Z'
+        },
+        history: []
+      };
+      await ClipboardSyncEngine.applyRemoteSnapshot(snapOn, true);
+      const toastRaw: string | undefined = AppStorage.get<string>(KEY_CLIPBOARD_TOAST_JSON);
+      expect(toastRaw !== undefined && toastRaw.indexOf('来自 Mac 的通知验证文本') >= 0).assertTrue();
+
+      const longTip: string = StatusBarController.buildHoverTips({
+        id: 'c-long',
+        rev: 12,
+        kind: 'text',
+        text: '这是一段很长的测试剪贴板内容'.repeat(10),
+        sha256: 'sha-long',
+        sourceDevice: 'Mac',
+        sourcePlatform: 'macos',
+        createdAt: '',
+        expiresAt: ''
+      });
+      expect(longTip.length > 0 && longTip.length <= 128).assertTrue();
+
+      ThemeStore.setClipboardNotifyEnabled(false);
+      ClipboardNotifier.resetForTest();
+      const snapOff: ClipboardSnapshot = {
+        rev: 13,
+        latest: {
+          id: 'c-13',
+          rev: 13,
+          kind: 'text',
+          text: '关闭弹窗后静默接收',
+          sha256: 'sha-notify-13',
+          sourceDevice: 'Mac mini',
+          sourcePlatform: 'macos',
+          createdAt: '2026-12-17T09:05:00.000Z',
+          expiresAt: '2026-12-17T10:05:00.000Z'
+        },
+        history: []
+      };
+      await ClipboardSyncEngine.applyRemoteSnapshot(snapOff, true);
+      expect(AppStorage.get<string>(KEY_CLIPBOARD_TOAST_JSON)).assertEqual('');
     });
   });
 }

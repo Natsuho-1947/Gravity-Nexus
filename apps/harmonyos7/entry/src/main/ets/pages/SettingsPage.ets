@@ -5,6 +5,7 @@ import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   DEFAULT_CALENDAR_SYNC_ENABLED,
   DEFAULT_CLIPBOARD_AUTO_WRITE,
+  DEFAULT_CLIPBOARD_NOTIFY_ENABLED,
   DEFAULT_CLIPBOARD_RETENTION_MINUTES,
   DEFAULT_CLIPBOARD_STATE,
   DEFAULT_CLIPBOARD_SYNC_ENABLED,
@@ -32,6 +33,7 @@ import {
   DEFAULT_WALLPAPER_URI,
   KEY_CALENDAR_SYNC_ENABLED,
   KEY_CLIPBOARD_AUTO_WRITE,
+  KEY_CLIPBOARD_NOTIFY_ENABLED,
   KEY_CLIPBOARD_RETENTION_MINUTES,
   KEY_CLIPBOARD_STATE,
   KEY_CLIPBOARD_SYNC_ENABLED,
@@ -69,6 +71,7 @@ import { PhotoImportBridge, PhotoImportResult } from '../net/PhotoImportBridge';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { ScheduleProposalStore } from '../model/Schedule';
 import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
+import { ClipboardNotifier } from '../model/ClipboardNotifier';
 import { BackgroundKeepAlive, KEY_KEEPALIVE_STATUS } from '../model/BackgroundKeepAlive';
 import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
@@ -155,6 +158,7 @@ export struct SettingsPage {
   @StorageLink(KEY_CALENDAR_SYNC_ENABLED) private calendarSyncRaw: string = DEFAULT_CALENDAR_SYNC_ENABLED;
   @StorageLink(KEY_CLIPBOARD_SYNC_ENABLED) private clipSyncRaw: string = DEFAULT_CLIPBOARD_SYNC_ENABLED;
   @StorageLink(KEY_CLIPBOARD_AUTO_WRITE) private clipAutoWriteRaw: string = DEFAULT_CLIPBOARD_AUTO_WRITE;
+  @StorageLink(KEY_CLIPBOARD_NOTIFY_ENABLED) private clipNotifyRaw: string = DEFAULT_CLIPBOARD_NOTIFY_ENABLED;
   @StorageLink(KEY_CLIPBOARD_RETENTION_MINUTES) private clipRetentionRaw: string = DEFAULT_CLIPBOARD_RETENTION_MINUTES;
   @StorageLink(KEY_CLIPBOARD_STATE) private clipStateJson: string = DEFAULT_CLIPBOARD_STATE;
   @StorageLink(KEY_CLIPBOARD_SSE_CONNECTED) private clipSseConnected: boolean = false;
@@ -165,6 +169,7 @@ export struct SettingsPage {
   @StorageLink(KEY_NOTIFY_LEAD_MINUTES) private notifyLeadRaw: string = DEFAULT_NOTIFY_LEAD_MINUTES;
 
   @StorageLink('gnx_schedule_proposals') private proposalsJson: string = '';
+  @StorageLink('gnx_pending_settings_tick') @Watch('onPendingNavTick') private pendingNavTick: number = 0;
 
   @State private activeCategory: string = 'appearance'; // appearance | account | sync | notify
   @State private draftName: string = '';
@@ -201,8 +206,31 @@ export struct SettingsPage {
     this.draftDevice = this.deviceLabel;
     this.draftUrl = this.serverUrl;
     this.draftToken = this.serverToken;
+    this.applyPendingNavigation();
     if (ThemeStore.clipboardSyncEnabled()) {
       this.pullClipboardNow();
+    }
+  }
+
+  private onPendingNavTick(): void {
+    this.applyPendingNavigation();
+  }
+
+  private applyPendingNavigation(): void {
+    const cat: string | undefined = AppStorage.get<string>('gnx_pending_settings_category');
+    if (cat === 'appearance' || cat === 'account' || cat === 'sync' || cat === 'notify') {
+      this.activeCategory = cat;
+      AppStorage.setOrCreate<string>('gnx_pending_settings_category', '');
+    }
+    const focus: string | undefined = AppStorage.get<string>('gnx_pending_settings_focus');
+    if (focus === 'clipboard') {
+      AppStorage.setOrCreate<string>('gnx_pending_settings_focus', '');
+      this.activeCategory = 'sync';
+      this.pendingScrollY = 0;
+      this.needsScrollRestore = false;
+      setTimeout(() => {
+        this.detailScroller.scrollEdge(Edge.Bottom);
+      }, 60);
     }
   }
 
@@ -407,10 +435,6 @@ export struct SettingsPage {
       return ClipboardSyncEngine.loadState();
     }
     return ClipboardSyncEngine.loadState();
-  }
-
-  private clipRev(): number {
-    return this.parsedClipState().rev;
   }
 
   private clipHistoryItems(): ClipboardEntry[] {
@@ -1223,21 +1247,15 @@ export struct SettingsPage {
       GlassCard() {
         Column({ space: 12 }) {
           Row() {
-            Column({ space: 2 }) {
-              Text('跨端剪贴板同步（Mac ↔ Fold S）')
-                .fontSize(16)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeStore.textPrimary(this.textLight))
-              Text('Mac 写入自动回传至 Fold S；Fold S 通过原生粘贴安全控件一键上传至 Mac')
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
+            Text('跨端剪贴板同步（Mac ↔ Fold S）')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .layoutWeight(1)
 
             Text(this.clipSyncRaw !== '1'
               ? '已关闭'
-              : ((this.clipSseConnected ? '实时推送中' : '重连中') + ' · v' + String(this.clipRev())))
+              : (this.clipSseConnected ? '实时推送中' : '重连中'))
               .fontSize(11)
               .fontColor(this.clipSyncRaw === '1' ? this.palette().accent : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -1295,6 +1313,8 @@ export struct SettingsPage {
               })
           }
           .width('100%')
+
+          this.clipNotifyToggleRow()
 
           Column({ space: 6 }) {
             Text('云端保留时长')
@@ -1398,7 +1418,7 @@ export struct SettingsPage {
                       .fontColor(ThemeStore.textPrimary(this.textLight))
                       .maxLines(2)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text('v' + String(entry.rev) + ' · 来自 ' + entry.sourceDevice + '（' + entry.sourcePlatform + '）')
+                    Text('来自 ' + entry.sourceDevice + '（' + entry.sourcePlatform + '）')
                       .fontSize(10)
                       .fontColor(ThemeStore.textTertiary(this.textLight))
                   }
@@ -1434,10 +1454,40 @@ export struct SettingsPage {
   }
 
   @Builder
+  clipNotifyToggleRow() {
+    Row() {
+      Column({ space: 2 }) {
+        Text('跨端剪贴板同步弹窗提醒')
+          .fontSize(13)
+          .fontColor(ThemeStore.textPrimary(this.textLight))
+        Text('收到来自 Mac 的剪贴板更新时在前台浮层与后台系统横幅提示')
+          .fontSize(11)
+          .fontColor(ThemeStore.textTertiary(this.textLight))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.clipNotifyRaw !== '0' })
+        .selectedColor(this.palette().accent)
+        .onChange((isOn: boolean) => {
+          ThemeStore.setClipboardNotifyEnabled(isOn);
+          if (isOn) {
+            ClipboardNotifier.requestPermissionIfNeeded(this.hostContext()).catch(() => {});
+          } else {
+            ClipboardNotifier.dismissToast();
+          }
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
   notifySection() {
     GlassCard() {
       Column({ space: 14 }) {
-        this.sectionTitle('信息与日程提醒', '控制新消息、日程提案待审批提示及提前提醒窗口')
+        this.sectionTitle('信息与日程提醒', '控制新消息、日程提案待审批提示、剪贴板弹窗及提前提醒窗口')
+
+        this.clipNotifyToggleRow()
 
         Row() {
           Column({ space: 2 }) {

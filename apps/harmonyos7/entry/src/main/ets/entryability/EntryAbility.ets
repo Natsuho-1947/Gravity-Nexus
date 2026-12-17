@@ -12,6 +12,8 @@ import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
 import { FolderSyncEngine } from '../model/FolderSync';
 import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { ClipboardNotifier } from '../model/ClipboardNotifier';
+import { StatusBarController } from '../model/StatusBarController';
 import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
 
 const DOMAIN = 0x0000;
@@ -48,10 +50,12 @@ export default class EntryAbility extends UIAbility {
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
-    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活，并启动时对账一次
+    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
+    ClipboardNotifier.setContext(this.context);
     ClipboardSyncEngine.startRealtimeSync();
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.triggerBackground();
+    StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     try {
       const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       AppStorage.setOrCreate<string>('gnx_system_dark', sysDark ? '1' : '0');
@@ -72,6 +76,8 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     ClipboardSyncEngine.stopRealtimeSync();
+    StatusBarController.unregister(this.context);
+    ClipboardNotifier.setContext(undefined);
     BackgroundKeepAlive.stop(this.context).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
@@ -107,10 +113,12 @@ export default class EntryAbility extends UIAbility {
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
-    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活，并启动时对账一次
+    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
+    ClipboardNotifier.setContext(this.context);
     ClipboardSyncEngine.startRealtimeSync();
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.triggerBackground();
+    StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 

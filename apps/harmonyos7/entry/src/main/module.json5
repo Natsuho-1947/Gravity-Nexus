@@ -67,6 +67,17 @@
           }
         ]
       }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "StatusBarAbility",
+        "srcEntry": "./ets/extension/StatusBarAbility.ets",
+        "type": "statusBarView",
+        "extensionProcessMode": "runWithMainProcess",
+        "label": "$string:StatusBarAbility_label",
+        "description": "$string:StatusBarAbility_desc",
+        "exported": false
+      }
     ]
   }
 }

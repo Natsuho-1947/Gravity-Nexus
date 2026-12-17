@@ -35,6 +35,25 @@ public struct FileListPayload: Codable, Sendable {
     public var files: [FileMeta]
 }
 
+public struct VersionMeta: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int { rev }
+    public var rev: Int
+    public var size: Int64
+    public var sha256: String
+    public var updatedAt: String
+
+    public init(rev: Int = 0, size: Int64 = 0, sha256: String = "", updatedAt: String = "") {
+        self.rev = rev
+        self.size = size
+        self.sha256 = sha256
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct VersionListPayload: Codable, Sendable {
+    public var versions: [VersionMeta]
+}
+
 public struct UploadSessionInfo: Codable, Equatable, Sendable {
     public var uploadId: String
     public var chunkSize: Int

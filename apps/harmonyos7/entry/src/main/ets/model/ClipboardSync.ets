@@ -24,6 +24,8 @@ import {
   ClipboardSnapshot
 } from '../net/ClipboardClient';
 import { ClipboardSseManager } from '../net/ClipboardSseClient';
+import { ClipboardNotifier } from './ClipboardNotifier';
+import { StatusBarController } from './StatusBarController';
 import { sha256Hex } from '../util/Sha256';
 
 const MAX_CLIPBOARD_BYTES = 48 * 1024;
@@ -148,6 +150,7 @@ export class ClipboardSyncEngine {
 
   static saveState(state: PersistedClipboardState): void {
     ReliableStore.setString(KEY_CLIPBOARD_STATE, JSON.stringify(state));
+    StatusBarController.updateHoverTipsFromEntry(state.latest);
   }
 
   static resetForTest(): void {
@@ -156,6 +159,7 @@ export class ClipboardSyncEngine {
     ClipboardSyncEngine.localDirtyFromEvent = false;
     ClipboardSyncEngine.queuedStreamSnapshot = null;
     ClipboardSseManager.stop();
+    ClipboardNotifier.resetForTest();
     ReliableStore.setString(KEY_CLIPBOARD_STATE, '');
   }
 
@@ -285,8 +289,8 @@ export class ClipboardSyncEngine {
     state.lastSyncAt = new Date().toISOString();
     state.statusIsError = false;
     state.statusMsg = res.deduplicated
-      ? '云端已是最新相同文本（v' + String(res.rev) + '）'
-      : '已推送本机剪贴板到 Mac（v' + String(res.rev) + '）';
+      ? '云端已是最新相同文本'
+      : '已推送本机剪贴板到 Mac';
     ClipboardSyncEngine.saveState(state);
     return state;
   }
@@ -332,12 +336,20 @@ export class ClipboardSyncEngine {
       const unseenSha: boolean = remote.sha256 !== state.lastPushedSha256
         && remote.sha256 !== state.lastAppliedSha256;
       state.lastAppliedId = remote.id;
-      if (fromOtherDevice && unseenSha && ThemeStore.clipboardAutoWrite()) {
-        await ClipboardSyncEngine.bridge().writeText(remote.text);
-        ClipboardSyncEngine.markCurrentChangeCountSeen();
+      if (fromOtherDevice && unseenSha) {
+        if (ThemeStore.clipboardAutoWrite()) {
+          await ClipboardSyncEngine.bridge().writeText(remote.text);
+          ClipboardSyncEngine.markCurrentChangeCountSeen();
+          state.lastAppliedSha256 = remote.sha256;
+          state.statusMsg = '已将来自 ' + remote.sourceDevice + ' 的内容写入本机剪贴板';
+          ClipboardSyncEngine.saveState(state);
+          ClipboardNotifier.notifyRemoteSynced(remote, true);
+          return state;
+        }
         state.lastAppliedSha256 = remote.sha256;
-        state.statusMsg = '已将来自 ' + remote.sourceDevice + ' 的内容写入本机剪贴板';
+        state.statusMsg = '收到来自 ' + remote.sourceDevice + ' 的剪贴板更新';
         ClipboardSyncEngine.saveState(state);
+        ClipboardNotifier.notifyRemoteSynced(remote, false);
         return state;
       }
     }
@@ -345,7 +357,7 @@ export class ClipboardSyncEngine {
     if (snap.latest === null) {
       state.statusMsg = '云端剪贴板当前为空';
     } else if (state.statusMsg === '' || state.statusIsError) {
-      state.statusMsg = '已连接跨端剪贴板（v' + String(snap.rev) + '）';
+      state.statusMsg = '已连接跨端剪贴板';
     }
     ClipboardSyncEngine.saveState(state);
     return state;

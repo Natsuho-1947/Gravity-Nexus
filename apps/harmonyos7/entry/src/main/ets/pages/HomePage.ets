@@ -8,11 +8,15 @@ import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
 import { Schedule, ScheduleProposalStore } from '../model/Schedule';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import {
+  DEFAULT_CLIPBOARD_STATE,
+  DEFAULT_CLIPBOARD_SYNC_ENABLED,
   DEFAULT_GLASS_STYLE,
   DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_URI,
+  KEY_CLIPBOARD_STATE,
+  KEY_CLIPBOARD_SYNC_ENABLED,
   KEY_GLASS_STYLE,
   KEY_TEXT_LIGHT,
   KEY_THEME_ID,
@@ -20,6 +24,9 @@ import {
   KEY_WALLPAPER_URI,
   ThemeStore
 } from '../model/ThemeStore';
+import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
+import { ClipboardEntry } from '../net/ClipboardClient';
+import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -31,6 +38,9 @@ export struct HomePage {
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_CLIPBOARD_STATE) private clipStateJson: string = DEFAULT_CLIPBOARD_STATE;
+  @StorageLink(KEY_CLIPBOARD_SYNC_ENABLED) private clipSyncRaw: string = DEFAULT_CLIPBOARD_SYNC_ENABLED;
+  @StorageLink(KEY_CLIPBOARD_SSE_CONNECTED) private clipSseConnected: boolean = false;
   onOpenTab: (tab: number) => void = (_: number) => {
   }; // 点击卡片跳转到指定侧栏页（由 Index 注入）
   @State connState: number = 0; // 0 connecting / 1 online / 2 offline
@@ -42,6 +52,9 @@ export struct HomePage {
   @State overdueProjects: Project[] = []; // Issue #4：超时项——已过截止但未点完成（日程/项目）
   @State mapMsg: string = ''; // PR #21：首页地图跳转降级提示
   @State hoverRowId: string = ''; // 右侧地图边条悬停展开的行
+  @State hoveredClipBtn: string = ''; // 'pull' | 'clear' | ''
+  @State clipBusy: boolean = false;
+  @State clipActionHint: string = '';
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
@@ -508,6 +521,7 @@ export struct HomePage {
 
       this.scheduleCard()
       this.todoCard()
+      this.clipboardCard()
       this.overdueCard()
 
       // 优先级最低的两个信息位：审批在前、后端状态在后
@@ -524,15 +538,226 @@ export struct HomePage {
       }
       .width('100%')
       .onClick(() => {
-        // 触屏点击页面空白处收起地图侧边条
+        // 触屏点击页面空白处收起地图侧边条与剪贴板按钮
         this.hoverRowId = '';
+        this.hoveredClipBtn = '';
       })
     }
     .width('100%')
     .padding({ left: 24, right: 24, bottom: 24 })
     .onClick(() => {
-      // 触屏点击页面任意空白区域（含顶部留白）收起地图侧边条
+      // 触屏点击页面任意空白区域（含顶部留白）收起地图侧边条与剪贴板按钮
       this.hoverRowId = '';
+      this.hoveredClipBtn = '';
     })
+  }
+
+  private parsedClipState(): PersistedClipboardState {
+    if (this.clipStateJson === '') {
+      return ClipboardSyncEngine.loadState();
+    }
+    return ClipboardSyncEngine.loadState();
+  }
+
+  private clipServerBadgeLabel(): string {
+    if (this.clipSyncRaw !== '1') {
+      return this.connState === 1 ? '服务器已连 · 同步关' : '同步未开启';
+    }
+    if (this.clipSseConnected) {
+      return '已连接同步服务器';
+    }
+    return this.connState === 1 ? '服务器在线 · 重连中' : '同步服务器未连接';
+  }
+
+  private clipServerBadgeDotColor(): ResourceColor {
+    if (this.clipSyncRaw !== '1') {
+      return this.connState === 1 ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight);
+    }
+    if (this.clipSseConnected) {
+      return '#34C759';
+    }
+    return this.connState === 1 ? '#FF9F0A' : $r('app.color.gnx_error');
+  }
+
+  private openClipboardSettings(): void {
+    this.hoverRowId = '';
+    this.hoveredClipBtn = '';
+    AppStorage.setOrCreate<string>('gnx_pending_settings_category', 'sync');
+    AppStorage.setOrCreate<string>('gnx_pending_settings_focus', 'clipboard');
+    AppStorage.setOrCreate<number>('gnx_pending_settings_tick', Date.now());
+    this.onOpenTab(15);
+  }
+
+  private pullClipboardFromHome(): void {
+    if (this.clipBusy) {
+      return;
+    }
+    this.clipBusy = true;
+    this.clipActionHint = '拉取中…';
+    ClipboardSyncEngine.pullRemote(true)
+      .then((st: PersistedClipboardState) => {
+        this.clipActionHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipActionHint = '拉取失败：' + err.message;
+      })
+      .finally(() => {
+        this.clipBusy = false;
+      });
+  }
+
+  private clearClipboardFromHome(): void {
+    if (this.clipBusy) {
+      return;
+    }
+    this.clipBusy = true;
+    this.clipActionHint = '清空中…';
+    ClipboardSyncEngine.clearRemote()
+      .then((st: PersistedClipboardState) => {
+        this.clipActionHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipActionHint = '清空失败：' + err.message;
+      })
+      .finally(() => {
+        this.clipBusy = false;
+      });
+  }
+
+  @Builder
+  clipActionEdgePill(key: string, icon: Resource, label: string, isDanger: boolean, onAction: () => void) {
+    Column({ space: 2 }) {
+      SymbolGlyph(icon)
+        .fontSize(12)
+        .fontColor([isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId)])
+      if (this.hoveredClipBtn === key) {
+        Text(label)
+          .fontSize(9)
+          .fontColor(isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId))
+          .maxLines(1)
+      }
+    }
+    .width(this.hoveredClipBtn === key ? 50 : 22)
+    .animation({ duration: 150, curve: Curve.EaseOut })
+    .height(46)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(9)
+    .backgroundColor(this.hoveredClipBtn === key ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
+    .clip(true)
+    .onHover((isHover: boolean) => {
+      if (isHover) {
+        this.hoveredClipBtn = key;
+      } else if (this.hoveredClipBtn === key) {
+        this.hoveredClipBtn = '';
+      }
+    })
+    .onClick(() => {
+      if (this.hoveredClipBtn !== key) {
+        this.hoveredClipBtn = key;
+        return;
+      }
+      this.hoveredClipBtn = '';
+      onAction();
+    })
+  }
+
+  @Builder
+  clipboardCard() {
+    GlassCard() {
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.text_clipboard'))
+            .fontSize(22)
+            .fontColor([ThemeStore.accent(this.themeId)])
+          Text('最近剪贴板')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .layoutWeight(1)
+
+          Row({ space: 5 }) {
+            Circle({ width: 6, height: 6 })
+              .fill(this.clipServerBadgeDotColor())
+            Text(this.clipServerBadgeLabel())
+              .fontSize(11)
+              .fontColor(this.clipSseConnected && this.clipSyncRaw === '1'
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textSecondary(this.textLight))
+          }
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
+        }
+        .width('100%')
+
+        Row({ space: 6 }) {
+          Column({ space: 3 }) {
+            if (this.parsedClipState().latest !== null) {
+              Text((this.parsedClipState().latest as ClipboardEntry).text)
+                .fontSize(14)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text('来自 ' + (this.parsedClipState().latest as ClipboardEntry).sourceDevice
+                + ' · ' + (this.parsedClipState().latest as ClipboardEntry).sourcePlatform)
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            } else {
+              Text('暂无云端剪贴板记录')
+                .fontSize(14)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+              Text('点击卡片前往跨端剪贴板同步设置')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+
+          this.clipActionEdgePill(
+            'pull',
+            $r('sys.symbol.arrow_2_circlepath'),
+            '手动拉取',
+            false,
+            () => {
+              this.pullClipboardFromHome();
+            }
+          )
+          this.clipActionEdgePill(
+            'clear',
+            $r('sys.symbol.trash'),
+            '清空云端',
+            true,
+            () => {
+              this.clearClipboardFromHome();
+            }
+          )
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 48 })
+        .padding({ right: 6 })
+        .borderRadius(10)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
+
+        if (this.clipActionHint !== '') {
+          Text(this.clipActionHint)
+            .fontSize(11)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .width('100%')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .onClick(() => {
+        this.openClipboardSettings();
+      })
+    }
   }
 }

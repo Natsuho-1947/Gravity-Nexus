@@ -544,4 +544,102 @@ struct GNXSyncCoreTests {
         stdPort.publicAccess.httpsPort = 443
         #expect(stdPort.publicAccess.publicBaseURL == "https://gnx.example.com")
     }
+
+    @Test("ThemeConfig backward-compatible decoding and wallpaper luminance resolution")
+    func themeConfigBackwardDecodeAndWallpaperSurface() throws {
+        let legacyJSON = """
+        {
+          "themeId": "warm_gold",
+          "followSystem": false,
+          "lastLightThemeId": "warm_gold",
+          "lastDarkThemeId": "obsidian_violet",
+          "glassStyle": "clear",
+          "glassBlur": 18,
+          "glassOpacity": 20,
+          "reduceMotion": true
+        }
+        """
+        let decoded = try JSONDecoder().decode(ThemeConfig.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.themeId == "warm_gold")
+        #expect(decoded.glassStyle == .clear)
+        #expect(decoded.reduceMotion == true)
+        #expect(decoded.wallpaperUri == "")
+        #expect(decoded.wallpaperScrim == 22)
+        #expect(decoded.wallpaperBlur == 4)
+        #expect(decoded.wallpaperIsDark == false)
+
+        let lightPalette = GNXTheme.palette(id: "warm_gold")
+        #expect(GNXTheme.resolvedSurfaceIsDark(palette: lightPalette, theme: decoded) == false)
+
+        var presetTheme = decoded
+        presetTheme.wallpaperUri = "preset:aurora"
+        #expect(GNXTheme.resolvedSurfaceIsDark(palette: lightPalette, theme: presetTheme) == true)
+
+        var customDark = decoded
+        customDark.wallpaperUri = "/tmp/night.jpg"
+        customDark.wallpaperIsDark = true
+        #expect(GNXTheme.resolvedSurfaceIsDark(palette: lightPalette, theme: customDark) == true)
+    }
+
+    @Test("WorkspaceBrowser hierarchy, empty folders, filters & breadcrumbs")
+    func workspaceBrowserHierarchyAndFilters() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let emptyFolder = dir.appendingPathComponent("空目录", isDirectory: true)
+        let docsFolder = dir.appendingPathComponent("docs/nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: docsFolder, withIntermediateDirectories: true)
+
+        let localDirs = WorkspaceBrowser.listLocalDirectories(rootDir: dir.path)
+        #expect(localDirs.contains("空目录"))
+        #expect(localDirs.contains("docs"))
+        #expect(localDirs.contains("docs/nested"))
+
+        let inspection = WorkspaceInspection(
+            syncedRows: [
+                WorkspaceSyncRow(relPath: "readme.md", state: .synced, fileId: "f1", rev: 1, size: 120, updatedAt: "2026-12-17T10:00:00Z"),
+                WorkspaceSyncRow(relPath: "docs/spec.pdf", state: .synced, fileId: "f2", rev: 2, size: 2048, updatedAt: "2026-12-17T11:00:00Z")
+            ],
+            unsyncedRows: [
+                WorkspaceSyncRow(relPath: "docs/draft.docx", state: .unsyncedLocal, size: 512)
+            ],
+            conflictRows: [],
+            remoteOnlyRows: [
+                WorkspaceSyncRow(relPath: "media/demo.png", state: .remoteOnly, fileId: "f3", rev: 1, size: 4096)
+            ]
+        )
+
+        let rootNodes = WorkspaceBrowser.buildNodes(
+            currentDir: "",
+            inspection: inspection,
+            localDirs: localDirs,
+            filter: .all
+        )
+        let names = rootNodes.map(\.name)
+        #expect(names.count == 4)
+        #expect(Set(names.prefix(3)) == Set(["docs", "media", "空目录"]))
+        #expect(names.last == "readme.md")
+
+        let remoteFiltered = WorkspaceBrowser.buildNodes(
+            currentDir: "",
+            inspection: inspection,
+            localDirs: localDirs,
+            filter: .remoteOnly
+        )
+        #expect(remoteFiltered.map(\.name) == ["media"])
+
+        let docsNodes = WorkspaceBrowser.buildNodes(
+            currentDir: "docs",
+            inspection: inspection,
+            localDirs: localDirs,
+            filter: .all
+        )
+        #expect(docsNodes.map(\.name) == ["nested", "draft.docx", "spec.pdf"])
+        #expect(docsNodes.first(where: { $0.name == "spec.pdf" })?.kind == .pdf)
+
+        let crumbs = WorkspaceBrowser.breadcrumbs(for: "docs/nested")
+        #expect(crumbs.map(\.label) == ["文件库", "docs", "nested"])
+        #expect(crumbs.map(\.relPath) == ["", "docs", "docs/nested"])
+    }
 }

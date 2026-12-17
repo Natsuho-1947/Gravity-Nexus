@@ -74,15 +74,17 @@ public struct MainSyncWindowView: View {
 
     public var body: some View {
         let palette = model.resolvedPalette
+        let surfaceIsDark = GNXTheme.resolvedSurfaceIsDark(palette: palette, theme: model.theme)
         let accent = Color(gnxHex: palette.accentHex)
 
         ZStack {
-            WindowGlassConfigurator(isClear: model.theme.glassStyle == .clear, isDark: palette.isDark)
+            WindowGlassConfigurator(isClear: model.theme.glassStyle == .clear, isDark: surfaceIsDark)
                 .frame(width: 0, height: 0)
             GNXBackdrop(palette: palette, theme: model.theme)
 
             mainSplitLayout(palette: palette, accent: accent)
         }
+        .preferredColorScheme(surfaceIsDark ? .dark : .light)
     }
 
     @ViewBuilder
@@ -227,22 +229,24 @@ public struct MainSyncWindowView: View {
                 Divider()
             }
 
-            // 右侧顶部固定标题栏 + 独立裁剪滚动区（防止按钮滚入顶部隐形标题栏拖拽热区）
+            // 顶部留白为窗口交通灯/拖拽热区；页面标题跟随 ScrollView 一同滚动，不与卡片互相遮挡
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(model.selectedTab.rawValue)
-                        .font(.system(size: 22, weight: .bold))
-                    Spacer()
-                    Text("\(palette.name) · \(model.theme.glassStyle.displayName)")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.top, 26)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 10)
+                Color.clear
+                    .frame(height: 22)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(model.selectedTab.rawValue)
+                                .font(.system(size: 22, weight: .bold))
+                            Spacer()
+                            Text("\(palette.name) · \(model.theme.glassStyle.displayName)")
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.top, 4)
+                        .padding(.bottom, 2)
+
                         switch model.selectedTab {
                         case .files:
                             FilesStatusSectionView(model: model)
@@ -255,7 +259,6 @@ public struct MainSyncWindowView: View {
                         }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.top, 4)
                     .padding(.bottom, 22)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }

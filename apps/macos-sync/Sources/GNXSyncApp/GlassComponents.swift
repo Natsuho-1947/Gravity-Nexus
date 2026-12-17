@@ -138,44 +138,113 @@ public struct WindowGlassConfigurator: NSViewRepresentable {
     }
 }
 
+private struct WallpaperFileLayer: View {
+    let uriOrPath: String
+    let blurRadius: CGFloat
+    @State private var loadedImage: NSImage?
+
+    private var filePath: String {
+        if uriOrPath.hasPrefix("file://"), let url = URL(string: uriOrPath) {
+            return url.path
+        }
+        return uriOrPath
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            if let loadedImage {
+                Image(nsImage: loadedImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .blur(radius: blurRadius)
+            }
+        }
+        .task(id: filePath) {
+            loadedImage = NSImage(contentsOfFile: filePath)
+        }
+    }
+}
+
 public struct GNXBackdrop: View {
     public let palette: GNXPalette
     public let theme: ThemeConfig
 
     public var body: some View {
         let isClear = theme.glassStyle == .clear
-        let bgAlpha = isClear ? (palette.isDark ? 0.46 : 0.36) : 1.0
+        let darkSurface = GNXTheme.resolvedSurfaceIsDark(palette: palette, theme: theme)
+        let bgAlpha = isClear ? (darkSurface ? 0.46 : 0.36) : 1.0
         let glowBoost = isClear ? 1.85 : 1.0
+        let scrimAlpha = Double(theme.wallpaperScrim) / 100.0
+        let blurRadius = CGFloat(theme.wallpaperBlur)
 
         ZStack {
             if isClear {
                 VisualEffectBlur(
                     material: .hudWindow,
                     blendingMode: .behindWindow,
-                    isDark: palette.isDark
+                    isDark: darkSurface
                 )
             }
-            LinearGradient(
-                colors: [Color(gnxHex: palette.bgTopHex), Color(gnxHex: palette.bgBottomHex)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .opacity(bgAlpha)
 
-            // 清透模式下适当增强背板光斑对比度，让液态玻璃卡片滚动经过时呈现明显折射与通透感
-            Circle()
-                .fill(Color(gnxHex: palette.glowAHex))
-                .opacity(glowBoost)
-                .frame(width: 440, height: 440)
-                .blur(radius: isClear ? 56 : 72)
-                .offset(x: -170, y: -150)
+            if let preset = GNXTheme.wallpaperPreset(id: theme.wallpaperUri) {
+                LinearGradient(
+                    colors: [
+                        Color(gnxHex: preset.bgTopHex),
+                        Color(gnxHex: preset.bgMidHex),
+                        Color(gnxHex: preset.bgBottomHex)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .opacity(isClear ? 0.88 : 1.0)
 
-            Circle()
-                .fill(Color(gnxHex: palette.glowBHex))
-                .opacity(glowBoost)
-                .frame(width: 380, height: 380)
-                .blur(radius: isClear ? 54 : 68)
-                .offset(x: 230, y: 170)
+                Circle()
+                    .fill(Color(gnxHex: preset.glowAHex))
+                    .opacity(glowBoost)
+                    .frame(width: 440, height: 440)
+                    .blur(radius: max(blurRadius, isClear ? 56 : 72))
+                    .offset(x: -170, y: -150)
+
+                Circle()
+                    .fill(Color(gnxHex: preset.glowBHex))
+                    .opacity(glowBoost)
+                    .frame(width: 380, height: 380)
+                    .blur(radius: max(blurRadius, isClear ? 54 : 68))
+                    .offset(x: 230, y: 170)
+
+                (preset.isDark ? Color.black : Color.white)
+                    .opacity(scrimAlpha * 0.45)
+            } else if !theme.wallpaperUri.isEmpty {
+                WallpaperFileLayer(uriOrPath: theme.wallpaperUri, blurRadius: blurRadius)
+                    .opacity(isClear ? 0.88 : 1.0)
+
+                Color.black
+                    .opacity(scrimAlpha)
+            } else {
+                LinearGradient(
+                    colors: [Color(gnxHex: palette.bgTopHex), Color(gnxHex: palette.bgBottomHex)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .opacity(bgAlpha)
+
+                // 清透模式下适当增强背板光斑对比度，让液态玻璃卡片滚动经过时呈现明显折射与通透感
+                Circle()
+                    .fill(Color(gnxHex: palette.glowAHex))
+                    .opacity(glowBoost)
+                    .frame(width: 440, height: 440)
+                    .blur(radius: isClear ? 56 : 72)
+                    .offset(x: -170, y: -150)
+
+                Circle()
+                    .fill(Color(gnxHex: palette.glowBHex))
+                    .opacity(glowBoost)
+                    .frame(width: 380, height: 380)
+                    .blur(radius: isClear ? 54 : 68)
+                    .offset(x: 230, y: 170)
+            }
         }
         .ignoresSafeArea()
     }
@@ -225,19 +294,23 @@ public struct GNXGlassCard<Content: View>: View {
     @ViewBuilder
     private func styledCard<V: View>(_ core: V, shape: RoundedRectangle) -> some View {
         let isClear = theme.glassStyle == .clear
+        let darkSurface = GNXTheme.resolvedSurfaceIsDark(palette: palette, theme: theme)
+        let tintRgb = (darkSurface == palette.isDark)
+            ? palette.glassTintRgb
+            : (darkSurface ? "1B1D24" : "FFFFFF")
         let op = Double(theme.glassOpacity) / 100.0
         let blurRatio = Double(theme.glassBlur - 4) / 32.0
 
         if isClear {
-            // 清透模式：优先启用 macOS 26 原生 Liquid Glass 折射与边缘高光；低版 macOS 回退超高透 behindWindow 玻璃
+            // 清透模式：优先启用 macOS 26 原生 Liquid Glass；低版采用纯 SwiftUI 材质，避免 AppKit 视图穿透 ScrollView 裁剪区
             let clearTintAlpha = max(0.02, min(0.24, op * 0.36 + blurRatio * 0.06))
-            let clearTint = Color(gnxHex: palette.glassTintRgb).opacity(clearTintAlpha)
+            let clearTint = Color(gnxHex: tintRgb).opacity(clearTintAlpha)
             if #available(macOS 26.0, *) {
                 core
                     .background(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(palette.isDark ? 0.06 : 0.22),
+                                Color.white.opacity(darkSurface ? 0.06 : 0.22),
                                 Color.clear
                             ],
                             startPoint: .topLeading,
@@ -247,7 +320,7 @@ public struct GNXGlassCard<Content: View>: View {
                     )
                     .glassEffect(Glass.clear.tint(clearTint).interactive(interactive), in: shape)
                     .shadow(
-                        color: Color.black.opacity(interactive && hovered ? (palette.isDark ? 0.30 : 0.10) : (palette.isDark ? 0.18 : 0.04)),
+                        color: Color.black.opacity(interactive && hovered ? (darkSurface ? 0.30 : 0.10) : (darkSurface ? 0.18 : 0.04)),
                         radius: interactive && hovered ? 16 : 9,
                         x: 0,
                         y: interactive && hovered ? 6 : 3
@@ -256,10 +329,10 @@ public struct GNXGlassCard<Content: View>: View {
                 core
                     .background(
                         ZStack {
-                            VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, isDark: palette.isDark)
+                            Rectangle().fill(.ultraThinMaterial)
                             clearTint
                             LinearGradient(
-                                colors: [Color.white.opacity(palette.isDark ? 0.10 : 0.32), Color.clear],
+                                colors: [Color.white.opacity(darkSurface ? 0.10 : 0.32), Color.clear],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -267,26 +340,28 @@ public struct GNXGlassCard<Content: View>: View {
                     )
                     .clipShape(shape)
                     .overlay(
-                        shape.stroke(Color.white.opacity(palette.isDark ? 0.24 : 0.78), lineWidth: 1.0)
+                        shape.stroke(Color.white.opacity(darkSurface ? 0.24 : 0.78), lineWidth: 1.0)
                     )
             }
         } else {
-            // 磨砂模式：厚实均匀亚克力哑光扩散（明显比清透更不透、雾面更重）
-            let frostedFillAlpha = min(0.90, 0.42 + op * 0.78)
-            let frostedMaterial: NSVisualEffectView.Material = theme.glassBlur >= 20 ? .popover : .menu
+            // 磨砂模式：纯 SwiftUI regularMaterial 亚克力扩散，完整服从 ScrollView .clipped() 不遮挡标题
+            let frostedFillAlpha = min(0.88, 0.36 + op * 0.72)
             core
                 .background(
                     ZStack {
-                        VisualEffectBlur(material: frostedMaterial, blendingMode: .withinWindow, isDark: palette.isDark)
-                        Color(gnxHex: palette.glassTintRgb).opacity(frostedFillAlpha)
+                        Rectangle().fill(.regularMaterial)
+                        Color(gnxHex: tintRgb).opacity(frostedFillAlpha)
                     }
                 )
                 .clipShape(shape)
                 .overlay(
-                    shape.stroke(Color(gnxHex: palette.glassBorderHex), lineWidth: 0.75)
+                    shape.stroke(
+                        darkSurface ? Color.white.opacity(0.16) : Color(gnxHex: palette.glassBorderHex),
+                        lineWidth: 0.75
+                    )
                 )
                 .shadow(
-                    color: Color.black.opacity(interactive && hovered ? (palette.isDark ? 0.38 : 0.12) : (palette.isDark ? 0.24 : 0.06)),
+                    color: Color.black.opacity(interactive && hovered ? (darkSurface ? 0.38 : 0.12) : (darkSurface ? 0.24 : 0.06)),
                     radius: interactive && hovered ? 16 : 10,
                     x: 0,
                     y: interactive && hovered ? 6 : 3
@@ -302,13 +377,18 @@ public struct GNXSidebarContainer<Content: View>: View {
 
     public var body: some View {
         let isClear = theme.glassStyle == .clear
+        let darkSurface = GNXTheme.resolvedSurfaceIsDark(palette: palette, theme: theme)
+        let sidebarFill = Color(gnxHex: darkSurface == palette.isDark
+            ? palette.sidebarSolidHex
+            : (darkSurface ? "#14161D" : "#F4F4F6"))
+
         if isClear {
             let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             if #available(macOS 26.0, *) {
                 content()
                     .frame(width: 192)
                     .glassEffect(
-                        Glass.clear.tint(Color(gnxHex: palette.sidebarSolidHex).opacity(palette.isDark ? 0.32 : 0.28)),
+                        Glass.clear.tint(sidebarFill.opacity(darkSurface ? 0.32 : 0.28)),
                         in: shape
                     )
                     .padding(.leading, 10)
@@ -318,19 +398,19 @@ public struct GNXSidebarContainer<Content: View>: View {
                     .frame(width: 192)
                     .background(
                         ZStack {
-                            VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow, isDark: palette.isDark)
-                            Color(gnxHex: palette.sidebarSolidHex).opacity(0.32)
+                            Rectangle().fill(.ultraThinMaterial)
+                            sidebarFill.opacity(0.32)
                         }
                     )
                     .clipShape(shape)
-                    .overlay(shape.stroke(Color.white.opacity(palette.isDark ? 0.18 : 0.65), lineWidth: 0.8))
+                    .overlay(shape.stroke(Color.white.opacity(darkSurface ? 0.18 : 0.65), lineWidth: 0.8))
                     .padding(.leading, 10)
                     .padding(.vertical, 10)
             }
         } else {
             content()
                 .frame(width: 192)
-                .background(Color(gnxHex: palette.sidebarSolidHex).opacity(0.94))
+                .background(sidebarFill.opacity(theme.wallpaperUri.isEmpty ? 0.94 : 0.82))
         }
     }
 }
