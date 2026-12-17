@@ -294,7 +294,7 @@ public struct MenuBarQuickView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 Toggle("文件夹自动同步", isOn: Binding(
                     get: { model.config.enabled },
                     set: { model.setFolderSyncEnabled($0) }
@@ -308,9 +308,13 @@ public struct MenuBarQuickView: View {
                     set: { v in model.updateExtensions { $0.notes.enabled = v } }
                 ))
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .tint(accent)
+            .toggleStyle(
+                GNXSwitchToggleStyle(
+                    accent: accent,
+                    palette: palette,
+                    reduceMotion: model.theme.reduceMotion
+                )
+            )
 
             if model.extensions.clipboard.enabled {
                 VStack(alignment: .leading, spacing: 4) {

@@ -388,9 +388,13 @@ public struct FilesStatusSectionView: View {
                     get: { model.config.enabled },
                     set: { model.setFolderSyncEnabled($0) }
                 ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(accent)
+                .toggleStyle(
+                    GNXSwitchToggleStyle(
+                        accent: accent,
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion
+                    )
+                )
 
                 Spacer()
 
@@ -481,14 +485,12 @@ public struct FilesStatusSectionView: View {
             .padding(.vertical, 4)
             .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
 
-            Picker("排序", selection: $sortMode) {
-                ForEach(WorkspaceSortMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: 84)
+            GNXMenuPicker(
+                selection: $sortMode,
+                options: WorkspaceSortMode.allCases.map { GNXSegmentedOption($0, $0.rawValue) },
+                palette: palette,
+                reduceMotion: model.theme.reduceMotion
+            )
         }
     }
 
@@ -1021,17 +1023,27 @@ public struct DirectoryConnectionSectionView: View {
                     get: { model.config.enabled },
                     set: { model.setFolderSyncEnabled($0) }
                 ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(accent)
+                .toggleStyle(
+                    GNXSwitchToggleStyle(
+                        accent: accent,
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion
+                    )
+                )
 
-                Picker("自动巡检周期", selection: $intervalSec) {
-                    Text("每 15 秒").tag(15)
-                    Text("每 30 秒").tag(30)
-                    Text("每 60 秒").tag(60)
-                    Text("每 5 分钟").tag(300)
-                }
-                .pickerStyle(.segmented)
+                GNXSegmentedPicker(
+                    "自动巡检周期",
+                    selection: $intervalSec,
+                    options: [
+                        GNXSegmentedOption(15, "每 15 秒"),
+                        GNXSegmentedOption(30, "每 30 秒"),
+                        GNXSegmentedOption(60, "每 60 秒"),
+                        GNXSegmentedOption(300, "每 5 分钟")
+                    ],
+                    palette: palette,
+                    accent: accent,
+                    reduceMotion: model.theme.reduceMotion
+                )
             }
 
             GNXGlassCard(palette: palette, theme: model.theme) {
@@ -1182,7 +1194,7 @@ public struct DirectoryConnectionSectionView: View {
                         }
                     }
 
-                    HStack(spacing: 18) {
+                    HStack(spacing: 14) {
                         Toggle("打开 GNX Sync 时自动启动本机服务", isOn: Binding(
                             get: { model.config.autoStartBackend },
                             set: { model.setAutoStartBackend($0) }
@@ -1192,9 +1204,13 @@ public struct DirectoryConnectionSectionView: View {
                             set: { val in Task { await model.setLaunchAgentEnabled(val) } }
                         ))
                     }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(accent)
+                    .toggleStyle(
+                        GNXSwitchToggleStyle(
+                            accent: accent,
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
                 }
             }
 
@@ -1218,9 +1234,14 @@ public struct DirectoryConnectionSectionView: View {
                         }
                     ))
                     .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(accent)
+                    .toggleStyle(
+                        GNXSwitchToggleStyle(
+                            accent: accent,
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion,
+                            showsLabel: false
+                        )
+                    )
                 }
 
                 if publicEnabled {
@@ -1284,19 +1305,23 @@ public struct DirectoryConnectionSectionView: View {
                         }
                     }
 
-                    Picker("HTTPS 证书方式", selection: $tlsMode) {
-                        ForEach(PublicTlsMode.allCases, id: \.self) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    GNXSegmentedPicker(
+                        "HTTPS 证书方式",
+                        selection: $tlsMode,
+                        options: PublicTlsMode.allCases.map { GNXSegmentedOption($0, $0.displayName) },
+                        palette: palette,
+                        accent: accent,
+                        reduceMotion: model.theme.reduceMotion
+                    )
 
                     if tlsMode == .acmeDns01 {
-                        Picker("DNS 服务商", selection: $dnsProvider) {
-                            ForEach(DnsProviderKind.allCases) { p in
-                                Text(p.displayName).tag(p)
-                            }
-                        }
+                        GNXMenuPicker(
+                            "DNS 服务商",
+                            selection: $dnsProvider,
+                            options: DnsProviderKind.allCases.map { GNXSegmentedOption($0, $0.displayName) },
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
 
                         if dnsProvider == .cloudflare || dnsProvider == .webhook {
                             LabeledContent(dnsProvider == .webhook ? "Webhook URL" : "API Token") {
@@ -1394,19 +1419,25 @@ public struct DirectoryConnectionSectionView: View {
                         Spacer()
                         Toggle("", isOn: $ddnsEnabled)
                             .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .tint(accent)
+                            .toggleStyle(
+                                GNXSwitchToggleStyle(
+                                    accent: accent,
+                                    palette: palette,
+                                    reduceMotion: model.theme.reduceMotion,
+                                    showsLabel: false
+                                )
+                            )
                     }
 
                     if ddnsEnabled {
                         HStack(spacing: 10) {
-                            Picker("记录类型", selection: $ddnsRecordType) {
-                                ForEach(DdnsRecordType.allCases) { r in
-                                    Text(r.displayName).tag(r)
-                                }
-                            }
-                            .frame(maxWidth: 230)
+                            GNXMenuPicker(
+                                "记录类型",
+                                selection: $ddnsRecordType,
+                                options: DdnsRecordType.allCases.map { GNXSegmentedOption($0, $0.displayName) },
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion
+                            )
                             TextField("间隔秒", text: $ddnsIntervalText)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 72)
@@ -1577,7 +1608,7 @@ public struct ExtensionsSyncSectionView: View {
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     Toggle("启用剪贴板自动同步", isOn: Binding(
                         get: { model.extensions.clipboard.enabled },
                         set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
@@ -1593,20 +1624,30 @@ public struct ExtensionsSyncSectionView: View {
                     ))
                     .disabled(!model.extensions.clipboard.enabled)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(accent)
+                .toggleStyle(
+                    GNXSwitchToggleStyle(
+                        accent: accent,
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion
+                    )
+                )
 
-                Picker("云端保留时长", selection: Binding(
-                    get: { model.extensions.clipboard.retentionMinutes },
-                    set: { mins in model.updateExtensions { $0.clipboard.retentionMinutes = mins } }
-                )) {
-                    Text("15 分钟").tag(15)
-                    Text("1 小时").tag(60)
-                    Text("6 小时").tag(360)
-                    Text("24 小时").tag(1440)
-                }
-                .pickerStyle(.segmented)
+                GNXSegmentedPicker(
+                    "云端保留时长",
+                    selection: Binding(
+                        get: { model.extensions.clipboard.retentionMinutes },
+                        set: { mins in model.updateExtensions { $0.clipboard.retentionMinutes = mins } }
+                    ),
+                    options: [
+                        GNXSegmentedOption(15, "15 分钟"),
+                        GNXSegmentedOption(60, "1 小时"),
+                        GNXSegmentedOption(360, "6 小时"),
+                        GNXSegmentedOption(1440, "24 小时")
+                    ],
+                    palette: palette,
+                    accent: accent,
+                    reduceMotion: model.theme.reduceMotion
+                )
                 .disabled(!model.extensions.clipboard.enabled)
 
                 HStack(spacing: 8) {
@@ -1706,13 +1747,13 @@ public struct ExtensionsSyncSectionView: View {
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     Toggle("启用多端笔记同步", isOn: Binding(
                         get: { model.extensions.notes.enabled },
                         set: { v in model.updateExtensions { $0.notes.enabled = v } }
                     ))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Toggle("同步 GNX 工作区笔记", isOn: Binding(
                             get: { model.extensions.notes.syncGnxNotes },
                             set: { v in model.updateExtensions { $0.notes.syncGnxNotes = v } }
@@ -1729,9 +1770,13 @@ public struct ExtensionsSyncSectionView: View {
                     .padding(.leading, 12)
                     .disabled(!model.extensions.notes.enabled)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(accent)
+                .toggleStyle(
+                    GNXSwitchToggleStyle(
+                        accent: accent,
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion
+                    )
+                )
             }
         }
     }
@@ -1801,9 +1846,13 @@ public struct AccountAppearanceSectionView: View {
                         get: { model.theme.followSystem },
                         set: { model.setFollowSystem($0) }
                     ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(accent)
+                    .toggleStyle(
+                        GNXSwitchToggleStyle(
+                            accent: accent,
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
                 }
 
                 LazyVGrid(columns: columns, spacing: 10) {
@@ -1861,53 +1910,65 @@ public struct AccountAppearanceSectionView: View {
 
                 Divider()
 
-                Picker("玻璃光学质感", selection: Binding(
-                    get: { model.theme.glassStyle },
-                    set: { model.setGlassStyle($0) }
-                )) {
-                    ForEach(GlassStyle.allCases, id: \.self) { style in
-                        Text("\(style.displayName) · \(style.subtitle)").tag(style)
+                GNXSegmentedPicker(
+                    "玻璃光学质感",
+                    selection: Binding(
+                        get: { model.theme.glassStyle },
+                        set: { model.setGlassStyle($0) }
+                    ),
+                    options: GlassStyle.allCases.map {
+                        GNXSegmentedOption($0, "\($0.displayName) · \($0.subtitle)")
+                    },
+                    palette: palette,
+                    accent: accent,
+                    reduceMotion: model.theme.reduceMotion
+                )
+
+                GNXHoverRow(palette: palette) {
+                    HStack {
+                        Text("模糊半径：\(model.theme.glassBlur)")
+                            .font(.system(size: 12))
+                            .frame(width: 100, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(model.theme.glassBlur) },
+                                set: { model.setGlassBlur(Int($0)) }
+                            ),
+                            in: 4...36,
+                            step: 1
+                        )
+                        .tint(accent)
                     }
                 }
-                .pickerStyle(.segmented)
 
-                HStack {
-                    Text("模糊半径：\(model.theme.glassBlur)")
-                        .font(.system(size: 12))
-                        .frame(width: 100, alignment: .leading)
-                    Slider(
-                        value: Binding(
-                            get: { Double(model.theme.glassBlur) },
-                            set: { model.setGlassBlur(Int($0)) }
-                        ),
-                        in: 4...36,
-                        step: 1
-                    )
-                    .tint(accent)
-                }
-
-                HStack {
-                    Text("玻璃不透明度：\(model.theme.glassOpacity)%")
-                        .font(.system(size: 12))
-                        .frame(width: 120, alignment: .leading)
-                    Slider(
-                        value: Binding(
-                            get: { Double(model.theme.glassOpacity) },
-                            set: { model.setGlassOpacity(Int($0)) }
-                        ),
-                        in: 8...55,
-                        step: 1
-                    )
-                    .tint(accent)
+                GNXHoverRow(palette: palette) {
+                    HStack {
+                        Text("玻璃不透明度：\(model.theme.glassOpacity)%")
+                            .font(.system(size: 12))
+                            .frame(width: 120, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(model.theme.glassOpacity) },
+                                set: { model.setGlassOpacity(Int($0)) }
+                            ),
+                            in: 8...55,
+                            step: 1
+                        )
+                        .tint(accent)
+                    }
                 }
 
                 Toggle("减弱动态效果（关闭按压微缩）", isOn: Binding(
                     get: { model.theme.reduceMotion },
                     set: { model.setReduceMotion($0) }
                 ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(accent)
+                .toggleStyle(
+                    GNXSwitchToggleStyle(
+                        accent: accent,
+                        palette: palette,
+                        reduceMotion: model.theme.reduceMotion
+                    )
+                )
 
                 Divider()
 
@@ -1979,34 +2040,38 @@ public struct AccountAppearanceSectionView: View {
                 }
 
                 if !model.theme.wallpaperUri.isEmpty {
-                    HStack {
-                        Text("壁纸模糊：\(model.theme.wallpaperBlur)")
-                            .font(.system(size: 12))
-                            .frame(width: 100, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(model.theme.wallpaperBlur) },
-                                set: { model.setWallpaperBlur(Int($0)) }
-                            ),
-                            in: 0...28,
-                            step: 1
-                        )
-                        .tint(accent)
+                    GNXHoverRow(palette: palette) {
+                        HStack {
+                            Text("壁纸模糊：\(model.theme.wallpaperBlur)")
+                                .font(.system(size: 12))
+                                .frame(width: 100, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(model.theme.wallpaperBlur) },
+                                    set: { model.setWallpaperBlur(Int($0)) }
+                                ),
+                                in: 0...28,
+                                step: 1
+                            )
+                            .tint(accent)
+                        }
                     }
 
-                    HStack {
-                        Text("背景压暗：\(model.theme.wallpaperScrim)%")
-                            .font(.system(size: 12))
-                            .frame(width: 100, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(model.theme.wallpaperScrim) },
-                                set: { model.setWallpaperScrim(Int($0)) }
-                            ),
-                            in: 0...80,
-                            step: 1
-                        )
-                        .tint(accent)
+                    GNXHoverRow(palette: palette) {
+                        HStack {
+                            Text("背景压暗：\(model.theme.wallpaperScrim)%")
+                                .font(.system(size: 12))
+                                .frame(width: 100, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(model.theme.wallpaperScrim) },
+                                    set: { model.setWallpaperScrim(Int($0)) }
+                                ),
+                                in: 0...80,
+                                step: 1
+                            )
+                            .tint(accent)
+                        }
                     }
                 }
             }

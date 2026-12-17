@@ -263,7 +263,7 @@ public struct GNXGlassCard<Content: View>: View {
         palette: GNXPalette,
         theme: ThemeConfig,
         paddingAmount: CGFloat = 16,
-        interactive: Bool = true,
+        interactive: Bool = false,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.palette = palette
@@ -664,6 +664,303 @@ public struct MacFloatRow<Content: View>: View {
             .offset(y: (hovered && !reduceMotion) ? lift : 0)
             .shadow(color: Color.black.opacity(hovered && !reduceMotion ? 0.12 : 0), radius: hovered ? 8 : 0, x: 0, y: 2)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            .onHover { hovered = $0 }
+    }
+}
+
+public struct GNXSegmentedOption<Value: Hashable>: Identifiable {
+    public let value: Value
+    public let label: String
+    public var id: Value { value }
+
+    public init(_ value: Value, _ label: String) {
+        self.value = value
+        self.label = label
+    }
+}
+
+/// 分段选择器：每个选项独立悬停浮起与高亮，明确提示鼠标当前将点击哪一项
+public struct GNXSegmentedPicker<Value: Hashable>: View {
+    public let title: String?
+    @Binding public var selection: Value
+    public let options: [GNXSegmentedOption<Value>]
+    public let palette: GNXPalette
+    public let accent: Color
+    public let reduceMotion: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init(
+        _ title: String? = nil,
+        selection: Binding<Value>,
+        options: [GNXSegmentedOption<Value>],
+        palette: GNXPalette,
+        accent: Color,
+        reduceMotion: Bool = false
+    ) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+        self.palette = palette
+        self.accent = accent
+        self.reduceMotion = reduceMotion
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            if let title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.primary)
+            }
+            Spacer(minLength: 6)
+            HStack(spacing: 4) {
+                ForEach(options) { opt in
+                    let selected = selection == opt.value
+                    let pillShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Button {
+                        selection = opt.value
+                    } label: {
+                        Text(opt.label)
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                            .foregroundColor(selected ? Color(gnxHex: palette.onAccentHex) : .primary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(selected ? accent : Color.clear, in: pillShape)
+                            .overlay(
+                                pillShape.strokeBorder(
+                                    selected ? Color.white.opacity(0.18) : Color.clear,
+                                    lineWidth: 0.75
+                                )
+                            )
+                            .contentShape(pillShape)
+                    }
+                    .buttonStyle(
+                        GNXCardButtonStyle(
+                            radius: 7,
+                            reduceMotion: reduceMotion,
+                            hoverTint: selected
+                                ? .clear
+                                : Color.primary.opacity(palette.isDark ? 0.11 : 0.07),
+                            lift: -1.0
+                        )
+                    )
+                }
+            }
+            .padding(3)
+            .background(
+                Color(gnxHex: palette.navActiveBgHex).opacity(0.6),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color(gnxHex: palette.glassBorderHex), lineWidth: 0.75)
+            )
+        }
+        .opacity(isEnabled ? 1.0 : 0.45)
+    }
+}
+
+/// 下拉选择器：玻璃药丸外观 + 悬停浮起与投影提示
+public struct GNXMenuPicker<Value: Hashable>: View {
+    public let title: String?
+    @Binding public var selection: Value
+    public let options: [GNXSegmentedOption<Value>]
+    public let palette: GNXPalette
+    public let reduceMotion: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    public init(
+        _ title: String? = nil,
+        selection: Binding<Value>,
+        options: [GNXSegmentedOption<Value>],
+        palette: GNXPalette,
+        reduceMotion: Bool = false
+    ) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+        self.palette = palette
+        self.reduceMotion = reduceMotion
+    }
+
+    public var body: some View {
+        let currentLabel = options.first(where: { $0.value == selection })?.label ?? ""
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        HStack(spacing: 8) {
+            if let title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+            }
+            Menu {
+                ForEach(options) { opt in
+                    Button {
+                        selection = opt.value
+                    } label: {
+                        if opt.value == selection {
+                            Label(opt.label, systemImage: "checkmark")
+                        } else {
+                            Text(opt.label)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(currentLabel)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(
+                    Color.primary.opacity(
+                        hovered && isEnabled
+                            ? (palette.isDark ? 0.16 : 0.10)
+                            : (palette.isDark ? 0.11 : 0.06)
+                    ),
+                    in: shape
+                )
+                .overlay(shape.strokeBorder(Color(gnxHex: palette.glassBorderHex), lineWidth: 0.75))
+                .transaction { $0.animation = nil }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .contentShape(shape)
+            .offset(y: (hovered && isEnabled && !reduceMotion) ? -1.0 : 0)
+            .shadow(
+                color: Color.black.opacity(hovered && isEnabled && !reduceMotion ? 0.13 : 0),
+                radius: 6,
+                x: 0,
+                y: 2
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            .onHover { hovered = $0 }
+        }
+        .opacity(isEnabled ? 1.0 : 0.45)
+    }
+}
+
+/// GNX 开关样式：鼠标悬停呈现离散底色框 + 轻浮投影，明确反馈可点击命中区域
+public struct GNXSwitchToggleStyle: ToggleStyle {
+    public let accent: Color
+    public let palette: GNXPalette
+    public let reduceMotion: Bool
+    public let showsLabel: Bool
+
+    public init(
+        accent: Color,
+        palette: GNXPalette,
+        reduceMotion: Bool = false,
+        showsLabel: Bool = true
+    ) {
+        self.accent = accent
+        self.palette = palette
+        self.reduceMotion = reduceMotion
+        self.showsLabel = showsLabel
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        SwitchRow(
+            configuration: configuration,
+            accent: accent,
+            palette: palette,
+            reduceMotion: reduceMotion,
+            showsLabel: showsLabel
+        )
+    }
+
+    private struct SwitchRow: View {
+        let configuration: Configuration
+        let accent: Color
+        let palette: GNXPalette
+        let reduceMotion: Bool
+        let showsLabel: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                HStack(spacing: showsLabel ? 7 : 0) {
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(
+                                configuration.isOn
+                                    ? accent
+                                    : Color.primary.opacity(palette.isDark ? 0.22 : 0.16)
+                            )
+                            .frame(width: 30, height: 17)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        configuration.isOn
+                                            ? Color.white.opacity(0.20)
+                                            : Color(gnxHex: palette.glassBorderHex),
+                                        lineWidth: 0.65
+                                    )
+                            )
+                        Circle()
+                            .fill(Color.white)
+                            .shadow(color: Color.black.opacity(0.18), radius: 1.5, x: 0, y: 1)
+                            .frame(width: 13, height: 13)
+                            .offset(x: configuration.isOn ? 6.5 : -6.5)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+                    }
+                    if showsLabel {
+                        configuration.label
+                            .font(.system(size: 12))
+                    }
+                }
+                .padding(.horizontal, showsLabel ? 6 : 2)
+                .padding(.vertical, 3)
+            }
+            .buttonStyle(
+                GNXCardButtonStyle(
+                    radius: 8,
+                    reduceMotion: reduceMotion,
+                    hoverTint: Color.primary.opacity(palette.isDark ? 0.09 : 0.055),
+                    lift: -1.0
+                )
+            )
+            .disabled(!isEnabled)
+        }
+    }
+}
+
+/// 滑块等横向控件行：悬停时显示离散焦点底框，拖动时不改变 Y 轴位置
+public struct GNXHoverRow<Content: View>: View {
+    public let palette: GNXPalette
+    public let radius: CGFloat
+    @ViewBuilder public let content: () -> Content
+    @State private var hovered = false
+
+    public init(palette: GNXPalette, radius: CGFloat = 8, @ViewBuilder content: @escaping () -> Content) {
+        self.palette = palette
+        self.radius = radius
+        self.content = content
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                shape
+                    .fill(hovered ? Color.primary.opacity(palette.isDark ? 0.08 : 0.045) : Color.clear)
+                    .allowsHitTesting(false)
+                    .transaction { $0.animation = nil }
+            )
+            .contentShape(shape)
             .onHover { hovered = $0 }
     }
 }
