@@ -50,3 +50,12 @@ Errors: `401 UNAUTHORIZED`, `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`.
 
 The Home page shows: connection state (`connecting` | `online` | `offline`), `workspaceName`, `phase`, `serverTime`. Tapping the status card retries `GET /workspace/status`.
 首页展示：连接状态（`connecting` / `online` / `offline`）、`workspaceName`、`phase`、`serverTime`。点击状态卡片重试 `GET /workspace/status`。
+
+## Cross-Device Clipboard Sync / 跨端剪贴板同步 (`/clipboard`)
+
+Requires Bearer auth. All entries are UTF-8 plain text (max 48KB) with monotonic `rev`, SHA-256 content hash for anti-echo deduplication, and automatic TTL expiration (`retentionMinutes`, 5–1440).
+需 Bearer 鉴权。条目为 UTF-8 纯文本（上限 48KB），带单调递增值 `rev`、防回环 SHA-256 去重及自动过期时间 `expiresAt`。
+
+- `GET /clipboard` → `{ rev, latest: ClipboardEntry | null, history: ClipboardEntry[] }`
+- `POST /clipboard` / `PUT /clipboard` — body `{ text, sourceDevice?, sourcePlatform?, retentionMinutes? }` → `{ ok, deduplicated, rev, latest, history }`
+- `DELETE /clipboard` — clears active entry and history, bumping `rev` → `{ ok, rev, latest: null, history: [] }`

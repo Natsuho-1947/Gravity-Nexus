@@ -7,6 +7,7 @@ import mapLauncherTest from './MapLauncher.test'
 import storageClientTest from './StorageClient.test'
 import folderSyncTest from './FolderSync.test'
 import themeStoreTest from './ThemeStore.test'
+import clipboardSyncTest from './ClipboardSync.test'
 
 export default function testsuite() {
   abilityTest()
@@ -18,4 +19,5 @@ export default function testsuite() {
   storageClientTest()
   folderSyncTest()
   themeStoreTest()
+  clipboardSyncTest()
 }

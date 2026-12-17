@@ -356,7 +356,7 @@ public struct DirectoryConnectionSectionView: View {
     }
 }
 
-// MARK: - 3. 扩展同步（剪贴板 & 三端笔记功能开关预留）
+// MARK: - 3. 扩展同步（跨端剪贴板已接入 · 笔记下一阶段接入）
 
 public struct ExtensionsSyncSectionView: View {
     @ObservedObject public var model: SyncAppModel
@@ -368,23 +368,26 @@ public struct ExtensionsSyncSectionView: View {
         VStack(alignment: .leading, spacing: 14) {
             GNXGlassCard(palette: palette, theme: model.theme) {
                 HStack {
-                    Label("同步剪贴板（预留扩展）", systemImage: "doc.on.clipboard")
+                    Label("同步剪贴板（Mac ↔ Fold S）", systemImage: "doc.on.clipboard")
                         .font(.system(size: 14, weight: .semibold))
                     Spacer()
-                    Text("已持久化配置 · 通道待接入")
-                        .font(.system(size: 11))
-                        .foregroundColor(accent)
+                    Text(model.extensions.clipboard.enabled ? "已开启 · v\(model.clipboardRev)" : "已关闭")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color(gnxHex: palette.navActiveBgHex), in: Capsule())
+                        .foregroundColor(model.extensions.clipboard.enabled ? accent : .secondary)
                 }
-                Text("开启后将在 Mac 菜单栏与 Fold S 之间同步剪贴板内容（当前仅保留功能开关与本地偏好，服务端 `/clipboard` 协议下一阶段接入）。")
+                Text("自动监听本机纯文本剪贴板并同步至服务端 `/clipboard`，内置 SHA-256 防回环去重并自动屏蔽密码管理器密文与文件拖拽。")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle("启用剪贴板同步", isOn: Binding(
+                    Toggle("启用剪贴板自动同步", isOn: Binding(
                         get: { model.extensions.clipboard.enabled },
                         set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
                     ))
-                    Toggle("仅同步纯文本（保护隐私图片不自动上云）", isOn: Binding(
+                    Toggle("仅同步纯文本（跳过文件/隐私密文）", isOn: Binding(
                         get: { model.extensions.clipboard.syncTextOnly },
                         set: { v in model.updateExtensions { $0.clipboard.syncTextOnly = v } }
                     ))
@@ -398,18 +401,90 @@ public struct ExtensionsSyncSectionView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .tint(accent)
+
+                Picker("云端保留时长", selection: Binding(
+                    get: { model.extensions.clipboard.retentionMinutes },
+                    set: { mins in model.updateExtensions { $0.clipboard.retentionMinutes = mins } }
+                )) {
+                    Text("15 分钟").tag(15)
+                    Text("1 小时").tag(60)
+                    Text("6 小时").tag(360)
+                    Text("24 小时").tag(1440)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!model.extensions.clipboard.enabled)
+
+                HStack(spacing: 8) {
+                    Button("推送本机剪贴板") {
+                        Task { await model.pushCurrentPasteboardNow() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+
+                    Button("拉取云端") {
+                        Task { await model.syncClipboardNow(pushCurrent: false) }
+                    }
+                    .buttonStyle(.bordered)
+
+                    if !model.clipboardHistory.isEmpty {
+                        Button("清空云端") {
+                            Task { await model.clearRemoteClipboard() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Spacer()
+                }
+
+                if !model.clipboardStatus.isEmpty {
+                    Text(model.clipboardStatus)
+                        .font(.system(size: 11))
+                        .foregroundColor(model.clipboardIsError ? .red : .secondary)
+                }
+
+                if !model.clipboardHistory.isEmpty {
+                    Divider()
+                    Text("最近跨端剪贴板（点击复制回本机）")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.secondary)
+
+                    VStack(spacing: 6) {
+                        ForEach(model.clipboardHistory.prefix(6)) { entry in
+                            let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.text)
+                                        .font(.system(size: 12))
+                                        .lineLimit(2)
+                                    Text("v\(entry.rev) · 来自 \(entry.sourceDevice)（\(entry.sourcePlatform)）")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer(minLength: 6)
+                                Button("复制") {
+                                    model.copyHistoryItemToPasteboard(entry)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.55), in: rowShape)
+                        }
+                    }
+                }
             }
 
             GNXGlassCard(palette: palette, theme: model.theme) {
                 HStack {
-                    Label("同步笔记（三端互通 · 预留扩展）", systemImage: "note.text")
+                    Label("同步笔记（三端互通）", systemImage: "note.text")
                         .font(.system(size: 14, weight: .semibold))
                     Spacer()
-                    Text("已持久化配置 · 通道待接入")
+                    Text("下一阶段接入（Slice 3）")
                         .font(.system(size: 11))
                         .foregroundColor(accent)
                 }
-                Text("打通 GNX 笔记、鸿蒙端笔记与 Mac 备忘录之间的增量同步与双向冲突保留。")
+                Text("打通 GNX 应用内 NotesPage、同步目录 `.md` 文件与 Mac 备忘录之间的增量同步与双向冲突保留。")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 

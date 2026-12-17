@@ -40,8 +40,18 @@ public final class SyncAppModel: ObservableObject {
     @Published public var statusIsError: Bool = false
     @Published public var connectionStatus: String = ""
     @Published public var systemIsDark: Bool
+    @Published public var clipboardLatest: ClipboardEntry?
+    @Published public var clipboardHistory: [ClipboardEntry] = []
+    @Published public var clipboardRev: Int = 0
+    @Published public var clipboardStatus: String = ""
+    @Published public var clipboardIsError: Bool = false
 
+    private let clipboardCoordinator = ClipboardSyncCoordinator()
     private var timer: Timer?
+    private var clipboardTimer: Timer?
+    private var clipboardTickCounter: Int = 0
+    private var isClipboardSyncing: Bool = false
+    private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var dirWatcher: DispatchSourceFileSystemObject?
     private var dirFD: Int32 = -1
     private var appearanceObserver: NSObjectProtocol?
@@ -70,11 +80,16 @@ public final class SyncAppModel: ObservableObject {
         Task {
             await self.refreshLocalScan()
             self.restartBackgroundWatchers()
+            self.restartClipboardWatcher()
+            if self.extensions.clipboard.enabled {
+                await self.syncClipboardNow(pushCurrent: false)
+            }
         }
     }
 
     deinit {
         timer?.invalidate()
+        clipboardTimer?.invalidate()
         dirWatcher?.cancel()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
@@ -265,10 +280,219 @@ public final class SyncAppModel: ObservableObject {
     // MARK: - Extensions (Clipboard & Notes)
 
     public func updateExtensions(_ mutate: (inout SyncExtensionsConfig) -> Void) {
+        let wasClipboardEnabled = extensions.clipboard.enabled
         store.update { state in
             mutate(&state.extensions)
         }
         extensions = store.load().extensions
+        if extensions.clipboard.enabled != wasClipboardEnabled {
+            restartClipboardWatcher()
+            if extensions.clipboard.enabled {
+                Task {
+                    await self.clipboardCoordinator.resetTracking()
+                    await self.syncClipboardNow(pushCurrent: false)
+                }
+            } else {
+                clipboardStatus = "剪贴板同步已关闭"
+                clipboardIsError = false
+            }
+        }
+    }
+
+    public func syncClipboardNow(pushCurrent: Bool = true) async {
+        guard !isClipboardSyncing else { return }
+        isClipboardSyncing = true
+        defer { isClipboardSyncing = false }
+
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+        if pushCurrent, let localText = readSafePasteboardText() {
+            do {
+                if let pushed = try await clipboardCoordinator.pushIfChanged(
+                    text: localText,
+                    config: extensions.clipboard,
+                    deviceLabel: config.deviceLabel,
+                    client: client,
+                    force: false
+                ) {
+                    applyClipboardSnapshot(rev: pushed.rev, latest: pushed.latest, history: pushed.history)
+                }
+            } catch {
+                clipboardIsError = true
+                clipboardStatus = "上传剪贴板失败：\(error.localizedDescription)"
+                return
+            }
+        }
+
+        await pullClipboardInternal(client: client)
+    }
+
+    public func pushCurrentPasteboardNow() async {
+        guard let localText = readSafePasteboardText() else {
+            clipboardIsError = true
+            clipboardStatus = extensions.clipboard.syncTextOnly
+                ? "当前剪贴板无纯文本或属受保护/文件项（已跳过）"
+                : "当前剪贴板为空或超出 48KB 上限"
+            return
+        }
+        guard !isClipboardSyncing else { return }
+        isClipboardSyncing = true
+        defer { isClipboardSyncing = false }
+
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+        do {
+            if let res = try await clipboardCoordinator.pushIfChanged(
+                text: localText,
+                config: extensions.clipboard,
+                deviceLabel: config.deviceLabel,
+                client: client,
+                force: true
+            ) {
+                applyClipboardSnapshot(rev: res.rev, latest: res.latest, history: res.history)
+                clipboardIsError = false
+                clipboardStatus = res.deduplicated ? "云端已是最新相同文本" : "已推送到跨端剪贴板（v\(res.rev)）"
+            }
+        } catch {
+            clipboardIsError = true
+            clipboardStatus = "推送剪贴板失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func copyHistoryItemToPasteboard(_ entry: ClipboardEntry) {
+        writePasteboardText(entry.text)
+        Task {
+            await clipboardCoordinator.markAppliedLocally(text: entry.text)
+        }
+        clipboardIsError = false
+        clipboardStatus = "已复制到 Mac 剪贴板"
+    }
+
+    public func clearRemoteClipboard() async {
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+        do {
+            let snap = try await client.clearClipboard()
+            await clipboardCoordinator.resetTracking()
+            applyClipboardSnapshot(rev: snap.rev, latest: snap.latest, history: snap.history)
+            clipboardIsError = false
+            clipboardStatus = "已清空云端剪贴板与历史"
+        } catch {
+            clipboardIsError = true
+            clipboardStatus = "清空失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func pullClipboardInternal(client: StorageClient) async {
+        do {
+            let outcome = try await clipboardCoordinator.pullRemote(
+                config: extensions.clipboard,
+                deviceLabel: config.deviceLabel,
+                client: client
+            )
+            applyClipboardSnapshot(
+                rev: outcome.snapshot.rev,
+                latest: outcome.snapshot.latest,
+                history: outcome.snapshot.history
+            )
+            if let text = outcome.textToApplyLocally {
+                writePasteboardText(text)
+                clipboardStatus = "已同步远端剪贴板（来自 \(outcome.snapshot.latest?.sourceDevice ?? "其他设备")）"
+            } else if clipboardIsError {
+                clipboardStatus = "已连接（v\(outcome.snapshot.rev)）"
+            }
+            clipboardIsError = false
+        } catch {
+            clipboardIsError = true
+            clipboardStatus = "拉取剪贴板失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func applyClipboardSnapshot(rev: Int, latest: ClipboardEntry?, history: [ClipboardEntry]) {
+        if clipboardRev != rev {
+            clipboardRev = rev
+        }
+        if clipboardLatest != latest {
+            clipboardLatest = latest
+        }
+        if clipboardHistory != history {
+            clipboardHistory = history
+        }
+    }
+
+    private func readSafePasteboardText() -> String? {
+        let pb = NSPasteboard.general
+        let typeIds = pb.types?.map(\.rawValue) ?? []
+        let text = pb.string(forType: .string)
+        guard PasteboardFiltering.isSafeTextToSync(
+            text: text,
+            typeIdentifiers: typeIds,
+            syncTextOnly: extensions.clipboard.syncTextOnly
+        ) else {
+            return nil
+        }
+        return text
+    }
+
+    private func writePasteboardText(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        lastPasteboardChangeCount = pb.changeCount
+    }
+
+    public func restartClipboardWatcher() {
+        clipboardTimer?.invalidate()
+        clipboardTimer = nil
+        clipboardTickCounter = 0
+
+        guard extensions.clipboard.enabled else { return }
+        lastPasteboardChangeCount = NSPasteboard.general.changeCount
+
+        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                await self?.pollClipboardTick()
+            }
+        }
+    }
+
+    private func pollClipboardTick() async {
+        guard extensions.clipboard.enabled else { return }
+        clipboardTickCounter += 1
+
+        let pb = NSPasteboard.general
+        let currentCount = pb.changeCount
+        let localChanged = (currentCount != lastPasteboardChangeCount)
+        if localChanged {
+            lastPasteboardChangeCount = currentCount
+        }
+
+        if localChanged, let localText = readSafePasteboardText(), !isClipboardSyncing {
+            isClipboardSyncing = true
+            let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+            do {
+                if let res = try await clipboardCoordinator.pushIfChanged(
+                    text: localText,
+                    config: extensions.clipboard,
+                    deviceLabel: config.deviceLabel,
+                    client: client,
+                    force: false
+                ) {
+                    applyClipboardSnapshot(rev: res.rev, latest: res.latest, history: res.history)
+                    clipboardIsError = false
+                    clipboardStatus = res.deduplicated ? "已与云端同步" : "已自动上传本机剪贴板（v\(res.rev)）"
+                }
+            } catch {
+                clipboardIsError = true
+                clipboardStatus = "自动上传失败：\(error.localizedDescription)"
+            }
+            isClipboardSyncing = false
+            return
+        }
+
+        if clipboardTickCounter % 2 == 0, !isClipboardSyncing {
+            isClipboardSyncing = true
+            let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+            await pullClipboardInternal(client: client)
+            isClipboardSyncing = false
+        }
     }
 
     // MARK: - Theme

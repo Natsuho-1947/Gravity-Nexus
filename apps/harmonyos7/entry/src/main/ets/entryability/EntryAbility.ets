@@ -11,6 +11,7 @@ import { CalendarSync } from '../model/CalendarSync';
 import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
 import { FolderSyncEngine } from '../model/FolderSync';
+import { ClipboardSyncEngine } from '../model/ClipboardSync';
 
 const DOMAIN = 0x0000;
 
@@ -45,6 +46,8 @@ export default class EntryAbility extends UIAbility {
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     FolderSyncEngine.triggerBackground(this.context);
+    // 跨端剪贴板：启动时若已开启则静默拉取最新远端剪贴板
+    ClipboardSyncEngine.triggerBackground();
     try {
       const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       AppStorage.setOrCreate<string>('gnx_system_dark', sysDark ? '1' : '0');
@@ -97,6 +100,8 @@ export default class EntryAbility extends UIAbility {
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     FolderSyncEngine.triggerBackground(this.context);
+    // 跨端剪贴板：启动时若已开启则静默拉取最新远端剪贴板
+    ClipboardSyncEngine.triggerBackground();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 

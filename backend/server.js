@@ -20,6 +20,8 @@ const path = require('path');
 // Phase 4 Slice 1：可插拔 Storage Node 原型（与任务登记表隔离）。
 const { FileStore } = require('./storage/store');
 const { handleStorageRoutes } = require('./storage/routes');
+const { ClipboardStore } = require('./clipboard/store');
+const { handleClipboardRoutes } = require('./clipboard/routes');
 
 // PR #11 review fix: GNX_PORT / GNX_DATA_DIR allow the test suite to spawn an
 // isolated instance on a private port + temp dir so real data is never touched.
@@ -721,6 +723,7 @@ const STORAGE_MAX_BYTES = Number(process.env.GNX_STORAGE_MAX_BYTES) > 0
   ? Number(process.env.GNX_STORAGE_MAX_BYTES)
   : 16 * 1024 * 1024;
 storageStore.maxBytes = STORAGE_MAX_BYTES;
+const clipboardStore = new ClipboardStore({ dataDir: DATA_DIR });
 
 const server = http.createServer((req, res) => {
   let url;
@@ -755,6 +758,14 @@ const server = http.createServer((req, res) => {
 
   if (handleStorageRoutes(req, res, url, {
     store: storageStore,
+    send: send,
+    sendError: sendError,
+  })) {
+    return;
+  }
+
+  if (handleClipboardRoutes(req, res, url, {
+    store: clipboardStore,
     send: send,
     sendError: sendError,
   })) {

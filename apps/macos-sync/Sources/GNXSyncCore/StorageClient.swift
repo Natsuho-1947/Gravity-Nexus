@@ -128,6 +128,15 @@ public struct StorageClient: Sendable {
         self.stateStore = stateStore
     }
 
+    public func sendRaw(
+        method: String,
+        path: String,
+        headers: [String: String] = [:],
+        body: Data? = nil
+    ) async throws -> StorageResponse {
+        try await transport.send(method: method, path: path, headers: headers, body: body)
+    }
+
     public func healthAndAuthCheck() async throws -> String {
         let healthResp = try await transport.send(method: "GET", path: "/health", headers: [:], body: nil)
         guard healthResp.status == 200 else {

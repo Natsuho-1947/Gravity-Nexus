@@ -55,6 +55,8 @@ export class ReliableStore {
     'gnx_text_contrast_mode', 'gnx_reduce_motion',
     'gnx_profile_name', 'gnx_profile_avatar', 'gnx_profile_device_label', 'gnx_team_sidebar_width',
     'gnx_server_url', 'gnx_server_token', 'gnx_calendar_sync_enabled',
+    'gnx_clipboard_sync_enabled', 'gnx_clipboard_auto_write', 'gnx_clipboard_retention_minutes',
+    'gnx_clipboard_state',
     'gnx_notify_enabled', 'gnx_notify_proposals', 'gnx_notify_lead_minutes'];
   private static readonly NUMBER_KEYS: string[] = ['gnx_last_registry_rev', 'gnx_sync_schema'];
   private static filePath: string = '';

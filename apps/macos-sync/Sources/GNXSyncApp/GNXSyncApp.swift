@@ -285,11 +285,11 @@ public struct MenuBarQuickView: View {
                     get: { model.config.enabled },
                     set: { model.setFolderSyncEnabled($0) }
                 ))
-                Toggle("剪贴板同步（预留）", isOn: Binding(
+                Toggle("剪贴板同步", isOn: Binding(
                     get: { model.extensions.clipboard.enabled },
                     set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
                 ))
-                Toggle("笔记同步（预留）", isOn: Binding(
+                Toggle("笔记同步（Slice 3）", isOn: Binding(
                     get: { model.extensions.notes.enabled },
                     set: { v in model.updateExtensions { $0.notes.enabled = v } }
                 ))
@@ -297,6 +297,32 @@ public struct MenuBarQuickView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
             .tint(accent)
+
+            if model.extensions.clipboard.enabled {
+                HStack(spacing: 8) {
+                    Text(model.clipboardLatest?.text ?? "云端剪贴板暂无内容")
+                        .font(.system(size: 11))
+                        .foregroundColor(model.clipboardLatest == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Button("推本机") {
+                        Task { await model.pushCurrentPasteboardNow() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    if let latest = model.clipboardLatest {
+                        Button("复制") {
+                            model.copyHistoryItemToPasteboard(latest)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            }
 
             Divider()
 

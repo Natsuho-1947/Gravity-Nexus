@@ -4,6 +4,10 @@ import { MacFloat } from '../components/MacFloat';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   DEFAULT_CALENDAR_SYNC_ENABLED,
+  DEFAULT_CLIPBOARD_AUTO_WRITE,
+  DEFAULT_CLIPBOARD_RETENTION_MINUTES,
+  DEFAULT_CLIPBOARD_STATE,
+  DEFAULT_CLIPBOARD_SYNC_ENABLED,
   DEFAULT_FOLLOW_SYSTEM_THEME,
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -27,6 +31,10 @@ import {
   DEFAULT_WALLPAPER_SCRIM,
   DEFAULT_WALLPAPER_URI,
   KEY_CALENDAR_SYNC_ENABLED,
+  KEY_CLIPBOARD_AUTO_WRITE,
+  KEY_CLIPBOARD_RETENTION_MINUTES,
+  KEY_CLIPBOARD_STATE,
+  KEY_CLIPBOARD_SYNC_ENABLED,
   KEY_FOLLOW_SYSTEM_THEME,
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
@@ -60,6 +68,8 @@ import {
 import { PhotoImportBridge, PhotoImportResult } from '../net/PhotoImportBridge';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { ScheduleProposalStore } from '../model/Schedule';
+import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
+import { ClipboardEntry } from '../net/ClipboardClient';
 
 @Component
 struct SettingsSidebarItem {
@@ -141,6 +151,10 @@ export struct SettingsPage {
   @StorageLink(KEY_SERVER_URL) private serverUrl: string = DEFAULT_SERVER_URL;
   @StorageLink(KEY_SERVER_TOKEN) private serverToken: string = DEFAULT_SERVER_TOKEN;
   @StorageLink(KEY_CALENDAR_SYNC_ENABLED) private calendarSyncRaw: string = DEFAULT_CALENDAR_SYNC_ENABLED;
+  @StorageLink(KEY_CLIPBOARD_SYNC_ENABLED) private clipSyncRaw: string = DEFAULT_CLIPBOARD_SYNC_ENABLED;
+  @StorageLink(KEY_CLIPBOARD_AUTO_WRITE) private clipAutoWriteRaw: string = DEFAULT_CLIPBOARD_AUTO_WRITE;
+  @StorageLink(KEY_CLIPBOARD_RETENTION_MINUTES) private clipRetentionRaw: string = DEFAULT_CLIPBOARD_RETENTION_MINUTES;
+  @StorageLink(KEY_CLIPBOARD_STATE) private clipStateJson: string = DEFAULT_CLIPBOARD_STATE;
 
   @StorageLink(KEY_NOTIFY_ENABLED) private notifyEnabledRaw: string = DEFAULT_NOTIFY_ENABLED;
   @StorageLink(KEY_NOTIFY_PROPOSALS) private notifyProposalsRaw: string = DEFAULT_NOTIFY_PROPOSALS;
@@ -158,6 +172,8 @@ export struct SettingsPage {
   @State private connResult: string = '';
   @State private connOk: boolean = false;
   @State private pickingImage: boolean = false;
+  @State private clipBusy: boolean = false;
+  @State private clipLocalHint: string = '';
   private detailScroller: Scroller = new Scroller();
   private scrollOffsets: Record<string, number> = {};
   private pendingScrollY: number = 0;
@@ -172,6 +188,7 @@ export struct SettingsPage {
     $r('sys.symbol.clock')
   ];
   private readonly leadOptions: number[] = [0, 5, 15, 30, 60];
+  private readonly clipRetentionOptions: number[] = [15, 60, 360, 1440];
   private readonly contrastModes: string[] = ['auto', 'light_text', 'dark_text'];
   private readonly contrastLabels: string[] = ['自动识别', '浅色文字', '深色文字'];
 
@@ -373,6 +390,102 @@ export struct SettingsPage {
       })
       .finally(() => {
         this.connTesting = false;
+      });
+  }
+
+  private parsedClipState(): PersistedClipboardState {
+    if (this.clipStateJson === '') {
+      return ClipboardSyncEngine.loadState();
+    }
+    return ClipboardSyncEngine.loadState();
+  }
+
+  private clipRev(): number {
+    return this.parsedClipState().rev;
+  }
+
+  private clipHistoryItems(): ClipboardEntry[] {
+    return this.parsedClipState().history.slice(0, 6);
+  }
+
+  private clipStatusText(): string {
+    if (this.clipLocalHint !== '') {
+      return this.clipLocalHint;
+    }
+    return this.parsedClipState().statusMsg;
+  }
+
+  private clipStatusIsError(): boolean {
+    return this.parsedClipState().statusIsError;
+  }
+
+  private retentionLabel(mins: number): string {
+    if (mins < 60) {
+      return String(mins) + ' 分钟';
+    }
+    return String(Math.round(mins / 60)) + ' 小时';
+  }
+
+  private pushClipboardViaPasteButton(): void {
+    if (this.clipBusy) {
+      return;
+    }
+    this.clipBusy = true;
+    this.clipLocalHint = '';
+    ClipboardSyncEngine.pushFromPasteButton()
+      .then((st: PersistedClipboardState) => {
+        this.clipLocalHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipLocalHint = '上传剪贴板失败：' + err.message;
+      })
+      .finally(() => {
+        this.clipBusy = false;
+      });
+  }
+
+  private pullClipboardNow(): void {
+    if (this.clipBusy) {
+      return;
+    }
+    this.clipBusy = true;
+    this.clipLocalHint = '';
+    ClipboardSyncEngine.pullRemote(true)
+      .then((st: PersistedClipboardState) => {
+        this.clipLocalHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipLocalHint = '拉取剪贴板失败：' + err.message;
+      })
+      .finally(() => {
+        this.clipBusy = false;
+      });
+  }
+
+  private clearCloudClipboard(): void {
+    if (this.clipBusy) {
+      return;
+    }
+    this.clipBusy = true;
+    ClipboardSyncEngine.clearRemote()
+      .then((st: PersistedClipboardState) => {
+        this.clipLocalHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipLocalHint = '清空云端失败：' + err.message;
+      })
+      .finally(() => {
+        this.clipBusy = false;
+      });
+  }
+
+  private copyClipEntry(entry: ClipboardEntry): void {
+    ClipboardSyncEngine.copyEntryToLocal(entry)
+      .then((st: PersistedClipboardState) => {
+        this.clipLocalHint = st.statusMsg;
+      })
+      .catch((err: Error) => {
+        this.clipLocalHint = '复制失败：' + err.message;
       });
   }
 
@@ -967,135 +1080,341 @@ export struct SettingsPage {
 
   @Builder
   syncSection() {
-    GlassCard() {
-      Column({ space: 14 }) {
-        this.sectionTitle('服务连接与同步', '统一管理 Agent、任务与文件库共用的后端地址及访问令牌')
+    Column({ space: 14 }) {
+      GlassCard() {
+        Column({ space: 14 }) {
+          this.sectionTitle('服务连接与同步', '统一管理 Agent、任务与文件库共用的后端地址及访问令牌')
 
-        Column({ space: 4 }) {
-          Text('后端服务地址 (Base URL)')
-            .fontSize(11)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-          TextInput({ placeholder: DEFAULT_SERVER_URL, text: this.draftUrl })
-            .fontSize(13)
-            .height(36)
-            .borderRadius(9)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-            .onChange((v: string) => {
-              this.draftUrl = v;
-            })
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-
-        Column({ space: 4 }) {
-          Text('访问令牌 (Bearer Token)')
-            .fontSize(11)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-          TextInput({ placeholder: DEFAULT_SERVER_TOKEN, text: this.draftToken })
-            .type(InputType.Password)
-            .fontSize(13)
-            .height(36)
-            .borderRadius(9)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-            .onChange((v: string) => {
-              this.draftToken = v;
-            })
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-
-        Row({ space: 8 }) {
-          MacFloat({ radius: 9 }) {
-            Text('保存配置')
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeStore.onAccent(this.themeId))
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          Column({ space: 4 }) {
+            Text('后端服务地址 (Base URL)')
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+            TextInput({ placeholder: DEFAULT_SERVER_URL, text: this.draftUrl })
+              .fontSize(13)
+              .height(36)
               .borderRadius(9)
-              .backgroundColor(this.palette().accent)
-              .onClick(() => {
-                this.saveServerConfig();
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .onChange((v: string) => {
+                this.draftUrl = v;
               })
           }
-          MacFloat({ radius: 9 }) {
-            Text(this.connTesting ? '测试中…' : '测试连接')
-              .fontSize(12)
-              .fontColor(this.palette().accent)
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 4 }) {
+            Text('访问令牌 (Bearer Token)')
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+            TextInput({ placeholder: DEFAULT_SERVER_TOKEN, text: this.draftToken })
+              .type(InputType.Password)
+              .fontSize(13)
+              .height(36)
               .borderRadius(9)
-              .backgroundColor(this.palette().navActiveBg)
-              .onClick(() => {
-                this.testServerConnection();
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .onChange((v: string) => {
+                this.draftToken = v;
               })
           }
-          MacFloat({ radius: 9 }) {
-            Text('恢复默认')
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          Row({ space: 8 }) {
+            MacFloat({ radius: 9 }) {
+              Text('保存配置')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.onAccent(this.themeId))
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .borderRadius(9)
+                .backgroundColor(this.palette().accent)
+                .onClick(() => {
+                  this.saveServerConfig();
+                })
+            }
+            MacFloat({ radius: 9 }) {
+              Text(this.connTesting ? '测试中…' : '测试连接')
+                .fontSize(12)
+                .fontColor(this.palette().accent)
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .borderRadius(9)
+                .backgroundColor(this.palette().navActiveBg)
+                .onClick(() => {
+                  this.testServerConnection();
+                })
+            }
+            MacFloat({ radius: 9 }) {
+              Text('恢复默认')
+                .fontSize(12)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(9)
+                .backgroundColor($r('app.color.gnx_glass_surface'))
+                .onClick(() => {
+                  this.resetServerConfig();
+                })
+            }
+          }
+          .width('100%')
+
+          if (this.connResult !== '') {
+            Text(this.connResult)
+              .fontSize(12)
+              .fontColor(this.connTesting ? ThemeStore.textSecondary(this.textLight)
+                : (this.connOk ? $r('app.color.gnx_success') : $r('app.color.gnx_error')))
+              .width('100%')
+          }
+
+          Divider().color($r('app.color.gnx_separator'))
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('系统日历自动同步')
+                .fontSize(13)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('日程写入或回到前台时静默与系统日历保持同步')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.calendarSyncRaw !== '0' })
+              .selectedColor(this.palette().accent)
+              .onChange((isOn: boolean) => {
+                ThemeStore.setCalendarSyncEnabled(isOn);
+              })
+          }
+          .width('100%')
+
+          Row() {
+            Text('外部同步文件夹路径与离线队列')
               .fontSize(12)
               .fontColor(ThemeStore.textSecondary(this.textLight))
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .borderRadius(9)
-              .backgroundColor($r('app.color.gnx_glass_surface'))
-              .onClick(() => {
-                this.resetServerConfig();
-              })
+              .layoutWeight(1)
+            MacFloat({ radius: 9 }) {
+              Text('前往文件库设置 ›')
+                .fontSize(12)
+                .fontColor(this.palette().accent)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(9)
+                .backgroundColor(this.palette().navActiveBg)
+                .onClick(() => {
+                  this.onOpenTab(12);
+                })
+            }
           }
+          .width('100%')
         }
         .width('100%')
-
-        if (this.connResult !== '') {
-          Text(this.connResult)
-            .fontSize(12)
-            .fontColor(this.connTesting ? ThemeStore.textSecondary(this.textLight)
-              : (this.connOk ? $r('app.color.gnx_success') : $r('app.color.gnx_error')))
-            .width('100%')
-        }
-
-        Divider().color($r('app.color.gnx_separator'))
-
-        Row() {
-          Column({ space: 2 }) {
-            Text('系统日历自动同步')
-              .fontSize(13)
-              .fontColor(ThemeStore.textPrimary(this.textLight))
-            Text('日程写入或回到前台时静默与系统日历保持同步')
-              .fontSize(11)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Toggle({ type: ToggleType.Switch, isOn: this.calendarSyncRaw !== '0' })
-            .selectedColor(this.palette().accent)
-            .onChange((isOn: boolean) => {
-              ThemeStore.setCalendarSyncEnabled(isOn);
-            })
-        }
-        .width('100%')
-
-        Row() {
-          Text('外部同步文件夹路径与离线队列')
-            .fontSize(12)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-            .layoutWeight(1)
-          MacFloat({ radius: 9 }) {
-            Text('前往文件库设置 ›')
-              .fontSize(12)
-              .fontColor(this.palette().accent)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(9)
-              .backgroundColor(this.palette().navActiveBg)
-              .onClick(() => {
-                this.onOpenTab(12);
-              })
-          }
-        }
-        .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
+
+      GlassCard() {
+        Column({ space: 12 }) {
+          Row() {
+            Column({ space: 2 }) {
+              Text('跨端剪贴板同步（Mac ↔ Fold S）')
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('Mac 写入自动回传至 Fold S；Fold S 通过原生粘贴安全控件一键上传至 Mac')
+                .fontSize(12)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Text(this.clipSyncRaw === '1' ? '已开启 · v' + String(this.clipRev()) : '已关闭')
+              .fontSize(11)
+              .fontColor(this.clipSyncRaw === '1' ? this.palette().accent : ThemeStore.textTertiary(this.textLight))
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(10)
+              .backgroundColor(this.palette().navActiveBg)
+          }
+          .width('100%')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('启用剪贴板自动同步')
+                .fontSize(13)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('回到前台时自动拉取 Mac 新复制文本；防回环去重')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.clipSyncRaw === '1' })
+              .selectedColor(this.palette().accent)
+              .onChange((isOn: boolean) => {
+                ThemeStore.setClipboardSyncEnabled(isOn);
+                if (isOn) {
+                  this.pullClipboardNow();
+                } else {
+                  this.clipLocalHint = '剪贴板同步已关闭';
+                }
+              })
+          }
+          .width('100%')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('收到远端内容后自动写入系统剪贴板')
+                .fontSize(13)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('关闭时仍可查看下方历史并手动点击复制')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.clipAutoWriteRaw !== '0' })
+              .selectedColor(this.palette().accent)
+              .onChange((isOn: boolean) => {
+                ThemeStore.setClipboardAutoWrite(isOn);
+              })
+          }
+          .width('100%')
+
+          Column({ space: 6 }) {
+            Text('云端保留时长')
+              .fontSize(12)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .width('100%')
+            Row({ space: 8 }) {
+              ForEach(this.clipRetentionOptions, (mins: number) => {
+                MacFloat({ radius: 10 }) {
+                  Text(this.retentionLabel(mins))
+                    .fontSize(11)
+                    .fontWeight(this.clipRetentionRaw === String(mins) ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(this.clipRetentionRaw === String(mins)
+                      ? this.palette().accent : ThemeStore.textSecondary(this.textLight))
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(10)
+                    .backgroundColor(this.clipRetentionRaw === String(mins)
+                      ? this.palette().navActiveBg : $r('app.color.gnx_glass_surface'))
+                    .border({
+                      width: 0.6,
+                      color: this.clipRetentionRaw === String(mins)
+                        ? this.palette().accent : $r('app.color.gnx_glass_border')
+                    })
+                    .onClick(() => {
+                      ThemeStore.setClipboardRetentionMinutes(mins);
+                    })
+                }
+              }, (mins: number) => String(mins))
+            }
+            .width('100%')
+          }
+          .width('100%')
+
+          Row({ space: 8 }) {
+            PasteButton({
+              icon: PasteIconStyle.LINES,
+              text: PasteDescription.PASTE,
+              buttonType: ButtonType.Capsule
+            })
+              .fontSize(12)
+              .fontColor(ThemeStore.onAccent(this.themeId))
+              .backgroundColor(this.palette().accent)
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                if (result === PasteButtonOnClickResult.SUCCESS) {
+                  this.pushClipboardViaPasteButton();
+                } else {
+                  this.clipLocalHint = '未获取临时读取授权，请重试点击粘贴按钮';
+                }
+              })
+
+            MacFloat({ radius: 9 }) {
+              Text(this.clipBusy ? '同步中…' : '拉取云端')
+                .fontSize(12)
+                .fontColor(this.palette().accent)
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .borderRadius(9)
+                .backgroundColor(this.palette().navActiveBg)
+                .onClick(() => {
+                  this.pullClipboardNow();
+                })
+            }
+
+            if (this.clipHistoryItems().length > 0) {
+              MacFloat({ radius: 9 }) {
+                Text('清空云端')
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(9)
+                  .backgroundColor($r('app.color.gnx_glass_surface'))
+                  .onClick(() => {
+                    this.clearCloudClipboard();
+                  })
+              }
+            }
+          }
+          .width('100%')
+
+          if (this.clipStatusText() !== '') {
+            Text(this.clipStatusText())
+              .fontSize(11)
+              .fontColor(this.clipStatusIsError() ? $r('app.color.gnx_error') : ThemeStore.textSecondary(this.textLight))
+              .width('100%')
+          }
+
+          if (this.clipHistoryItems().length > 0) {
+            Divider().color($r('app.color.gnx_separator'))
+            Text('最近跨端剪贴板')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .width('100%')
+
+            Column({ space: 6 }) {
+              ForEach(this.clipHistoryItems(), (entry: ClipboardEntry) => {
+                Row({ space: 10 }) {
+                  Column({ space: 2 }) {
+                    Text(entry.text)
+                      .fontSize(12)
+                      .fontColor(ThemeStore.textPrimary(this.textLight))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text('v' + String(entry.rev) + ' · 来自 ' + entry.sourceDevice + '（' + entry.sourcePlatform + '）')
+                      .fontSize(10)
+                      .fontColor(ThemeStore.textTertiary(this.textLight))
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+
+                  MacFloat({ radius: 8 }) {
+                    Text('复制')
+                      .fontSize(11)
+                      .fontColor(this.palette().accent)
+                      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                      .borderRadius(8)
+                      .backgroundColor(this.palette().navActiveBg)
+                      .onClick(() => {
+                        this.copyClipEntry(entry);
+                      })
+                  }
+                }
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .borderRadius(10)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+              }, (entry: ClipboardEntry) => entry.id + '-' + String(entry.rev))
+            }
+            .width('100%')
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
     }
+    .width('100%')
   }
 
   @Builder

@@ -1,0 +1,215 @@
+/**
+ * 跨端剪贴板同步状态机测试（MockTransport + MockClipboardBridge + Sha256Hook，无网络/无系统弹窗）。
+ */
+import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
+import {
+  StorageTransport,
+  StorageTransportHook,
+  StorageResponse
+} from '../../../main/ets/net/StorageClient';
+import {
+  ClipboardSyncEngine,
+  ClipboardDeviceBridge,
+  ClipboardBridgeHook,
+  PersistedClipboardState
+} from '../../../main/ets/model/ClipboardSync';
+import { ClipboardEntry, ClipboardPushResult, ClipboardSnapshot } from '../../../main/ets/net/ClipboardClient';
+import { Sha256Hook } from '../../../main/ets/util/Sha256';
+import { ThemeStore } from '../../../main/ets/model/ThemeStore';
+
+function mockSha(bytes: Uint8Array): Promise<string> {
+  let acc: number = 17;
+  for (let i = 0; i < bytes.length; i++) {
+    acc = (acc * 131 + bytes[i]) % 1000000007;
+  }
+  return Promise.resolve('clipsha-' + acc.toString(16));
+}
+
+class MockClipboardBridge implements ClipboardDeviceBridge {
+  text: string = '';
+  denySilentRead: boolean = false;
+  writes: string[] = [];
+
+  async readText(): Promise<string> {
+    if (this.denySilentRead) {
+      throw new Error('READ_PASTEBOARD denied without PasteButton');
+    }
+    return this.text;
+  }
+
+  async writeText(next: string): Promise<void> {
+    this.text = next;
+    this.writes.push(next);
+  }
+}
+
+class MockClipboardServer implements StorageTransport {
+  rev: number = 0;
+  history: ClipboardEntry[] = [];
+
+  async send(method: string, path: string, _headers: Record<string, string>, body?: Uint8Array): Promise<StorageResponse> {
+    const okResp = (jsonText: string): StorageResponse => {
+      return {
+        status: 200,
+        bodyText: jsonText,
+        bodyBytes: new Uint8Array(0),
+        headers: {}
+      };
+    };
+
+    if (path === '/clipboard' && method === 'GET') {
+      const latest: ClipboardEntry | null = this.history.length > 0 ? this.history[0] : null;
+      const snap: ClipboardSnapshot = {
+        rev: this.rev,
+        latest: latest,
+        history: this.history
+      };
+      return okResp(JSON.stringify(snap));
+    }
+
+    if (path === '/clipboard' && (method === 'POST' || method === 'PUT')) {
+      const rawText: string = body !== undefined ? this.decode(body) : '{}';
+      const parsed: Record<string, Object> = JSON.parse(rawText) as Record<string, Object>;
+      const txt: string = typeof parsed['text'] === 'string' ? String(parsed['text']) : '';
+      const sha: string = await mockSha(this.encode(txt));
+      if (this.history.length > 0 && this.history[0].sha256 === sha) {
+        const dupRes: ClipboardPushResult = {
+          ok: true,
+          deduplicated: true,
+          rev: this.rev,
+          latest: this.history[0],
+          history: this.history
+        };
+        return okResp(JSON.stringify(dupRes));
+      }
+      this.rev += 1;
+      const entry: ClipboardEntry = {
+        id: 'clip-' + String(this.rev),
+        rev: this.rev,
+        kind: 'text',
+        text: txt,
+        sha256: sha,
+        sourceDevice: typeof parsed['sourceDevice'] === 'string' ? String(parsed['sourceDevice']) : 'Fold S',
+        sourcePlatform: typeof parsed['sourcePlatform'] === 'string' ? String(parsed['sourcePlatform']) : 'harmonyos',
+        createdAt: '2026-12-17T08:00:00.000Z',
+        expiresAt: '2026-12-17T09:00:00.000Z'
+      };
+      this.history = [entry].concat(this.history);
+      const res: ClipboardPushResult = {
+        ok: true,
+        deduplicated: false,
+        rev: this.rev,
+        latest: entry,
+        history: this.history
+      };
+      return okResp(JSON.stringify(res));
+    }
+
+    if (path === '/clipboard' && method === 'DELETE') {
+      this.rev += 1;
+      this.history = [];
+      const cleared: ClipboardSnapshot = {
+        rev: this.rev,
+        latest: null,
+        history: []
+      };
+      return okResp(JSON.stringify(cleared));
+    }
+
+    return { status: 404, bodyText: '{}', bodyBytes: new Uint8Array(0), headers: {} };
+  }
+
+  private decode(bytes: Uint8Array): string {
+    let out: string = '';
+    for (let i = 0; i < bytes.length; i++) {
+      out += String.fromCharCode(bytes[i]);
+    }
+    return out;
+  }
+
+  private encode(s: string): Uint8Array {
+    const out: Uint8Array = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) {
+      out[i] = s.charCodeAt(i) & 0xff;
+    }
+    return out;
+  }
+}
+
+export default function clipboardSyncTest() {
+  describe('ClipboardSyncTest', () => {
+    let server: MockClipboardServer = new MockClipboardServer();
+    let bridge: MockClipboardBridge = new MockClipboardBridge();
+
+    beforeEach(() => {
+      ThemeStore.initDefaults();
+      ClipboardSyncEngine.resetForTest();
+      server = new MockClipboardServer();
+      bridge = new MockClipboardBridge();
+      StorageTransportHook.impl = server;
+      ClipboardBridgeHook.impl = bridge;
+      Sha256Hook.impl = mockSha;
+    });
+
+    afterEach(() => {
+      StorageTransportHook.impl = null;
+      ClipboardBridgeHook.impl = null;
+      Sha256Hook.impl = null;
+      ClipboardSyncEngine.resetForTest();
+    });
+
+    it('pushes via PasteButton and avoids echo back into local pasteboard', 0, async () => {
+      bridge.text = 'Hello Mac from Fold S';
+      const st: PersistedClipboardState = await ClipboardSyncEngine.pushFromPasteButton();
+      expect(st.rev).assertEqual(1);
+      expect(st.latest !== null).assertTrue();
+      expect(st.latest!.text).assertEqual('Hello Mac from Fold S');
+
+      // Pull after own push must NOT re-write local pasteboard
+      const afterPull: PersistedClipboardState = await ClipboardSyncEngine.pullRemote(true);
+      expect(afterPull.rev).assertEqual(1);
+      expect(bridge.writes.length).assertEqual(0);
+    });
+
+    it('pulls remote Mac item into local pasteboard even when silent read is ACL-denied', 0, async () => {
+      ThemeStore.setClipboardSyncEnabled(true);
+      ThemeStore.setClipboardAutoWrite(true);
+      bridge.denySilentRead = true;
+
+      const remoteSha: string = await mockSha(new Uint8Array([77, 97, 99]));
+      server.rev = 1;
+      server.history = [{
+        id: 'mac-1',
+        rev: 1,
+        kind: 'text',
+        text: 'Mac',
+        sha256: remoteSha,
+        sourceDevice: 'Mac mini',
+        sourcePlatform: 'macos',
+        createdAt: '2026-12-17T08:00:00.000Z',
+        expiresAt: '2026-12-17T09:00:00.000Z'
+      }];
+
+      const st: PersistedClipboardState = await ClipboardSyncEngine.syncForegroundRound();
+      expect(st.statusIsError).assertFalse();
+      expect(st.rev).assertEqual(1);
+      expect(bridge.text).assertEqual('Mac');
+      expect(bridge.writes.length).assertEqual(1);
+
+      // Repeating foreground sync must not re-write or bounce back
+      bridge.denySilentRead = false;
+      const st2: PersistedClipboardState = await ClipboardSyncEngine.syncForegroundRound();
+      expect(st2.rev).assertEqual(1);
+      expect(bridge.writes.length).assertEqual(1);
+    });
+
+    it('clears remote clipboard and local history cleanly', 0, async () => {
+      bridge.text = 'Temp item';
+      await ClipboardSyncEngine.pushFromPasteButton();
+      const cleared: PersistedClipboardState = await ClipboardSyncEngine.clearRemote();
+      expect(cleared.rev).assertEqual(2);
+      expect(cleared.latest === null).assertTrue();
+      expect(cleared.history.length).assertEqual(0);
+    });
+  });
+}

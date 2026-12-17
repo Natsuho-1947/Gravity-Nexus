@@ -27,6 +27,8 @@ private final class InMemoryStorageServer: StorageTransport, @unchecked Sendable
     var cancelledUploadIds: [String] = []
     var forceChunkHashMismatchOnFirstPut = false
     var nextIdCounter = 1
+    var clipboardRev = 0
+    var clipboardHistory: [ClipboardEntry] = []
 
     func seedFile(id: String, name: String, text: String, rev: Int = 1) {
         lock.lock()
@@ -200,6 +202,45 @@ private final class InMemoryStorageServer: StorageTransport, @unchecked Sendable
             let fid = String(path.dropFirst("/files/".count))
             files.removeValue(forKey: fid)
             return StorageResponse(status: 200, body: Data("{\"ok\":true}".utf8))
+        }
+
+        if path == "/clipboard" && method == "GET" {
+            let snap = ClipboardSnapshot(rev: clipboardRev, latest: clipboardHistory.first, history: clipboardHistory)
+            return StorageResponse(status: 200, body: try JSONEncoder().encode(snap))
+        }
+
+        if path == "/clipboard" && (method == "POST" || method == "PUT") {
+            let json = try JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any] ?? [:]
+            let text = json["text"] as? String ?? ""
+            let sourceDevice = json["sourceDevice"] as? String ?? "Unknown"
+            let sourcePlatform = json["sourcePlatform"] as? String ?? "macos"
+            let sha = PathSafety.sha256Hex(data: Data(text.utf8))
+            if let existing = clipboardHistory.first, existing.sha256 == sha {
+                let res = ClipboardPushResult(ok: true, deduplicated: true, rev: clipboardRev, latest: existing, history: clipboardHistory)
+                return StorageResponse(status: 200, body: try JSONEncoder().encode(res))
+            }
+            clipboardRev += 1
+            let entry = ClipboardEntry(
+                id: "clip-\(clipboardRev)",
+                rev: clipboardRev,
+                text: text,
+                sha256: sha,
+                sourceDevice: sourceDevice,
+                sourcePlatform: sourcePlatform,
+                createdAt: "2026-12-17T08:00:00.000Z",
+                expiresAt: "2026-12-17T09:00:00.000Z"
+            )
+            clipboardHistory.removeAll { $0.sha256 == sha }
+            clipboardHistory.insert(entry, at: 0)
+            let res = ClipboardPushResult(ok: true, deduplicated: false, rev: clipboardRev, latest: entry, history: clipboardHistory)
+            return StorageResponse(status: 200, body: try JSONEncoder().encode(res))
+        }
+
+        if path == "/clipboard" && method == "DELETE" {
+            clipboardRev += 1
+            clipboardHistory = []
+            let snap = ClipboardSnapshot(rev: clipboardRev, latest: nil, history: [])
+            return StorageResponse(status: 200, body: try JSONEncoder().encode(snap))
         }
 
         return StorageResponse(status: 404)
@@ -380,5 +421,70 @@ struct GNXSyncCoreTests {
         let copyName = try #require(conflictCopy)
         let copyText = try String(contentsOf: syncRoot.appendingPathComponent(copyName), encoding: .utf8)
         #expect(copyText == "mac-local-edit")
+    }
+
+    @Test("Clipboard Sync: push, anti-echo dedup, pull auto-write & clear")
+    func clipboardSyncAntiEchoAndPull() async throws {
+        let server = InMemoryStorageServer()
+        let client = StorageClient(transport: server)
+        let coordinator = ClipboardSyncCoordinator()
+        let cfg = ClipboardSyncConfig(enabled: true, syncTextOnly: true, autoWriteToPasteboard: true, retentionMinutes: 60)
+
+        let pushed = try await coordinator.pushIfChanged(
+            text: "Hello Fold S",
+            config: cfg,
+            deviceLabel: "Mac mini",
+            client: client
+        )
+        #expect(pushed?.rev == 1)
+        #expect(pushed?.deduplicated == false)
+
+        // Same text again from local must short-circuit without redundant push.
+        let skipped = try await coordinator.pushIfChanged(
+            text: "Hello Fold S",
+            config: cfg,
+            deviceLabel: "Mac mini",
+            client: client
+        )
+        #expect(skipped == nil)
+
+        // Pull right after own push should NOT echo back locally.
+        let selfPull = try await coordinator.pullRemote(config: cfg, deviceLabel: "Mac mini", client: client)
+        #expect(selfPull.textToApplyLocally == nil)
+
+        // Remote device pushes new content -> pull returns textToApplyLocally!
+        _ = try await client.pushClipboard(text: "From Fold S", sourceDevice: "Fold S", sourcePlatform: "harmonyos")
+        let remotePull = try await coordinator.pullRemote(config: cfg, deviceLabel: "Mac mini", client: client)
+        #expect(remotePull.textToApplyLocally == "From Fold S")
+        #expect(remotePull.snapshot.rev == 2)
+
+        // Repeating pull does not re-apply same revision.
+        let repeatPull = try await coordinator.pullRemote(config: cfg, deviceLabel: "Mac mini", client: client)
+        #expect(repeatPull.textToApplyLocally == nil)
+
+        let cleared = try await client.clearClipboard()
+        #expect(cleared.rev == 3)
+        #expect(cleared.latest == nil)
+    }
+
+    @Test("Pasteboard filtering: blocks concealed secrets, file URLs & oversize text")
+    func pasteboardPrivacyAndSizeFiltering() {
+        #expect(PasteboardFiltering.isSafeTextToSync(text: "hello", typeIdentifiers: ["public.utf8-plain-text"], syncTextOnly: true))
+        #expect(!PasteboardFiltering.isSafeTextToSync(text: "", typeIdentifiers: ["public.utf8-plain-text"], syncTextOnly: true))
+        #expect(!PasteboardFiltering.isSafeTextToSync(
+            text: "secret-pw",
+            typeIdentifiers: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"],
+            syncTextOnly: true
+        ))
+        #expect(!PasteboardFiltering.isSafeTextToSync(
+            text: "document.pdf",
+            typeIdentifiers: ["public.utf8-plain-text", "public.file-url"],
+            syncTextOnly: true
+        ))
+        #expect(!PasteboardFiltering.isSafeTextToSync(
+            text: String(repeating: "a", count: 49 * 1024),
+            typeIdentifiers: ["public.utf8-plain-text"],
+            syncTextOnly: true
+        ))
     }
 }
