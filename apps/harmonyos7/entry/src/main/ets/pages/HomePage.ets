@@ -35,6 +35,7 @@ const TAG = 'GNX';
 @Component
 struct ClipActionEdgeButton {
   @Prop expanded: boolean = false;
+  isRightEdge: boolean = false;
   icon: Resource = $r('sys.symbol.arrow_2_circlepath');
   label: string = '';
   isDanger: boolean = false;
@@ -45,7 +46,6 @@ struct ClipActionEdgeButton {
   onAction: () => void = () => {
   };
   @State private hovered: boolean = false;
-  @State private pressed: boolean = false;
 
   build() {
     Column({ space: 2 }) {
@@ -59,29 +59,16 @@ struct ClipActionEdgeButton {
           .maxLines(1)
       }
     }
-    .width((this.expanded || this.hovered) ? 52 : 24)
-    .height(46)
+    .width((this.expanded || this.hovered) ? 48 : 22)
+    .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .height(52)
     .justifyContent(FlexAlign.Center)
-    .borderRadius(9)
+    .borderRadius(this.isRightEdge ? { topRight: 10, bottomRight: 10 } : 0)
     .backgroundColor((this.expanded || this.hovered) ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
     .clip(true)
-    .translate({
-      y: this.reduceMotion ? 0 : (this.pressed ? 0.5 : (this.hovered ? -1 : 0))
-    })
-    .shadow(this.hovered && !this.pressed && !this.reduceMotion
-      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
-      : { radius: 0, color: Color.Transparent, offsetY: 0 })
-    .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .onHover((isHover: boolean) => {
       this.hovered = isHover;
       this.onHoverStateChange(isHover);
-    })
-    .onTouch((ev: TouchEvent) => {
-      if (ev.type === TouchType.Down) {
-        this.pressed = true;
-      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-        this.pressed = false;
-      }
     })
     .onClick(() => {
       this.onAction();
@@ -701,9 +688,11 @@ export struct HomePage {
   }
 
   @Builder
-  clipActionEdgePill(key: string, icon: Resource, label: string, isDanger: boolean, onAction: () => void) {
+  clipActionEdgePill(key: string, icon: Resource, label: string, isDanger: boolean, isRightEdge: boolean,
+    onAction: () => void) {
     ClipActionEdgeButton({
       expanded: this.hoveredClipBtn === key,
+      isRightEdge: isRightEdge,
       icon: icon,
       label: label,
       isDanger: isDanger,
@@ -729,7 +718,7 @@ export struct HomePage {
 
   @Builder
   clipboardCard() {
-    GlassCard({ interactive: true }) {
+    GlassCard() {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.text_clipboard'))
@@ -777,7 +766,7 @@ export struct HomePage {
         .width('100%')
 
         MacFloat({ lift: -1, radius: 10 }) {
-          Row({ space: 6 }) {
+          Row({ space: 0 }) {
             Column({ space: 3 }) {
               if (this.parsedClipState().latest !== null) {
                 Text((this.parsedClipState().latest as ClipboardEntry).text)
@@ -802,31 +791,36 @@ export struct HomePage {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+            .padding({ left: 10, right: 8, top: 7, bottom: 7 })
 
-            this.clipActionEdgePill(
-              'pull',
-              $r('sys.symbol.arrow_2_circlepath'),
-              '手动拉取',
-              false,
-              () => {
-                this.pullClipboardFromHome();
-              }
-            )
-            this.clipActionEdgePill(
-              'clear',
-              $r('sys.symbol.trash'),
-              '清空云端',
-              true,
-              () => {
-                this.clearClipboardFromHome();
-              }
-            )
+            Row({ space: 1 }) {
+              this.clipActionEdgePill(
+                'pull',
+                $r('sys.symbol.arrow_2_circlepath'),
+                '手动拉取',
+                false,
+                false,
+                () => {
+                  this.pullClipboardFromHome();
+                }
+              )
+              this.clipActionEdgePill(
+                'clear',
+                $r('sys.symbol.trash'),
+                '清空云端',
+                true,
+                true,
+                () => {
+                  this.clearClipboardFromHome();
+                }
+              )
+            }
           }
           .width('100%')
-          .constraintSize({ minHeight: 48 })
-          .padding({ right: 6 })
+          .constraintSize({ minHeight: 52 })
+          .padding({ left: 0, right: 0 })
           .borderRadius(10)
+          .clip(true)
           .backgroundColor(ThemeStore.navBg(this.themeId))
           .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
         }
