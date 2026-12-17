@@ -8,7 +8,7 @@ BUNDLE_DIR="$ROOT_DIR/dist/${APP_NAME}.app"
 CONTENTS_DIR="$BUNDLE_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-LOGO_PNG="$REPO_ROOT/assets/brand/logo/Gravity Nexus LOGO V1.2.1 (深色用).png"
+LOGO_PNG="$REPO_ROOT/assets/brand/logo/Gravity Nexus LOGO V1.1.1.png"
 
 cd "$ROOT_DIR"
 swift build -c release

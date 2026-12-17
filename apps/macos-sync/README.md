@@ -25,7 +25,7 @@ cd apps/macos-sync
 # 运行核心单元测试（路径规范化、6 套主题与随系统切换、原子持久化、分块上传、四向同步与冲突）
 bash scripts/test.sh
 
-# 打包为 .app（带官方 GNX 金色圆角图标，产物在 dist/GNX Sync.app）
+# 打包为 .app（带官方 GNX 白底黑标圆角图标，产物在 dist/GNX Sync.app）
 bash scripts/build_app.sh
 
 # 一键安装到 macOS「应用程序」（之后可在启动台 / Spotlight / 访达直接双击「引枢同步」或 GNX Sync 打开）
