@@ -66,10 +66,30 @@ public struct MainSyncWindowView: View {
         let accent = Color(gnxHex: palette.accentHex)
 
         ZStack {
-            GNXBackdrop(palette: palette)
+            WindowGlassConfigurator(isClear: model.theme.glassStyle == .clear, isDark: palette.isDark)
+                .frame(width: 0, height: 0)
+            GNXBackdrop(palette: palette, theme: model.theme)
 
-            HStack(spacing: 0) {
-                // 左侧 192pt 导航栏（与 GNX 鸿蒙端侧栏比例和排版保持一致）
+            mainSplitLayout(palette: palette, accent: accent)
+        }
+    }
+
+    @ViewBuilder
+    private func mainSplitLayout(palette: GNXPalette, accent: Color) -> some View {
+        if #available(macOS 26.0, *), model.theme.glassStyle == .clear {
+            GlassEffectContainer(spacing: 12) {
+                splitContent(palette: palette, accent: accent, showDivider: false)
+            }
+        } else {
+            splitContent(palette: palette, accent: accent, showDivider: true)
+        }
+    }
+
+    @ViewBuilder
+    private func splitContent(palette: GNXPalette, accent: Color, showDivider: Bool) -> some View {
+        HStack(spacing: 0) {
+            // 左侧 192pt 导航栏（与 GNX 鸿蒙端侧栏比例一致；清透模式下呈悬浮液态玻璃侧栏）
+            GNXSidebarContainer(palette: palette, theme: model.theme) {
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
@@ -165,32 +185,32 @@ public struct MainSyncWindowView: View {
                     }
                     .padding(12)
                 }
-                .frame(width: 192)
-                .background(Color(gnxHex: palette.sidebarSolidHex).opacity(0.92))
+            }
 
+            if showDivider {
                 Divider()
+            }
 
-                // 右侧独立滚动内容区
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(model.selectedTab.rawValue)
-                            .font(.system(size: 22, weight: .bold))
-                            .padding(.top, 8)
+            // 右侧独立滚动内容区
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(model.selectedTab.rawValue)
+                        .font(.system(size: 22, weight: .bold))
+                        .padding(.top, 8)
 
-                        switch model.selectedTab {
-                        case .files:
-                            FilesStatusSectionView(model: model)
-                        case .directory:
-                            DirectoryConnectionSectionView(model: model)
-                        case .extensions:
-                            ExtensionsSyncSectionView(model: model)
-                        case .appearance:
-                            AccountAppearanceSectionView(model: model)
-                        }
+                    switch model.selectedTab {
+                    case .files:
+                        FilesStatusSectionView(model: model)
+                    case .directory:
+                        DirectoryConnectionSectionView(model: model)
+                    case .extensions:
+                        ExtensionsSyncSectionView(model: model)
+                    case .appearance:
+                        AccountAppearanceSectionView(model: model)
                     }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
     }
