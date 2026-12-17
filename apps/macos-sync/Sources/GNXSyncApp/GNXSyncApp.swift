@@ -159,7 +159,7 @@ public struct MainSyncWindowView: View {
 
                     Spacer()
 
-                    // 左下角整合「账号与外观」入口（去除多余设置图标，直接高亮切换）
+                    // 左下角用户胶囊（点击进入账号与外观；保留设备名与齿轮图标）
                     let profileShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                     Button {
                         model.selectedTab = .appearance
@@ -177,12 +177,15 @@ public struct MainSyncWindowView: View {
                                 Text(model.config.accountName)
                                     .font(.system(size: 12, weight: .semibold))
                                     .lineLimit(1)
-                                Text("账号与外观 · \(model.config.deviceLabel)")
+                                Text(model.config.deviceLabel)
                                     .font(.system(size: 10))
-                                    .foregroundColor(appearanceActive ? accent : .secondary)
+                                    .foregroundColor(.secondary)
                                     .lineLimit(1)
                             }
-                            Spacer(minLength: 2)
+                            Spacer(minLength: 4)
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 11))
+                                .foregroundColor(appearanceActive ? accent : .secondary)
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
