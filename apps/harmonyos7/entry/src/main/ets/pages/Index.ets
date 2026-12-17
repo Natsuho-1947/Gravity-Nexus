@@ -781,13 +781,15 @@ struct Index {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(13)
-              .fontColor([ThemeStore.textTertiary(this.textLight)])
-              .padding(4)
-              .onClick(() => {
-                this.dismissClipToast();
-              })
+            MacFloat({ lift: -0.5, radius: 6 }) {
+              SymbolGlyph($r('sys.symbol.xmark'))
+                .fontSize(13)
+                .fontColor([ThemeStore.textTertiary(this.textLight)])
+                .padding(4)
+                .onClick(() => {
+                  this.dismissClipToast();
+                })
+            }
           }
           .width(320)
           .padding({ left: 14, right: 12, top: 10, bottom: 10 })

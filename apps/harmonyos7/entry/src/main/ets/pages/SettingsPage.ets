@@ -1349,22 +1349,24 @@ export struct SettingsPage {
           .width('100%')
 
           Row({ space: 8 }) {
-            PasteButton({
-              icon: PasteIconStyle.LINES,
-              text: PasteDescription.PASTE,
-              buttonType: ButtonType.Capsule
-            })
-              .fontSize(12)
-              .fontColor(ThemeStore.onAccent(this.themeId))
-              .backgroundColor(this.palette().accent)
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-                if (result === PasteButtonOnClickResult.SUCCESS) {
-                  this.pushClipboardViaPasteButton();
-                } else {
-                  this.clipLocalHint = '未获取临时读取授权，请重试点击粘贴按钮';
-                }
+            MacFloat({ radius: 14 }) {
+              PasteButton({
+                icon: PasteIconStyle.LINES,
+                text: PasteDescription.PASTE,
+                buttonType: ButtonType.Capsule
               })
+                .fontSize(12)
+                .fontColor(ThemeStore.onAccent(this.themeId))
+                .backgroundColor(this.palette().accent)
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                  if (result === PasteButtonOnClickResult.SUCCESS) {
+                    this.pushClipboardViaPasteButton();
+                  } else {
+                    this.clipLocalHint = '未获取临时读取授权，请重试点击粘贴按钮';
+                  }
+                })
+            }
 
             MacFloat({ radius: 9 }) {
               Text(this.clipBusy ? '同步中…' : '拉取云端')

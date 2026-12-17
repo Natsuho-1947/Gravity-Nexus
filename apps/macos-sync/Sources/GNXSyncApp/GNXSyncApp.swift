@@ -314,7 +314,7 @@ public struct MenuBarQuickView: View {
 
             if model.extensions.clipboard.enabled {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Text(model.clipboardLatest?.text ?? "云端剪贴板暂无内容")
                             .font(.system(size: 11))
                             .foregroundColor(model.clipboardLatest == nil ? .secondary : .primary)
@@ -324,14 +324,22 @@ public struct MenuBarQuickView: View {
                         Button("推本机") {
                             Task { await model.pushCurrentPasteboardNow() }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .font(.system(size: 11, weight: .medium))
+                        .buttonStyle(GNXQuickPillButtonStyle(
+                            fillColor: Color(gnxHex: palette.navActiveBgHex),
+                            foregroundColor: accent,
+                            reduceMotion: model.theme.reduceMotion
+                        ))
                         if let latest = model.clipboardLatest {
                             Button("复制") {
                                 model.copyHistoryItemToPasteboard(latest)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .font(.system(size: 11, weight: .medium))
+                            .buttonStyle(GNXQuickPillButtonStyle(
+                                fillColor: Color.primary.opacity(palette.isDark ? 0.12 : 0.07),
+                                foregroundColor: .primary,
+                                reduceMotion: model.theme.reduceMotion
+                            ))
                         }
                     }
                     if !model.clipboardStatus.isEmpty {
@@ -348,12 +356,17 @@ public struct MenuBarQuickView: View {
 
             Divider()
 
-            HStack {
-                Button("立即同步") {
+            HStack(spacing: 8) {
+                Button(model.isSyncing ? "同步中…" : "立即同步") {
                     Task { await model.syncNow() }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(accent)
+                .font(.system(size: 12, weight: .medium))
+                .buttonStyle(GNXQuickPillButtonStyle(
+                    fillColor: accent,
+                    foregroundColor: Color(gnxHex: palette.onAccentHex),
+                    radius: 8,
+                    reduceMotion: model.theme.reduceMotion
+                ))
                 .disabled(model.isSyncing)
 
                 Spacer()
@@ -361,13 +374,25 @@ public struct MenuBarQuickView: View {
                 Button("打开主窗口") {
                     openMainWindow()
                 }
-                .buttonStyle(.bordered)
+                .font(.system(size: 11.5, weight: .medium))
+                .buttonStyle(GNXQuickPillButtonStyle(
+                    fillColor: Color.primary.opacity(palette.isDark ? 0.12 : 0.07),
+                    foregroundColor: .primary,
+                    borderColor: Color(gnxHex: palette.glassBorderHex),
+                    radius: 8,
+                    reduceMotion: model.theme.reduceMotion
+                ))
 
                 Button("退出") {
                     NSApplication.shared.terminate(nil)
                 }
-                .buttonStyle(.borderless)
-                .foregroundColor(.secondary)
+                .font(.system(size: 11.5))
+                .buttonStyle(GNXQuickPillButtonStyle(
+                    fillColor: Color.clear,
+                    foregroundColor: .secondary,
+                    radius: 8,
+                    reduceMotion: model.theme.reduceMotion
+                ))
             }
         }
         .padding(14)

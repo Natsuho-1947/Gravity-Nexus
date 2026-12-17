@@ -230,6 +230,7 @@ export class ClipboardSyncEngine {
       return;
     }
     ClipboardSyncEngine.startRealtimeSync();
+    ClipboardSseManager.reconnectIfDisconnected();
     // 息屏或网络切换期间可能错过 SSE，回前台兜底对账一次
     ClipboardSyncEngine.triggerBackground();
   }

@@ -764,7 +764,7 @@ public final class SyncAppModel: ObservableObject {
         guard extensions.clipboard.enabled else { return }
         lastPasteboardChangeCount = NSPasteboard.general.changeCount
 
-        let t = Timer(timeInterval: 1.2, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 0.7, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.pollClipboardTick()
             }

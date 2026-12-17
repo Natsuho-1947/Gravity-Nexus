@@ -27,9 +27,67 @@ import {
 import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
 import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
+import { GNX_ANIM_FAST_MS } from '../components/Motion';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
+
+@Component
+struct ClipActionEdgeButton {
+  @Prop expanded: boolean = false;
+  icon: Resource = $r('sys.symbol.arrow_2_circlepath');
+  label: string = '';
+  isDanger: boolean = false;
+  @Prop themeId: string = DEFAULT_THEME_ID;
+  @Prop reduceMotion: boolean = false;
+  onHoverStateChange: (isHover: boolean) => void = (_isHover: boolean) => {
+  };
+  onAction: () => void = () => {
+  };
+  @State private hovered: boolean = false;
+  @State private pressed: boolean = false;
+
+  build() {
+    Column({ space: 2 }) {
+      SymbolGlyph(this.icon)
+        .fontSize(12)
+        .fontColor([this.isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId)])
+      if (this.expanded || this.hovered) {
+        Text(this.label)
+          .fontSize(9)
+          .fontColor(this.isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId))
+          .maxLines(1)
+      }
+    }
+    .width((this.expanded || this.hovered) ? 52 : 24)
+    .height(46)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(9)
+    .backgroundColor((this.expanded || this.hovered) ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
+    .clip(true)
+    .translate({
+      y: this.reduceMotion ? 0 : (this.pressed ? 0.5 : (this.hovered ? -1 : 0))
+    })
+    .shadow(this.hovered && !this.pressed && !this.reduceMotion
+      ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
+      : { radius: 0, color: Color.Transparent, offsetY: 0 })
+    .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+      this.onHoverStateChange(isHover);
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    })
+    .onClick(() => {
+      this.onAction();
+    })
+  }
+}
 
 @Component
 export struct HomePage {
@@ -626,44 +684,34 @@ export struct HomePage {
 
   @Builder
   clipActionEdgePill(key: string, icon: Resource, label: string, isDanger: boolean, onAction: () => void) {
-    Column({ space: 2 }) {
-      SymbolGlyph(icon)
-        .fontSize(12)
-        .fontColor([isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId)])
-      if (this.hoveredClipBtn === key) {
-        Text(label)
-          .fontSize(9)
-          .fontColor(isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId))
-          .maxLines(1)
-      }
-    }
-    .width(this.hoveredClipBtn === key ? 50 : 22)
-    .animation({ duration: 150, curve: Curve.EaseOut })
-    .height(46)
-    .justifyContent(FlexAlign.Center)
-    .borderRadius(9)
-    .backgroundColor(this.hoveredClipBtn === key ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
-    .clip(true)
-    .onHover((isHover: boolean) => {
-      if (isHover) {
-        this.hoveredClipBtn = key;
-      } else if (this.hoveredClipBtn === key) {
+    ClipActionEdgeButton({
+      expanded: this.hoveredClipBtn === key,
+      icon: icon,
+      label: label,
+      isDanger: isDanger,
+      themeId: this.themeId,
+      reduceMotion: ThemeStore.isReduceMotion(),
+      onHoverStateChange: (isHover: boolean): void => {
+        if (isHover) {
+          this.hoveredClipBtn = key;
+        } else if (this.hoveredClipBtn === key) {
+          this.hoveredClipBtn = '';
+        }
+      },
+      onAction: (): void => {
+        if (this.hoveredClipBtn !== key) {
+          this.hoveredClipBtn = key;
+          return;
+        }
         this.hoveredClipBtn = '';
+        onAction();
       }
-    })
-    .onClick(() => {
-      if (this.hoveredClipBtn !== key) {
-        this.hoveredClipBtn = key;
-        return;
-      }
-      this.hoveredClipBtn = '';
-      onAction();
     })
   }
 
   @Builder
   clipboardCard() {
-    GlassCard() {
+    GlassCard({ interactive: true }) {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.text_clipboard'))
@@ -691,58 +739,60 @@ export struct HomePage {
         }
         .width('100%')
 
-        Row({ space: 6 }) {
-          Column({ space: 3 }) {
-            if (this.parsedClipState().latest !== null) {
-              Text((this.parsedClipState().latest as ClipboardEntry).text)
-                .fontSize(14)
-                .fontColor(ThemeStore.textPrimary(this.textLight))
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text('来自 ' + (this.parsedClipState().latest as ClipboardEntry).sourceDevice
-                + ' · ' + (this.parsedClipState().latest as ClipboardEntry).sourcePlatform)
-                .fontSize(11)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            } else {
-              Text('暂无云端剪贴板记录')
-                .fontSize(14)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-              Text('点击卡片前往跨端剪贴板同步设置')
-                .fontSize(11)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
+        MacFloat({ lift: -1, radius: 10 }) {
+          Row({ space: 6 }) {
+            Column({ space: 3 }) {
+              if (this.parsedClipState().latest !== null) {
+                Text((this.parsedClipState().latest as ClipboardEntry).text)
+                  .fontSize(14)
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text('来自 ' + (this.parsedClipState().latest as ClipboardEntry).sourceDevice
+                  + ' · ' + (this.parsedClipState().latest as ClipboardEntry).sourcePlatform)
+                  .fontSize(11)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              } else {
+                Text('暂无云端剪贴板记录')
+                  .fontSize(14)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                Text('点击卡片前往跨端剪贴板同步设置')
+                  .fontSize(11)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+              }
             }
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-          .padding({ left: 10, right: 4, top: 6, bottom: 6 })
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            .padding({ left: 10, right: 4, top: 6, bottom: 6 })
 
-          this.clipActionEdgePill(
-            'pull',
-            $r('sys.symbol.arrow_2_circlepath'),
-            '手动拉取',
-            false,
-            () => {
-              this.pullClipboardFromHome();
-            }
-          )
-          this.clipActionEdgePill(
-            'clear',
-            $r('sys.symbol.trash'),
-            '清空云端',
-            true,
-            () => {
-              this.clearClipboardFromHome();
-            }
-          )
+            this.clipActionEdgePill(
+              'pull',
+              $r('sys.symbol.arrow_2_circlepath'),
+              '手动拉取',
+              false,
+              () => {
+                this.pullClipboardFromHome();
+              }
+            )
+            this.clipActionEdgePill(
+              'clear',
+              $r('sys.symbol.trash'),
+              '清空云端',
+              true,
+              () => {
+                this.clearClipboardFromHome();
+              }
+            )
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 48 })
+          .padding({ right: 6 })
+          .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
         }
-        .width('100%')
-        .constraintSize({ minHeight: 48 })
-        .padding({ right: 6 })
-        .borderRadius(10)
-        .backgroundColor(ThemeStore.navBg(this.themeId))
-        .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
 
         if (this.clipActionHint !== '') {
           Text(this.clipActionHint)

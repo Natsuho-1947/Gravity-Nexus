@@ -463,6 +463,71 @@ public struct GNXCardButtonStyle: ButtonStyle {
     }
 }
 
+public struct GNXQuickPillButtonStyle: ButtonStyle {
+    public let fillColor: Color
+    public let foregroundColor: Color
+    public let borderColor: Color
+    public let radius: CGFloat
+    public let reduceMotion: Bool
+
+    public init(
+        fillColor: Color = Color.primary.opacity(0.08),
+        foregroundColor: Color = .primary,
+        borderColor: Color = .clear,
+        radius: CGFloat = 7,
+        reduceMotion: Bool = false
+    ) {
+        self.fillColor = fillColor
+        self.foregroundColor = foregroundColor
+        self.borderColor = borderColor
+        self.radius = radius
+        self.reduceMotion = reduceMotion
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        QuickBody(
+            configuration: configuration,
+            fillColor: fillColor,
+            foregroundColor: foregroundColor,
+            borderColor: borderColor,
+            radius: radius,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private struct QuickBody: View {
+        let configuration: Configuration
+        let fillColor: Color
+        let foregroundColor: Color
+        let borderColor: Color
+        let radius: CGFloat
+        let reduceMotion: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            configuration.label
+                .foregroundColor(foregroundColor)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(fillColor, in: shape)
+                .overlay(shape.stroke(borderColor, lineWidth: 0.7))
+                .contentShape(shape)
+                .offset(y: reduceMotion ? 0 : (configuration.isPressed ? 0.5 : (hovered ? -1 : 0)))
+                .shadow(
+                    color: Color.black.opacity(hovered && !configuration.isPressed && !reduceMotion ? 0.14 : 0),
+                    radius: 6,
+                    x: 0,
+                    y: 2
+                )
+                .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.97 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
 public struct MacFloatRow<Content: View>: View {
     public let radius: CGFloat
     public let reduceMotion: Bool

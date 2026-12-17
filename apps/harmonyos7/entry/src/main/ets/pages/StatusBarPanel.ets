@@ -2,6 +2,7 @@
  * 任务栏/状态栏剪贴板快捷面板（runWithMainProcess 模式，与主窗口共享 AppStorage 与实时同步状态）。
  */
 import { common, Want } from '@kit.AbilityKit';
+import { MacFloat } from '../components/MacFloat';
 import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
 import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
@@ -141,16 +142,18 @@ struct StatusBarPanel {
               .fontColor(ThemeStore.textTertiary(this.textLight))
               .layoutWeight(1)
 
-            Text('复制')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeStore.onAccent(this.themeId))
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-              .borderRadius(7)
-              .backgroundColor(this.palette().accent)
-              .onClick(() => {
-                this.copyEntry(this.parsedState().latest as ClipboardEntry);
-              })
+            MacFloat({ radius: 7 }) {
+              Text('复制')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.onAccent(this.themeId))
+                .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                .borderRadius(7)
+                .backgroundColor(this.palette().accent)
+                .onClick(() => {
+                  this.copyEntry(this.parsedState().latest as ClipboardEntry);
+                })
+            }
           }
           .width('100%')
         }
@@ -170,67 +173,80 @@ struct StatusBarPanel {
       if (this.parsedState().history.length > 1) {
         Column({ space: 4 }) {
           ForEach(this.parsedState().history.slice(1, 3), (entry: ClipboardEntry) => {
-            Row({ space: 8 }) {
-              Text(entry.text)
-                .fontSize(11)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text('复制')
-                .fontSize(10)
-                .fontColor(this.palette().accent)
-                .onClick(() => {
-                  this.copyEntry(entry);
-                })
+            MacFloat({ lift: -1, radius: 8 }) {
+              Row({ space: 8 }) {
+                Text(entry.text)
+                  .fontSize(11)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                MacFloat({ radius: 6 }) {
+                  Text('复制')
+                    .fontSize(10)
+                    .fontColor(this.palette().accent)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+                    .onClick(() => {
+                      this.copyEntry(entry);
+                    })
+                }
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
             }
-            .width('100%')
-            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-            .borderRadius(8)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
           }, (entry: ClipboardEntry) => entry.id + '-' + String(entry.rev))
         }
         .width('100%')
       }
 
       Row({ space: 8 }) {
-        PasteButton({
-          icon: PasteIconStyle.LINES,
-          text: PasteDescription.PASTE,
-          buttonType: ButtonType.Capsule
-        })
-          .fontSize(11)
-          .fontColor(ThemeStore.onAccent(this.themeId))
-          .backgroundColor(this.palette().accent)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-            if (result === PasteButtonOnClickResult.SUCCESS) {
-              this.pushViaPaste();
-            } else {
-              this.hintMsg = '未授权读取，请重试';
-            }
+        MacFloat({ radius: 14 }) {
+          PasteButton({
+            icon: PasteIconStyle.LINES,
+            text: PasteDescription.PASTE,
+            buttonType: ButtonType.Capsule
           })
+            .fontSize(11)
+            .fontColor(ThemeStore.onAccent(this.themeId))
+            .backgroundColor(this.palette().accent)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+              if (result === PasteButtonOnClickResult.SUCCESS) {
+                this.pushViaPaste();
+              } else {
+                this.hintMsg = '未授权读取，请重试';
+              }
+            })
+        }
 
-        Text(this.busy ? '拉取中…' : '手动拉取')
-          .fontSize(11)
-          .fontColor(this.palette().accent)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .borderRadius(8)
-          .backgroundColor(this.palette().navActiveBg)
-          .onClick(() => {
-            this.pullNow();
-          })
+        MacFloat({ radius: 8 }) {
+          Text(this.busy ? '拉取中…' : '手动拉取')
+            .fontSize(11)
+            .fontColor(this.palette().accent)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(8)
+            .backgroundColor(this.palette().navActiveBg)
+            .onClick(() => {
+              this.pullNow();
+            })
+        }
 
         Blank()
 
-        Text('打开 GNX')
-          .fontSize(11)
-          .fontColor(ThemeStore.textSecondary(this.textLight))
-          .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-          .borderRadius(8)
-          .onClick(() => {
-            this.openGnxClipboardSettings();
-          })
+        MacFloat({ radius: 8 }) {
+          Text('打开 GNX')
+            .fontSize(11)
+            .fontColor(ThemeStore.textSecondary(this.textLight))
+            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+            .borderRadius(8)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.openGnxClipboardSettings();
+            })
+        }
       }
       .width('100%')
 

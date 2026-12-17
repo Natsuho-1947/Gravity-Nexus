@@ -158,6 +158,24 @@ export class ClipboardSseManager {
     ClipboardSseManager.start();
   }
 
+  static reconnectIfDisconnected(): void {
+    if (!ThemeStore.clipboardSyncEnabled()) {
+      return;
+    }
+    if (!ClipboardSseManager.running) {
+      ClipboardSseManager.start();
+      return;
+    }
+    if (!ClipboardSseManager.isConnected() && ClipboardSseManager.activeReq === null) {
+      ClipboardSseManager.backoffMs = 2000;
+      if (ClipboardSseManager.reconnectTimer >= 0) {
+        clearTimeout(ClipboardSseManager.reconnectTimer);
+        ClipboardSseManager.reconnectTimer = -1;
+      }
+      ClipboardSseManager.connectLoop(ClipboardSseManager.generation);
+    }
+  }
+
   private static connectLoop(gen: number): void {
     if (!ClipboardSseManager.running || gen !== ClipboardSseManager.generation) {
       return;
@@ -214,9 +232,10 @@ export class ClipboardSseManager {
     req.requestInStream(baseUrl + '/clipboard/events', {
       method: http.RequestMethod.GET,
       header: headers,
+      expectDataType: http.HttpDataType.ARRAY_BUFFER,
       usingCache: false,
       connectTimeout: 8000,
-      readTimeout: 95000
+      readTimeout: 0
     }).then((code: number) => {
       if (ClipboardSseManager.activeReq === req) {
         ClipboardSseManager.activeReq = null;

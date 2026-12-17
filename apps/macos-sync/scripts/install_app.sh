@@ -16,4 +16,9 @@ if [ -x "$LSREGISTER" ]; then
   "$LSREGISTER" -f "$APP_DST" >/dev/null 2>&1 || true
 fi
 
+if launchctl print "gui/$(id -u)/com.gravity.nexus.backend" >/dev/null 2>&1; then
+  launchctl kickstart -k "gui/$(id -u)/com.gravity.nexus.backend" >/dev/null 2>&1 || true
+  echo "Restarted LaunchAgent: com.gravity.nexus.backend"
+fi
+
 echo "Installed: $APP_DST"

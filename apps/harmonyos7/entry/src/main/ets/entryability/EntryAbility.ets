@@ -52,9 +52,8 @@ export default class EntryAbility extends UIAbility {
     FolderSyncEngine.triggerBackground(this.context);
     // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
     ClipboardNotifier.setContext(this.context);
-    ClipboardSyncEngine.startRealtimeSync();
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
-    ClipboardSyncEngine.triggerBackground();
+    ClipboardSyncEngine.onAppForeground();
     StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     try {
       const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
@@ -115,9 +114,8 @@ export default class EntryAbility extends UIAbility {
     FolderSyncEngine.triggerBackground(this.context);
     // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
     ClipboardNotifier.setContext(this.context);
-    ClipboardSyncEngine.startRealtimeSync();
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
-    ClipboardSyncEngine.triggerBackground();
+    ClipboardSyncEngine.onAppForeground();
     StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
