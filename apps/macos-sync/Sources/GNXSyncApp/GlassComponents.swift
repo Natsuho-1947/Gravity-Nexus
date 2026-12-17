@@ -2,10 +2,30 @@ import AppKit
 import GNXSyncCore
 import SwiftUI
 
+/// 背景装饰型毛玻璃视图：不拦截任何鼠标点击/悬停事件，避免挡住上层 SwiftUI 控件
+private final class NonInteractiveVisualEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
+/// 窗口配置宿主视图：不拦截任何点击事件
+private final class NonInteractiveHostView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
 public struct VisualEffectBlur: NSViewRepresentable {
     public var material: NSVisualEffectView.Material
     public var blendingMode: NSVisualEffectView.BlendingMode
     public var isDark: Bool
+
+    public final class Coordinator {
+        var lastMaterial: NSVisualEffectView.Material?
+        var lastBlendingMode: NSVisualEffectView.BlendingMode?
+        var lastIsDark: Bool?
+    }
 
     public init(
         material: NSVisualEffectView.Material = .popover,
@@ -17,19 +37,34 @@ public struct VisualEffectBlur: NSViewRepresentable {
         self.isDark = isDark
     }
 
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
+        let view = NonInteractiveVisualEffectView()
         view.state = .active
-        view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        apply(to: view, coordinator: context.coordinator)
         return view
     }
 
     public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        apply(to: nsView, coordinator: context.coordinator)
+    }
+
+    private func apply(to nsView: NSVisualEffectView, coordinator: Coordinator) {
+        if coordinator.lastMaterial != material {
+            nsView.material = material
+            coordinator.lastMaterial = material
+        }
+        if coordinator.lastBlendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+            coordinator.lastBlendingMode = blendingMode
+        }
+        if coordinator.lastIsDark != isDark {
+            nsView.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            coordinator.lastIsDark = isDark
+        }
     }
 }
 
@@ -38,30 +73,68 @@ public struct WindowGlassConfigurator: NSViewRepresentable {
     public let isClear: Bool
     public let isDark: Bool
 
+    public final class Coordinator {
+        var lastWindowId: ObjectIdentifier?
+        var lastIsClear: Bool?
+        var lastIsDark: Bool?
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     public func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        DispatchQueue.main.async {
-            apply(to: view.window)
+        let view = NonInteractiveHostView(frame: .zero)
+        let coordinator = context.coordinator
+        Task { @MainActor [weak view, weak coordinator] in
+            guard let view, let coordinator else { return }
+            apply(to: view.window, coordinator: coordinator)
         }
         return view
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            apply(to: nsView.window)
+        if let window = nsView.window {
+            apply(to: window, coordinator: context.coordinator)
+        } else {
+            let coordinator = context.coordinator
+            Task { @MainActor [weak nsView, weak coordinator] in
+                guard let nsView, let coordinator else { return }
+                apply(to: nsView.window, coordinator: coordinator)
+            }
         }
     }
 
-    private func apply(to window: NSWindow?) {
+    @MainActor
+    private func apply(to window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
-        window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        if isClear {
-            window.isOpaque = false
-            window.backgroundColor = .clear
-        } else {
-            window.isOpaque = true
-            window.backgroundColor = .windowBackgroundColor
+        let windowId = ObjectIdentifier(window)
+        guard coordinator.lastWindowId != windowId
+            || coordinator.lastIsClear != isClear
+            || coordinator.lastIsDark != isDark else {
+            return
         }
+
+        if coordinator.lastWindowId != windowId {
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = false
+        }
+        if coordinator.lastWindowId != windowId || coordinator.lastIsDark != isDark {
+            window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        }
+        if coordinator.lastWindowId != windowId || coordinator.lastIsClear != isClear {
+            if isClear {
+                window.isOpaque = false
+                window.backgroundColor = .clear
+            } else {
+                window.isOpaque = true
+                window.backgroundColor = .windowBackgroundColor
+            }
+        }
+
+        coordinator.lastWindowId = windowId
+        coordinator.lastIsClear = isClear
+        coordinator.lastIsDark = isDark
     }
 }
 
@@ -262,6 +335,54 @@ public struct GNXSidebarContainer<Content: View>: View {
     }
 }
 
+/// 固定热区的可点击样式：保证整块区域（含透明/Spacer 部分）首击必中，悬停不位移热区
+public struct GNXCardButtonStyle: ButtonStyle {
+    public let radius: CGFloat
+    public let reduceMotion: Bool
+    public var hoverTint: Color
+
+    public init(
+        radius: CGFloat = 10,
+        reduceMotion: Bool = false,
+        hoverTint: Color = Color.primary.opacity(0.05)
+    ) {
+        self.radius = radius
+        self.reduceMotion = reduceMotion
+        self.hoverTint = hoverTint
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        BodyView(
+            configuration: configuration,
+            radius: radius,
+            reduceMotion: reduceMotion,
+            hoverTint: hoverTint
+        )
+    }
+
+    private struct BodyView: View {
+        let configuration: Configuration
+        let radius: CGFloat
+        let reduceMotion: Bool
+        let hoverTint: Color
+        @State private var hovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            configuration.label
+                .background(
+                    shape
+                        .fill(hovered && !configuration.isPressed ? hoverTint : Color.clear)
+                        .allowsHitTesting(false)
+                )
+                .contentShape(shape)
+                .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
 public struct MacFloatRow<Content: View>: View {
     public let radius: CGFloat
     public let reduceMotion: Bool
@@ -275,10 +396,11 @@ public struct MacFloatRow<Content: View>: View {
     }
 
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content()
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .offset(y: (hovered && !reduceMotion) ? -1 : 0)
-            .shadow(color: Color.black.opacity(hovered ? 0.09 : 0), radius: hovered ? 6 : 0, x: 0, y: 2)
+            .clipShape(shape)
+            .contentShape(shape)
+            .shadow(color: Color.black.opacity(hovered ? 0.08 : 0), radius: hovered ? 6 : 0, x: 0, y: 2)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
             .onHover { hovered = $0 }
     }

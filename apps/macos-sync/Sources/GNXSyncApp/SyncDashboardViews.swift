@@ -45,21 +45,17 @@ public struct FilesStatusSectionView: View {
                     }
                     Spacer()
 
-                    MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
-                        Button("扫描") {
-                            Task { await model.refreshLocalScan() }
-                        }
-                        .buttonStyle(.bordered)
+                    Button("扫描") {
+                        Task { await model.refreshLocalScan() }
                     }
+                    .buttonStyle(.bordered)
 
-                    MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
-                        Button(model.isSyncing ? "同步中…" : "立即同步") {
-                            Task { await model.syncNow() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .disabled(model.isSyncing)
+                    Button(model.isSyncing ? "同步中…" : "立即同步") {
+                        Task { await model.syncNow() }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .disabled(model.isSyncing)
                 }
 
                 if !model.statusMessage.isEmpty {
@@ -114,20 +110,26 @@ public struct FilesStatusSectionView: View {
                 HStack(spacing: 8) {
                     ForEach(SyncFileFilter.allCases) { item in
                         let badge = countForFilter(item)
-                        MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
-                            Button {
-                                filter = item
-                            } label: {
-                                Text("\(item.rawValue) (\(badge))")
-                                    .font(.system(size: 12, weight: filter == item ? .semibold : .regular))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(filter == item ? accent : Color(gnxHex: palette.navActiveBgHex))
-                                    .foregroundColor(filter == item ? Color(gnxHex: palette.onAccentHex) : .primary)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                            .buttonStyle(.plain)
+                        let active = filter == item
+                        let pillShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        Button {
+                            filter = item
+                        } label: {
+                            Text("\(item.rawValue) (\(badge))")
+                                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(active ? accent : Color(gnxHex: palette.navActiveBgHex), in: pillShape)
+                                .foregroundColor(active ? Color(gnxHex: palette.onAccentHex) : .primary)
+                                .contentShape(pillShape)
                         }
+                        .buttonStyle(
+                            GNXCardButtonStyle(
+                                radius: 8,
+                                reduceMotion: model.theme.reduceMotion,
+                                hoverTint: active ? .clear : Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
+                            )
+                        )
                     }
                     Spacer()
                     if !model.config.rootDir.isEmpty {
@@ -172,13 +174,11 @@ public struct FilesStatusSectionView: View {
                                         .font(.system(size: 11))
                                         .foregroundColor(.secondary)
                                 }
-                                MacFloatRow(radius: 6, reduceMotion: model.theme.reduceMotion) {
-                                    Button("定位") {
-                                        model.openFolderInFinder(relPath: row.relPath)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
+                                Button("定位") {
+                                    model.openFolderInFinder(relPath: row.relPath)
                                 }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
@@ -285,6 +285,8 @@ public struct DirectoryConnectionSectionView: View {
                     set: { model.setFolderSyncEnabled($0) }
                 ))
                 .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
 
                 Picker("自动巡检周期", selection: $intervalSec) {
                     Text("每 15 秒").tag(15)
@@ -377,20 +379,25 @@ public struct ExtensionsSyncSectionView: View {
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 
-                Toggle("启用剪贴板同步", isOn: Binding(
-                    get: { model.extensions.clipboard.enabled },
-                    set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
-                ))
-                Toggle("仅同步纯文本（保护隐私图片不自动上云）", isOn: Binding(
-                    get: { model.extensions.clipboard.syncTextOnly },
-                    set: { v in model.updateExtensions { $0.clipboard.syncTextOnly = v } }
-                ))
-                .disabled(!model.extensions.clipboard.enabled)
-                Toggle("收到远端剪贴板更新后自动写入本机剪贴板", isOn: Binding(
-                    get: { model.extensions.clipboard.autoWriteToPasteboard },
-                    set: { v in model.updateExtensions { $0.clipboard.autoWriteToPasteboard = v } }
-                ))
-                .disabled(!model.extensions.clipboard.enabled)
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("启用剪贴板同步", isOn: Binding(
+                        get: { model.extensions.clipboard.enabled },
+                        set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
+                    ))
+                    Toggle("仅同步纯文本（保护隐私图片不自动上云）", isOn: Binding(
+                        get: { model.extensions.clipboard.syncTextOnly },
+                        set: { v in model.updateExtensions { $0.clipboard.syncTextOnly = v } }
+                    ))
+                    .disabled(!model.extensions.clipboard.enabled)
+                    Toggle("收到远端剪贴板更新后自动写入本机剪贴板", isOn: Binding(
+                        get: { model.extensions.clipboard.autoWriteToPasteboard },
+                        set: { v in model.updateExtensions { $0.clipboard.autoWriteToPasteboard = v } }
+                    ))
+                    .disabled(!model.extensions.clipboard.enabled)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
             }
 
             GNXGlassCard(palette: palette, theme: model.theme) {
@@ -406,27 +413,32 @@ public struct ExtensionsSyncSectionView: View {
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 
-                Toggle("启用多端笔记同步", isOn: Binding(
-                    get: { model.extensions.notes.enabled },
-                    set: { v in model.updateExtensions { $0.notes.enabled = v } }
-                ))
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("启用多端笔记同步", isOn: Binding(
+                        get: { model.extensions.notes.enabled },
+                        set: { v in model.updateExtensions { $0.notes.enabled = v } }
+                    ))
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("同步 GNX 工作区笔记", isOn: Binding(
-                        get: { model.extensions.notes.syncGnxNotes },
-                        set: { v in model.updateExtensions { $0.notes.syncGnxNotes = v } }
-                    ))
-                    Toggle("同步鸿蒙笔记", isOn: Binding(
-                        get: { model.extensions.notes.syncHarmonyNotes },
-                        set: { v in model.updateExtensions { $0.notes.syncHarmonyNotes = v } }
-                    ))
-                    Toggle("同步 Mac 笔记（Apple Notes / Markdown）", isOn: Binding(
-                        get: { model.extensions.notes.syncMacNotes },
-                        set: { v in model.updateExtensions { $0.notes.syncMacNotes = v } }
-                    ))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("同步 GNX 工作区笔记", isOn: Binding(
+                            get: { model.extensions.notes.syncGnxNotes },
+                            set: { v in model.updateExtensions { $0.notes.syncGnxNotes = v } }
+                        ))
+                        Toggle("同步鸿蒙笔记", isOn: Binding(
+                            get: { model.extensions.notes.syncHarmonyNotes },
+                            set: { v in model.updateExtensions { $0.notes.syncHarmonyNotes = v } }
+                        ))
+                        Toggle("同步 Mac 笔记（Apple Notes / Markdown）", isOn: Binding(
+                            get: { model.extensions.notes.syncMacNotes },
+                            set: { v in model.updateExtensions { $0.notes.syncMacNotes = v } }
+                        ))
+                    }
+                    .padding(.leading, 12)
+                    .disabled(!model.extensions.notes.enabled)
                 }
-                .padding(.leading, 8)
-                .disabled(!model.extensions.notes.enabled)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
             }
         }
     }
@@ -487,50 +499,60 @@ public struct AccountAppearanceSectionView: View {
                         set: { model.setFollowSystem($0) }
                     ))
                     .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(accent)
                 }
 
                 LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(GNXTheme.palettes) { item in
                         let selected = palette.id == item.id && (!model.theme.followSystem || item.isDark == model.systemIsDark)
-                        MacFloatRow(radius: 10, reduceMotion: model.theme.reduceMotion) {
-                            Button {
-                                model.selectPalette(item.id)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(Color(gnxHex: item.accentHex))
-                                        .frame(width: 14, height: 14)
-                                        .overlay(
-                                            Circle().stroke(Color(gnxHex: item.bgBottomHex), lineWidth: 2)
-                                        )
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.name)
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(item.isDark ? .white : .black)
-                                        Text(item.subtitle)
-                                            .font(.system(size: 10))
-                                            .foregroundColor(item.isDark ? .white.opacity(0.68) : .black.opacity(0.6))
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(10)
-                                .background(
-                                    LinearGradient(
-                                        colors: [Color(gnxHex: item.bgTopHex), Color(gnxHex: item.bgBottomHex)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
+                        let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        Button {
+                            model.selectPalette(item.id)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(gnxHex: item.accentHex))
+                                    .frame(width: 14, height: 14)
+                                    .overlay(
+                                        Circle().stroke(Color(gnxHex: item.bgBottomHex), lineWidth: 2)
                                     )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .stroke(selected ? Color(gnxHex: item.accentHex) : Color.gray.opacity(0.25),
-                                                lineWidth: selected ? 2 : 0.8)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(item.isDark ? .white : .black)
+                                    Text(item.subtitle)
+                                        .font(.system(size: 10))
+                                        .foregroundColor(item.isDark ? .white.opacity(0.68) : .black.opacity(0.6))
+                                        .lineLimit(1)
+                                }
+                                Spacer()
                             }
-                            .buttonStyle(.plain)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                LinearGradient(
+                                    colors: [Color(gnxHex: item.bgTopHex), Color(gnxHex: item.bgBottomHex)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: cardShape
+                            )
+                            .overlay(
+                                cardShape.stroke(
+                                    selected ? Color(gnxHex: item.accentHex) : Color.gray.opacity(0.25),
+                                    lineWidth: selected ? 2 : 0.8
+                                )
+                            )
+                            .contentShape(cardShape)
                         }
+                        .buttonStyle(
+                            GNXCardButtonStyle(
+                                radius: 10,
+                                reduceMotion: model.theme.reduceMotion,
+                                hoverTint: .clear
+                            )
+                        )
                     }
                 }
 
@@ -576,10 +598,13 @@ public struct AccountAppearanceSectionView: View {
                     .tint(accent)
                 }
 
-                Toggle("减弱动态效果（关闭悬停抬升）", isOn: Binding(
+                Toggle("减弱动态效果（关闭按压微缩）", isOn: Binding(
                     get: { model.theme.reduceMotion },
                     set: { model.setReduceMotion($0) }
                 ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
             }
         }
         .onAppear {

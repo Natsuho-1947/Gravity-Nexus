@@ -9,6 +9,9 @@ public enum SyncSettingsTab: String, CaseIterable, Identifiable {
     case extensions = "剪贴板与笔记"
     case appearance = "账号与外观"
 
+    /// 顶部主功能导航（账号与外观收纳在左下角账号卡中，避免与独立设置页混淆）
+    public static let primaryTabs: [SyncSettingsTab] = [.files, .directory, .extensions]
+
     public var id: String { rawValue }
 
     public var icon: String {

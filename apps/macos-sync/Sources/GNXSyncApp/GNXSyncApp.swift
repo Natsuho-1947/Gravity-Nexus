@@ -90,10 +90,12 @@ public struct MainSyncWindowView: View {
         HStack(spacing: 0) {
             // 左侧 192pt 导航栏（与 GNX 鸿蒙端侧栏比例一致；清透模式下呈悬浮液态玻璃侧栏）
             GNXSidebarContainer(palette: palette, theme: model.theme) {
+                let appearanceActive = model.selectedTab == .appearance
+
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 7)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(accent)
                                 .frame(width: 24, height: 24)
                                 .overlay(
@@ -108,81 +110,101 @@ public struct MainSyncWindowView: View {
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
                     }
-                    .padding(.top, 18)
+                    .padding(.top, model.theme.glassStyle == .clear ? 26 : 36)
                     .padding(.horizontal, 14)
+                    .padding(.bottom, 4)
 
                     VStack(spacing: 4) {
-                        ForEach(SyncSettingsTab.allCases) { tab in
+                        ForEach(SyncSettingsTab.primaryTabs) { tab in
                             let active = model.selectedTab == tab
-                            MacFloatRow(radius: 9, reduceMotion: model.theme.reduceMotion) {
-                                Button {
-                                    model.selectedTab = tab
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: tab.icon)
-                                            .font(.system(size: 13))
-                                            .foregroundColor(active ? accent : .secondary)
-                                            .frame(width: 18)
-                                        Text(tab.rawValue)
-                                            .font(.system(size: 13, weight: active ? .semibold : .regular))
-                                        Spacer()
-                                        if tab == .files && (!model.inspection.unsyncedRows.isEmpty || !model.conflicts.isEmpty) {
-                                            Text("\(model.inspection.unsyncedRows.count + model.conflicts.count)")
-                                                .font(.system(size: 10, weight: .semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1)
-                                                .background(model.conflicts.isEmpty ? accent : Color.orange)
-                                                .foregroundColor(Color(gnxHex: palette.onAccentHex))
-                                                .clipShape(Capsule())
-                                        }
+                            let rowShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+
+                            Button {
+                                model.selectedTab = tab
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: tab.icon)
+                                        .font(.system(size: 13))
+                                        .foregroundColor(active ? accent : .secondary)
+                                        .frame(width: 18)
+                                    Text(tab.rawValue)
+                                        .font(.system(size: 13, weight: active ? .semibold : .regular))
+                                    Spacer(minLength: 4)
+                                    if tab == .files && (!model.inspection.unsyncedRows.isEmpty || !model.conflicts.isEmpty) {
+                                        Text("\(model.inspection.unsyncedRows.count + model.conflicts.count)")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(model.conflicts.isEmpty ? accent : Color.orange)
+                                            .foregroundColor(Color(gnxHex: palette.onAccentHex))
+                                            .clipShape(Capsule())
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(active ? Color(gnxHex: palette.navActiveBgHex) : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9))
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(active ? Color(gnxHex: palette.navActiveBgHex) : Color.clear, in: rowShape)
+                                .contentShape(rowShape)
                             }
+                            .buttonStyle(
+                                GNXCardButtonStyle(
+                                    radius: 9,
+                                    reduceMotion: model.theme.reduceMotion,
+                                    hoverTint: active ? .clear : Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
+                                )
+                            )
                         }
                     }
                     .padding(.horizontal, 10)
 
                     Spacer()
 
-                    // 左下角用户/设备胶囊（点击直达账号与外观设置）
-                    MacFloatRow(radius: 10, reduceMotion: model.theme.reduceMotion) {
-                        Button {
-                            model.selectedTab = .appearance
-                        } label: {
-                            HStack(spacing: 9) {
-                                Circle()
-                                    .fill(accent)
-                                    .frame(width: 28, height: 28)
-                                    .overlay(
-                                        Text(String(model.config.accountName.prefix(1)).uppercased())
-                                            .font(.system(size: 12, weight: .bold))
-                                            .foregroundColor(Color(gnxHex: palette.onAccentHex))
-                                    )
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(model.config.accountName)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .lineLimit(1)
-                                    Text(model.config.deviceLabel)
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(.secondary)
+                    // 左下角整合「账号与外观」入口（去除多余设置图标，直接高亮切换）
+                    let profileShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    Button {
+                        model.selectedTab = .appearance
+                    } label: {
+                        HStack(spacing: 9) {
+                            Circle()
+                                .fill(accent)
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Text(String(model.config.accountName.prefix(1)).uppercased())
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(Color(gnxHex: palette.onAccentHex))
+                                )
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(model.config.accountName)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                                Text("账号与外观 · \(model.config.deviceLabel)")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(appearanceActive ? accent : .secondary)
+                                    .lineLimit(1)
                             }
-                            .padding(8)
-                            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.65))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            Spacer(minLength: 2)
                         }
-                        .buttonStyle(.plain)
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            Color(gnxHex: palette.navActiveBgHex).opacity(appearanceActive ? 1.0 : 0.45),
+                            in: profileShape
+                        )
+                        .overlay(
+                            profileShape.stroke(
+                                appearanceActive ? accent.opacity(0.45) : Color.clear,
+                                lineWidth: 1.0
+                            )
+                        )
+                        .contentShape(profileShape)
                     }
+                    .buttonStyle(
+                        GNXCardButtonStyle(
+                            radius: 10,
+                            reduceMotion: model.theme.reduceMotion,
+                            hoverTint: appearanceActive ? .clear : Color.primary.opacity(palette.isDark ? 0.08 : 0.05)
+                        )
+                    )
                     .padding(12)
                 }
             }
@@ -191,26 +213,39 @@ public struct MainSyncWindowView: View {
                 Divider()
             }
 
-            // 右侧独立滚动内容区
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            // 右侧顶部固定标题栏 + 独立裁剪滚动区（防止按钮滚入顶部隐形标题栏拖拽热区）
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline) {
                     Text(model.selectedTab.rawValue)
                         .font(.system(size: 22, weight: .bold))
-                        .padding(.top, 8)
-
-                    switch model.selectedTab {
-                    case .files:
-                        FilesStatusSectionView(model: model)
-                    case .directory:
-                        DirectoryConnectionSectionView(model: model)
-                    case .extensions:
-                        ExtensionsSyncSectionView(model: model)
-                    case .appearance:
-                        AccountAppearanceSectionView(model: model)
-                    }
+                    Spacer()
+                    Text("\(palette.name) · \(model.theme.glassStyle.displayName)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.top, 26)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch model.selectedTab {
+                        case .files:
+                            FilesStatusSectionView(model: model)
+                        case .directory:
+                            DirectoryConnectionSectionView(model: model)
+                        case .extensions:
+                            ExtensionsSyncSectionView(model: model)
+                        case .appearance:
+                            AccountAppearanceSectionView(model: model)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 22)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .clipped()
             }
         }
     }
@@ -242,18 +277,23 @@ public struct MenuBarQuickView: View {
 
             Divider()
 
-            Toggle("文件夹自动同步", isOn: Binding(
-                get: { model.config.enabled },
-                set: { model.setFolderSyncEnabled($0) }
-            ))
-            Toggle("剪贴板同步（预留）", isOn: Binding(
-                get: { model.extensions.clipboard.enabled },
-                set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
-            ))
-            Toggle("笔记同步（预留）", isOn: Binding(
-                get: { model.extensions.notes.enabled },
-                set: { v in model.updateExtensions { $0.notes.enabled = v } }
-            ))
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("文件夹自动同步", isOn: Binding(
+                    get: { model.config.enabled },
+                    set: { model.setFolderSyncEnabled($0) }
+                ))
+                Toggle("剪贴板同步（预留）", isOn: Binding(
+                    get: { model.extensions.clipboard.enabled },
+                    set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
+                ))
+                Toggle("笔记同步（预留）", isOn: Binding(
+                    get: { model.extensions.notes.enabled },
+                    set: { v in model.updateExtensions { $0.notes.enabled = v } }
+                ))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(accent)
 
             Divider()
 
@@ -267,7 +307,7 @@ public struct MenuBarQuickView: View {
 
                 Spacer()
 
-                Button("打开设置窗口") {
+                Button("打开主窗口") {
                     openMainWindow()
                 }
                 .buttonStyle(.bordered)
