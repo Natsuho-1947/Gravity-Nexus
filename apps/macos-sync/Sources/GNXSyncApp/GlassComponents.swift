@@ -169,7 +169,8 @@ public struct GNXGlassCard<Content: View>: View {
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
-                        )
+                        ),
+                        in: shape
                     )
                     .glassEffect(Glass.clear.tint(clearTint).interactive(interactive), in: shape)
                     .shadow(
