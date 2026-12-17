@@ -86,6 +86,7 @@ function startServer() {
     env: Object.assign({}, process.env, {
       GNX_PORT: String(TEST_PORT),
       GNX_DATA_DIR: TEST_DATA_DIR,
+      GNX_CLIPBOARD_PING_MS: '60',
     }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -200,4 +201,92 @@ test('clipboard store: auto-prunes expired entries based on retentionMinutes', (
   assert.equal(store.snapshot(t0 + 4 * 60 * 1000).latest.text, 'ephemeral secret');
   assert.equal(store.snapshot(t0 + 6 * 60 * 1000).latest, null);
   assert.equal(store.snapshot(t0 + 6 * 60 * 1000).rev, 1);
+});
+
+test('clipboard SSE: streams snapshot, live clipboard push, cleared events, and keepalive pings', async () => {
+  const unauth = await request('GET', '/clipboard/events', { token: false });
+  assert.equal(unauth.status, 401);
+
+  const receivedEvents = [];
+  let sawPing = false;
+  let sseBuffer = '';
+
+  const streamReq = await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: TEST_PORT,
+        method: 'GET',
+        path: '/clipboard/events',
+        headers: { Authorization: 'Bearer ' + TOKEN },
+      },
+      (res) => {
+        assert.equal(res.statusCode, 200);
+        assert.ok(String(res.headers['content-type']).includes('text/event-stream'));
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          sseBuffer += chunk;
+          const parts = sseBuffer.split(/\r?\n\r?\n/);
+          sseBuffer = parts.pop();
+          for (const block of parts) {
+            const lines = block.split(/\r?\n/);
+            let evt = 'message';
+            const dataLines = [];
+            for (const line of lines) {
+              if (line === ': ping') {
+                sawPing = true;
+              } else if (line.startsWith('event:')) {
+                evt = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (dataLines.length > 0) {
+              receivedEvents.push({ event: evt, payload: JSON.parse(dataLines.join('\n')) });
+            }
+          }
+        });
+        resolve(req);
+      }
+    );
+    req.on('error', reject);
+    req.end();
+  });
+
+  async function waitUntil(pred, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (!pred()) {
+      if (Date.now() > deadline) {
+        throw new Error('SSE condition timed out; events=' + JSON.stringify(receivedEvents));
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  try {
+    await waitUntil(() => receivedEvents.length >= 1 && sawPing, 2000);
+    assert.equal(receivedEvents[0].event, 'snapshot');
+
+    await request('POST', '/clipboard', {
+      body: { text: 'SSE live push 1', sourceDevice: 'Mac', sourcePlatform: 'macos' },
+    });
+    await waitUntil(() => receivedEvents.some((e) => e.event === 'clipboard'), 2000);
+    const pushedEvt = receivedEvents.find((e) => e.event === 'clipboard');
+    assert.equal(pushedEvt.payload.latest.text, 'SSE live push 1');
+
+    // Deduplicated push must NOT broadcast a duplicate SSE event
+    const countBeforeDup = receivedEvents.length;
+    await request('POST', '/clipboard', {
+      body: { text: 'SSE live push 1', sourceDevice: 'Fold S', sourcePlatform: 'harmonyos' },
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(receivedEvents.length, countBeforeDup);
+
+    await request('DELETE', '/clipboard');
+    await waitUntil(() => receivedEvents.some((e) => e.event === 'cleared'), 2000);
+    const clearedEvt = receivedEvents.find((e) => e.event === 'cleared');
+    assert.equal(clearedEvt.payload.latest, null);
+  } finally {
+    streamReq.destroy();
+  }
 });

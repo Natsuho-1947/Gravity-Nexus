@@ -21,6 +21,7 @@ import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/Uni
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
 import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { ClipboardSseManager } from '../net/ClipboardSseClient';
 import { FolderSyncEngine } from '../model/FolderSync';
 import {
   DEFAULT_PROFILE_AVATAR,
@@ -221,7 +222,17 @@ struct Index {
         return;
       }
       this.syncPollTicks += 1;
-      ClipboardSyncEngine.triggerBackground();
+      if (ThemeStore.clipboardSyncEnabled()) {
+        if (ClipboardSseManager.isConnected()) {
+          // SSE 实时推送在线时不做 GET /clipboard 空轮询，仅按 changeCount 节流检查本机变更
+          ClipboardSyncEngine.trySilentPushLocal().catch(() => {
+            // ignore
+          });
+        } else if (this.syncPollTicks % 5 === 0) {
+          // SSE 断线重连期间以 15s 频率兜底对账
+          ClipboardSyncEngine.triggerBackground();
+        }
+      }
       if (this.syncPollTicks % 10 === 0) {
         FolderSyncEngine.triggerBackground(this.hostContext());
       }

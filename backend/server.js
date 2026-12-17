@@ -22,7 +22,7 @@ const path = require('path');
 const { FileStore } = require('./storage/store');
 const { handleStorageRoutes } = require('./storage/routes');
 const { ClipboardStore } = require('./clipboard/store');
-const { handleClipboardRoutes } = require('./clipboard/routes');
+const { handleClipboardRoutes, closeAllClipboardStreams } = require('./clipboard/routes');
 const { NetworkConfigStore } = require('./lucky/config');
 const { DdnsScheduler } = require('./lucky/ddns');
 const { resolveActiveCertFiles, issueCertificateDns01, needsAutoRenew } = require('./lucky/acme');
@@ -747,6 +747,7 @@ function stopHttpsServer() {
     }
     const closing = httpsServer;
     httpsServer = null;
+    closeAllClipboardStreams();
     closing.close(() => resolve());
   });
 }
@@ -852,6 +853,7 @@ async function reloadNetworkRuntime() {
     let srv;
     try {
       srv = https.createServer({ key: creds.key, cert: creds.cert }, requestHandler);
+      srv.requestTimeout = 0;
     } catch (err) {
       httpsRuntime = { active: false, port: pa.httpsPort, lastError: err.message };
       resolve();
@@ -874,6 +876,7 @@ async function reloadNetworkRuntime() {
 }
 
 const server = http.createServer(requestHandler);
+server.requestTimeout = 0;
 
 server.listen(LISTEN_PORT, '0.0.0.0', () => {
   console.log('[GNX] backend prototype listening on 0.0.0.0:' + LISTEN_PORT + ' (' + PHASE + ')');
@@ -897,6 +900,7 @@ if (certRenewTimer.unref) {
 function gracefulShutdown() {
   ddnsScheduler.stop();
   clearInterval(certRenewTimer);
+  closeAllClipboardStreams();
   stopHttpsServer().finally(() => {
     server.close(() => process.exit(0));
   });

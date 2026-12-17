@@ -69,7 +69,9 @@ import { PhotoImportBridge, PhotoImportResult } from '../net/PhotoImportBridge';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { ScheduleProposalStore } from '../model/Schedule';
 import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
+import { BackgroundKeepAlive, KEY_KEEPALIVE_STATUS } from '../model/BackgroundKeepAlive';
 import { ClipboardEntry } from '../net/ClipboardClient';
+import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
 
 @Component
 struct SettingsSidebarItem {
@@ -155,6 +157,8 @@ export struct SettingsPage {
   @StorageLink(KEY_CLIPBOARD_AUTO_WRITE) private clipAutoWriteRaw: string = DEFAULT_CLIPBOARD_AUTO_WRITE;
   @StorageLink(KEY_CLIPBOARD_RETENTION_MINUTES) private clipRetentionRaw: string = DEFAULT_CLIPBOARD_RETENTION_MINUTES;
   @StorageLink(KEY_CLIPBOARD_STATE) private clipStateJson: string = DEFAULT_CLIPBOARD_STATE;
+  @StorageLink(KEY_CLIPBOARD_SSE_CONNECTED) private clipSseConnected: boolean = false;
+  @StorageLink(KEY_KEEPALIVE_STATUS) private clipKeepAliveStatus: string = '';
 
   @StorageLink(KEY_NOTIFY_ENABLED) private notifyEnabledRaw: string = DEFAULT_NOTIFY_ENABLED;
   @StorageLink(KEY_NOTIFY_PROPOSALS) private notifyProposalsRaw: string = DEFAULT_NOTIFY_PROPOSALS;
@@ -365,6 +369,7 @@ export struct SettingsPage {
     ThemeStore.setServerConfig(this.draftUrl, this.draftToken);
     this.draftUrl = this.serverUrl;
     this.draftToken = this.serverToken;
+    ClipboardSyncEngine.restartSseSync();
     this.statusMsg = '服务端连接配置已保存';
   }
 
@@ -372,6 +377,7 @@ export struct SettingsPage {
     ThemeStore.setServerConfig(DEFAULT_SERVER_URL, DEFAULT_SERVER_TOKEN);
     this.draftUrl = DEFAULT_SERVER_URL;
     this.draftToken = DEFAULT_SERVER_TOKEN;
+    ClipboardSyncEngine.restartSseSync();
     this.statusMsg = '已恢复默认本地服务配置';
   }
 
@@ -1229,7 +1235,9 @@ export struct SettingsPage {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
-            Text(this.clipSyncRaw === '1' ? '已开启 · v' + String(this.clipRev()) : '已关闭')
+            Text(this.clipSyncRaw !== '1'
+              ? '已关闭'
+              : ((this.clipSseConnected ? '实时推送中' : '重连中') + ' · v' + String(this.clipRev())))
               .fontSize(11)
               .fontColor(this.clipSyncRaw === '1' ? this.palette().accent : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -1243,7 +1251,9 @@ export struct SettingsPage {
               Text('启用剪贴板自动同步')
                 .fontSize(13)
                 .fontColor(ThemeStore.textPrimary(this.textLight))
-              Text('回到前台时自动拉取 Mac 新复制文本；防回环去重')
+              Text(this.clipKeepAliveStatus !== ''
+                ? this.clipKeepAliveStatus
+                : 'SSE 长连接实时推送 + 2in1 后台低功耗保活，防回环去重')
                 .fontSize(11)
                 .fontColor(ThemeStore.textTertiary(this.textLight))
             }
@@ -1254,9 +1264,12 @@ export struct SettingsPage {
               .selectedColor(this.palette().accent)
               .onChange((isOn: boolean) => {
                 ThemeStore.setClipboardSyncEnabled(isOn);
+                BackgroundKeepAlive.syncWithClipboardSetting(this.hostContext()).catch(() => {});
                 if (isOn) {
+                  ClipboardSyncEngine.startRealtimeSync();
                   this.pullClipboardNow();
                 } else {
+                  ClipboardSyncEngine.stopRealtimeSync();
                   this.clipLocalHint = '剪贴板同步已关闭';
                 }
               })

@@ -12,6 +12,7 @@ import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
 import { FolderSyncEngine } from '../model/FolderSync';
 import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
 
 const DOMAIN = 0x0000;
 
@@ -47,7 +48,9 @@ export default class EntryAbility extends UIAbility {
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
-    // 跨端剪贴板：启动时若已开启则静默拉取最新远端剪贴板
+    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活，并启动时对账一次
+    ClipboardSyncEngine.startRealtimeSync();
+    BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.triggerBackground();
     try {
       const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
@@ -68,6 +71,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    ClipboardSyncEngine.stopRealtimeSync();
+    BackgroundKeepAlive.stop(this.context).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 
@@ -102,7 +107,9 @@ export default class EntryAbility extends UIAbility {
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
     AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
-    // 跨端剪贴板：启动时若已开启则静默拉取最新远端剪贴板
+    // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活，并启动时对账一次
+    ClipboardSyncEngine.startRealtimeSync();
+    BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.triggerBackground();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }

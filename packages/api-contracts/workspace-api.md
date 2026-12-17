@@ -57,6 +57,7 @@ Requires Bearer auth. All entries are UTF-8 plain text (max 48KB) with monotonic
 需 Bearer 鉴权。条目为 UTF-8 纯文本（上限 48KB），带单调递增值 `rev`、防回环 SHA-256 去重及自动过期时间 `expiresAt`。
 
 - `GET /clipboard` → `{ rev, latest: ClipboardEntry | null, history: ClipboardEntry[] }`
+- `GET /clipboard/events` — SSE event stream (`snapshot`, `clipboard`, `cleared` + `: ping` keepalive) for low-power push sync
 - `POST /clipboard` / `PUT /clipboard` — body `{ text, sourceDevice?, sourcePlatform?, retentionMinutes? }` → `{ ok, deduplicated, rev, latest, history }`
 - `DELETE /clipboard` — clears active entry and history, bumping `rev` → `{ ok, rev, latest: null, history: [] }`
 

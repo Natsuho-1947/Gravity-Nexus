@@ -475,6 +475,24 @@ struct GNXSyncCoreTests {
         #expect(resetPull.textToApplyLocally == "Fresh Reset")
     }
 
+    @Test("SSE Frame Parser: parses CJK chunked events, pings, and multi-line data")
+    func sseFrameParserHandlesSplitChunksAndPings() throws {
+        var parser = SSEFrameParser()
+        let raw1 = Data("retry: 3000\n\n: ping\r\nevent: clipboard\ndata: {\"rev\":4".utf8)
+        let raw2 = Data(",\"text\":\"你好 Fold S\"}\r\n\r\nevent: cleared\ndata: {\"rev\":5}\n\n".utf8)
+
+        let frames1 = parser.feed(raw1)
+        #expect(frames1.isEmpty)
+
+        let frames2 = parser.feed(raw2)
+        #expect(frames2.count == 2)
+        #expect(frames2[0].event == "clipboard")
+        #expect(frames2[0].data == "{\"rev\":4,\"text\":\"你好 Fold S\"}")
+        #expect(frames2[1].event == "cleared")
+        #expect(frames2[1].data == "{\"rev\":5}")
+        #expect(parser.finish().isEmpty)
+    }
+
     @Test("Pasteboard filtering: blocks concealed secrets, file URLs & oversize text")
     func pasteboardPrivacyAndSizeFiltering() {
         #expect(PasteboardFiltering.isSafeTextToSync(text: "hello", typeIdentifiers: ["public.utf8-plain-text"], syncTextOnly: true))

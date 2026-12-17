@@ -98,6 +98,94 @@ public enum PasteboardFiltering {
     }
 }
 
+public struct SSEFrame: Equatable, Sendable {
+    public let event: String
+    public let data: String
+
+    public init(event: String, data: String) {
+        self.event = event
+        self.data = data
+    }
+}
+
+/// 增量按行解析 SSE (`text/event-stream`) 帧，安全处理跨包切割与 `: ping` 注释心跳。
+public struct SSEFrameParser: Sendable {
+    private var lineBuffer = Data()
+    private var currentEvent = "message"
+    private var dataLines: [String] = []
+
+    public init() {}
+
+    public mutating func feed(_ bytes: some Sequence<UInt8>) -> [SSEFrame] {
+        var emitted: [SSEFrame] = []
+        for byte in bytes {
+            if byte == 0x0A { // '\n'
+                if lineBuffer.last == 0x0D {
+                    lineBuffer.removeLast()
+                }
+                let line = String(data: lineBuffer, encoding: .utf8) ?? ""
+                lineBuffer.removeAll(keepingCapacity: true)
+                if let frame = processLine(line) {
+                    emitted.append(frame)
+                }
+            } else {
+                lineBuffer.append(byte)
+            }
+        }
+        return emitted
+    }
+
+    public mutating func finish() -> [SSEFrame] {
+        var emitted: [SSEFrame] = []
+        if !lineBuffer.isEmpty {
+            let line = String(data: lineBuffer, encoding: .utf8) ?? ""
+            lineBuffer.removeAll(keepingCapacity: false)
+            if let frame = processLine(line) {
+                emitted.append(frame)
+            }
+        }
+        if !dataLines.isEmpty {
+            let frame = SSEFrame(event: currentEvent, data: dataLines.joined(separator: "\n"))
+            currentEvent = "message"
+            dataLines.removeAll(keepingCapacity: false)
+            emitted.append(frame)
+        }
+        return emitted
+    }
+
+    private mutating func processLine(_ line: String) -> SSEFrame? {
+        if line.isEmpty {
+            guard !dataLines.isEmpty else {
+                currentEvent = "message"
+                return nil
+            }
+            let frame = SSEFrame(event: currentEvent, data: dataLines.joined(separator: "\n"))
+            currentEvent = "message"
+            dataLines.removeAll(keepingCapacity: true)
+            return frame
+        }
+        if line.hasPrefix(":") {
+            return nil
+        }
+        if line.hasPrefix("event:") {
+            currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+            if currentEvent.isEmpty {
+                currentEvent = "message"
+            }
+            return nil
+        }
+        if line.hasPrefix("data:") {
+            var payload = String(line.dropFirst(5))
+            if payload.hasPrefix(" ") {
+                payload.removeFirst()
+            }
+            dataLines.append(payload)
+            return nil
+        }
+        return nil
+    }
+}
+
 extension StorageClient {
     private struct ClipboardPushPayload: Encodable {
         let text: String
@@ -145,6 +233,85 @@ extension StorageClient {
             throw makeError(resp, fallback: "清空云端剪贴板失败")
         }
         return try JSONDecoder().decode(ClipboardSnapshot.self, from: resp.body)
+    }
+
+    /// 订阅 `/clipboard/events` SSE 推送流（仅在有远端变化时服务端推帧，省电低延迟）。
+    public static func streamClipboardEvents(
+        baseURL: String,
+        token: String,
+        pingTimeoutSec: TimeInterval = 120
+    ) -> AsyncThrowingStream<ClipboardSnapshot, Error> {
+        AsyncThrowingStream { continuation in
+            let normalized = PathSafety.normalizeServerURL(baseURL)
+            guard let url = URL(string: normalized + "/clipboard/events") else {
+                continuation.finish(throwing: StorageApiError(status: 0, code: "BAD_URL", message: "服务端地址无效：\(baseURL)"))
+                return
+            }
+
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = pingTimeoutSec
+            config.timeoutIntervalForResource = 7 * 24 * 60 * 60
+            let session = URLSession(configuration: config)
+
+            let task = Task {
+                defer { session.invalidateAndCancel() }
+                do {
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "GET"
+                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                    if !token.isEmpty {
+                        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    }
+
+                    let (bytes, rawResponse) = try await session.bytes(for: req)
+                    guard let http = rawResponse as? HTTPURLResponse else {
+                        throw StorageApiError(status: 0, code: "INVALID_RESPONSE", message: "SSE 返回非 HTTP 响应")
+                    }
+                    guard http.statusCode == 200 else {
+                        throw StorageApiError(status: http.statusCode, code: "SSE_HTTP_ERROR", message: "剪贴板事件流连接失败（HTTP \(http.statusCode)）")
+                    }
+
+                    var parser = SSEFrameParser()
+                    let decoder = JSONDecoder()
+                    var buffer: [UInt8] = []
+                    buffer.reserveCapacity(1024)
+
+                    for try await byte in bytes {
+                        if Task.isCancelled { break }
+                        buffer.append(byte)
+                        if byte == 0x0A || buffer.count >= 512 {
+                            for frame in parser.feed(buffer) {
+                                if let data = frame.data.data(using: .utf8),
+                                   let snap = try? decoder.decode(ClipboardSnapshot.self, from: data) {
+                                    continuation.yield(snap)
+                                }
+                            }
+                            buffer.removeAll(keepingCapacity: true)
+                        }
+                    }
+
+                    if !Task.isCancelled && !buffer.isEmpty {
+                        for frame in parser.feed(buffer) {
+                            if let data = frame.data.data(using: .utf8),
+                               let snap = try? decoder.decode(ClipboardSnapshot.self, from: data) {
+                                continuation.yield(snap)
+                            }
+                        }
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { @Sendable _ in
+                task.cancel()
+                session.invalidateAndCancel()
+            }
+        }
     }
 }
 
@@ -211,6 +378,14 @@ public actor ClipboardSyncCoordinator {
         client: StorageClient
     ) async throws -> ClipboardPullOutcome {
         let snapshot = try await client.fetchClipboard()
+        return applyRemoteSnapshot(snapshot, config: config, deviceLabel: deviceLabel)
+    }
+
+    public func applyRemoteSnapshot(
+        _ snapshot: ClipboardSnapshot,
+        config: ClipboardSyncConfig,
+        deviceLabel: String
+    ) -> ClipboardPullOutcome {
         var applyText: String? = nil
 
         if let latest = snapshot.latest {

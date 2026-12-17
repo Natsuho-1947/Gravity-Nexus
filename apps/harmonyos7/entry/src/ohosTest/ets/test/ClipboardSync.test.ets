@@ -14,6 +14,8 @@ import {
   PersistedClipboardState
 } from '../../../main/ets/model/ClipboardSync';
 import { ClipboardEntry, ClipboardPushResult, ClipboardSnapshot } from '../../../main/ets/net/ClipboardClient';
+import { ClipboardSseEvent, ClipboardSseParser } from '../../../main/ets/net/ClipboardSseClient';
+import { util } from '@kit.ArkTS';
 import { Sha256Hook } from '../../../main/ets/util/Sha256';
 import { ThemeStore } from '../../../main/ets/model/ThemeStore';
 
@@ -28,9 +30,12 @@ function mockSha(bytes: Uint8Array): Promise<string> {
 class MockClipboardBridge implements ClipboardDeviceBridge {
   text: string = '';
   denySilentRead: boolean = false;
+  changeCount: number = 1;
+  readCalls: number = 0;
   writes: string[] = [];
 
   async readText(): Promise<string> {
+    this.readCalls += 1;
     if (this.denySilentRead) {
       throw new Error('READ_PASTEBOARD denied without PasteButton');
     }
@@ -39,7 +44,12 @@ class MockClipboardBridge implements ClipboardDeviceBridge {
 
   async writeText(next: string): Promise<void> {
     this.text = next;
+    this.changeCount += 1;
     this.writes.push(next);
+  }
+
+  getChangeCount(): number {
+    return this.changeCount;
   }
 }
 
@@ -252,6 +262,42 @@ export default function clipboardSyncTest() {
       const st2: PersistedClipboardState = await ClipboardSyncEngine.pullRemote(true);
       expect(st2.rev).assertEqual(1);
       expect(bridge.text).assertEqual('New');
+    });
+
+    it('parses chunked SSE clipboard events cleanly and skips redundant pasteboard IPC reads via changeCount', 0, async () => {
+      const parser = new ClipboardSseParser();
+      const encoder = new util.TextEncoder();
+      const p1: Uint8Array = encoder.encodeInto(': ping\r\nevent: clipboard\ndata: {"rev":7,"latest":{"id":"c-7","rev":7,"kind":"text","text":"实时');
+      const p2: Uint8Array = encoder.encodeInto('推送 🚀","sha256":"s7","sourceDevice":"Mac","sourcePlatform":"macos"},"history":[]}\r\n\r\n');
+
+      expect(parser.feedBytes(p1).length).assertEqual(0);
+      const events: ClipboardSseEvent[] = parser.feedBytes(p2);
+      expect(events.length).assertEqual(1);
+      expect(events[0].event).assertEqual('clipboard');
+      expect(events[0].snapshot.rev).assertEqual(7);
+      expect(events[0].snapshot.latest !== null).assertTrue();
+      expect(events[0].snapshot.latest!.text).assertEqual('实时推送 🚀');
+
+      // Apply SSE snapshot locally -> remote write bumps changeCount & records it so next tick won't re-read IPC
+      ThemeStore.setClipboardSyncEnabled(true);
+      ThemeStore.setClipboardAutoWrite(true);
+      const applied: PersistedClipboardState = await ClipboardSyncEngine.applyRemoteSnapshot(events[0].snapshot, true);
+      expect(applied.rev).assertEqual(7);
+      expect(bridge.text).assertEqual('实时推送 🚀');
+
+      const readsBeforeIdle: number = bridge.readCalls;
+      await ClipboardSyncEngine.trySilentPushLocal();
+      await ClipboardSyncEngine.trySilentPushLocal();
+      expect(bridge.readCalls).assertEqual(readsBeforeIdle);
+
+      // Only when local changeCount advances does trySilentPushLocal call readText()
+      bridge.text = 'Fold S copied locally';
+      bridge.changeCount += 1;
+      await ClipboardSyncEngine.trySilentPushLocal();
+      expect(bridge.readCalls).assertEqual(readsBeforeIdle + 1);
+      const stAfterPush: PersistedClipboardState = ClipboardSyncEngine.loadState();
+      expect(stAfterPush.latest !== null).assertTrue();
+      expect(stAfterPush.latest!.text).assertEqual('Fold S copied locally');
     });
   });
 }

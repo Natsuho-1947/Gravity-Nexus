@@ -23,6 +23,7 @@ import {
   ClipboardPushResult,
   ClipboardSnapshot
 } from '../net/ClipboardClient';
+import { ClipboardSseManager } from '../net/ClipboardSseClient';
 import { sha256Hex } from '../util/Sha256';
 
 const MAX_CLIPBOARD_BYTES = 48 * 1024;
@@ -30,6 +31,7 @@ const MAX_CLIPBOARD_BYTES = 48 * 1024;
 export interface ClipboardDeviceBridge {
   readText(): Promise<string>;
   writeText(text: string): Promise<void>;
+  getChangeCount?(): number;
 }
 
 export class ClipboardBridgeHook {
@@ -48,6 +50,15 @@ class RealClipboardDeviceBridge implements ClipboardDeviceBridge {
     const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
     const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
     await board.setData(data);
+  }
+
+  getChangeCount(): number {
+    try {
+      const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+      return board.getChangeCount();
+    } catch (e) {
+      return -1;
+    }
   }
 }
 
@@ -84,6 +95,19 @@ function encodeUtf8(text: string): Uint8Array {
 
 export class ClipboardSyncEngine {
   private static inFlight: boolean = false;
+  private static lastSeenChangeCount: number = -1;
+  private static localDirtyFromEvent: boolean = false;
+  private static pasteWatcherBound: boolean = false;
+  private static queuedStreamSnapshot: ClipboardSnapshot | null = null;
+  private static readonly onPasteUpdate = (): void => {
+    if (!ThemeStore.clipboardSyncEnabled()) {
+      return;
+    }
+    ClipboardSyncEngine.localDirtyFromEvent = true;
+    ClipboardSyncEngine.trySilentPushLocal().catch(() => {
+      // 无 READ_PASTEBOARD ACL 时忽略，不弹窗报错
+    });
+  };
 
   private static bridge(): ClipboardDeviceBridge {
     return ClipboardBridgeHook.impl !== null
@@ -128,7 +152,102 @@ export class ClipboardSyncEngine {
 
   static resetForTest(): void {
     ClipboardSyncEngine.inFlight = false;
+    ClipboardSyncEngine.lastSeenChangeCount = -1;
+    ClipboardSyncEngine.localDirtyFromEvent = false;
+    ClipboardSyncEngine.queuedStreamSnapshot = null;
+    ClipboardSseManager.stop();
     ReliableStore.setString(KEY_CLIPBOARD_STATE, '');
+  }
+
+  private static currentChangeCount(): number {
+    const b: ClipboardDeviceBridge = ClipboardSyncEngine.bridge();
+    if (b.getChangeCount === undefined) {
+      return -1;
+    }
+    try {
+      return b.getChangeCount();
+    } catch (e) {
+      return -1;
+    }
+  }
+
+  private static markCurrentChangeCountSeen(): void {
+    const c: number = ClipboardSyncEngine.currentChangeCount();
+    if (c >= 0) {
+      ClipboardSyncEngine.lastSeenChangeCount = c;
+    }
+    ClipboardSyncEngine.localDirtyFromEvent = false;
+  }
+
+  static startRealtimeSync(): void {
+    if (!ThemeStore.clipboardSyncEnabled()) {
+      ClipboardSyncEngine.stopRealtimeSync();
+      return;
+    }
+    if (!ClipboardSyncEngine.pasteWatcherBound) {
+      try {
+        const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+        board.on('update', ClipboardSyncEngine.onPasteUpdate);
+        ClipboardSyncEngine.pasteWatcherBound = true;
+      } catch (e) {
+        // 测试或受限环境下忽略
+      }
+    }
+    ClipboardSseManager.setListener((snap: ClipboardSnapshot) => {
+      ClipboardSyncEngine.handleStreamSnapshot(snap);
+    });
+    ClipboardSseManager.start();
+  }
+
+  static stopRealtimeSync(): void {
+    ClipboardSseManager.stop();
+    if (ClipboardSyncEngine.pasteWatcherBound) {
+      try {
+        const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+        board.off('update', ClipboardSyncEngine.onPasteUpdate);
+      } catch (e) {
+        // ignore
+      }
+      ClipboardSyncEngine.pasteWatcherBound = false;
+    }
+  }
+
+  static restartSseSync(): void {
+    if (!ThemeStore.clipboardSyncEnabled()) {
+      ClipboardSyncEngine.stopRealtimeSync();
+      return;
+    }
+    ClipboardSyncEngine.startRealtimeSync();
+    ClipboardSseManager.restart();
+  }
+
+  static onAppForeground(): void {
+    if (!ThemeStore.clipboardSyncEnabled()) {
+      return;
+    }
+    ClipboardSyncEngine.startRealtimeSync();
+    // 息屏或网络切换期间可能错过 SSE，回前台兜底对账一次
+    ClipboardSyncEngine.triggerBackground();
+  }
+
+  private static handleStreamSnapshot(snap: ClipboardSnapshot): void {
+    if (ClipboardSyncEngine.inFlight) {
+      ClipboardSyncEngine.queuedStreamSnapshot = snap;
+      return;
+    }
+    ClipboardSyncEngine.inFlight = true;
+    ClipboardSyncEngine.applyRemoteSnapshot(snap, true)
+      .catch(() => {
+        // SSE 写入异常保持静默，不阻断流
+      })
+      .finally(() => {
+        ClipboardSyncEngine.inFlight = false;
+        const queued: ClipboardSnapshot | null = ClipboardSyncEngine.queuedStreamSnapshot;
+        if (queued !== null) {
+          ClipboardSyncEngine.queuedStreamSnapshot = null;
+          ClipboardSyncEngine.handleStreamSnapshot(queued);
+        }
+      });
   }
 
   static async pushText(text: string, force: boolean): Promise<PersistedClipboardState> {
@@ -187,8 +306,15 @@ export class ClipboardSyncEngine {
   }
 
   static async pullRemote(applyToPasteboard: boolean): Promise<PersistedClipboardState> {
-    let state: PersistedClipboardState = ClipboardSyncEngine.loadState();
     const snap: ClipboardSnapshot = await ClipboardClient.fetch();
+    return await ClipboardSyncEngine.applyRemoteSnapshot(snap, applyToPasteboard);
+  }
+
+  static async applyRemoteSnapshot(
+    snap: ClipboardSnapshot,
+    applyToPasteboard: boolean
+  ): Promise<PersistedClipboardState> {
+    let state: PersistedClipboardState = ClipboardSyncEngine.loadState();
     const hadNewEntry: boolean = snap.latest !== null
       && (snap.rev !== state.rev || snap.latest.id !== state.lastAppliedId);
     state.rev = snap.rev;
@@ -208,6 +334,7 @@ export class ClipboardSyncEngine {
       state.lastAppliedId = remote.id;
       if (fromOtherDevice && unseenSha && ThemeStore.clipboardAutoWrite()) {
         await ClipboardSyncEngine.bridge().writeText(remote.text);
+        ClipboardSyncEngine.markCurrentChangeCountSeen();
         state.lastAppliedSha256 = remote.sha256;
         state.statusMsg = '已将来自 ' + remote.sourceDevice + ' 的内容写入本机剪贴板';
         ClipboardSyncEngine.saveState(state);
@@ -227,6 +354,7 @@ export class ClipboardSyncEngine {
   static async copyEntryToLocal(entry: ClipboardEntry): Promise<PersistedClipboardState> {
     let state: PersistedClipboardState = ClipboardSyncEngine.loadState();
     await ClipboardSyncEngine.bridge().writeText(entry.text);
+    ClipboardSyncEngine.markCurrentChangeCountSeen();
     state.lastAppliedSha256 = entry.sha256;
     state.lastPushedSha256 = entry.sha256;
     state.lastAppliedId = entry.id;
@@ -253,24 +381,38 @@ export class ClipboardSyncEngine {
     return state;
   }
 
+  static async trySilentPushLocal(): Promise<void> {
+    const curCount: number = ClipboardSyncEngine.currentChangeCount();
+    const countChanged: boolean = curCount < 0
+      ? true
+      : curCount !== ClipboardSyncEngine.lastSeenChangeCount;
+    if (!countChanged && !ClipboardSyncEngine.localDirtyFromEvent) {
+      // 系统剪贴板计数未变化，直接跳过 readText()，省电且不触发无意义 IPC / 权限异常
+      return;
+    }
+    if (curCount >= 0) {
+      ClipboardSyncEngine.lastSeenChangeCount = curCount;
+    }
+    ClipboardSyncEngine.localDirtyFromEvent = false;
+    try {
+      const text: string = await ClipboardSyncEngine.bridge().readText();
+      if (text !== '') {
+        await ClipboardSyncEngine.pushText(text, false);
+      }
+    } catch (e) {
+      // ACL 受限场景不报错阻断，保留下 Pull / SSE 通道正常运行
+    }
+  }
+
   static async syncForegroundRound(): Promise<PersistedClipboardState> {
     if (ClipboardSyncEngine.inFlight) {
       return ClipboardSyncEngine.loadState();
     }
     ClipboardSyncEngine.inFlight = true;
     try {
-      // 1) 静默尝试读取本机剪贴板；若系统限制 READ_PASTEBOARD，则静默忽略，等待用户点 PasteButton
-      try {
-        const text: string = await ClipboardSyncEngine.bridge().readText();
-        if (text !== '') {
-          await ClipboardSyncEngine.pushText(text, false);
-        }
-      } catch (e) {
-        // ACL 受限场景不报错阻断，保留下 Pull 通道正常运行
-      }
-
-      // 2) 拉取远端最新剪贴板并在允许时写入 Fold S 系统剪贴板
-      return await ClipboardSyncEngine.pullRemote(true);
+      await ClipboardSyncEngine.trySilentPushLocal();
+      const st: PersistedClipboardState = await ClipboardSyncEngine.pullRemote(true);
+      return st;
     } catch (err) {
       const state: PersistedClipboardState = ClipboardSyncEngine.loadState();
       state.statusIsError = true;
@@ -279,6 +421,11 @@ export class ClipboardSyncEngine {
       return state;
     } finally {
       ClipboardSyncEngine.inFlight = false;
+      const queued: ClipboardSnapshot | null = ClipboardSyncEngine.queuedStreamSnapshot;
+      if (queued !== null) {
+        ClipboardSyncEngine.queuedStreamSnapshot = null;
+        ClipboardSyncEngine.handleStreamSnapshot(queued);
+      }
     }
   }
 

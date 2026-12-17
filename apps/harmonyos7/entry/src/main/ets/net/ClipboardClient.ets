@@ -113,6 +113,11 @@ export class ClipboardClient {
     return ClipboardClient.normalizeSnapshot(raw);
   }
 
+  static parseSnapshotJson(jsonText: string): ClipboardSnapshot {
+    const raw: RawClipboardSnapshot = JSON.parse(jsonText) as RawClipboardSnapshot;
+    return ClipboardClient.normalizeSnapshot(raw);
+  }
+
   private static normalizeSnapshot(raw: RawClipboardSnapshot): ClipboardSnapshot {
     const hist: ClipboardEntry[] = [];
     if (raw.history instanceof Array) {

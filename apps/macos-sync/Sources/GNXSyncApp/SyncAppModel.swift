@@ -59,6 +59,8 @@ public final class SyncAppModel: ObservableObject {
     private let clipboardCoordinator = ClipboardSyncCoordinator()
     private var timer: Timer?
     private var clipboardTimer: Timer?
+    private var clipboardSSETask: Task<Void, Never>?
+    private var clipboardSSEConnected: Bool = false
     private var clipboardTickCounter: Int = 0
     private var isClipboardSyncing: Bool = false
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
@@ -110,6 +112,7 @@ public final class SyncAppModel: ObservableObject {
     deinit {
         timer?.invalidate()
         clipboardTimer?.invalidate()
+        clipboardSSETask?.cancel()
         dirWatcher?.cancel()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
@@ -262,6 +265,7 @@ public final class SyncAppModel: ObservableObject {
         }
         config = store.load().config
         restartBackgroundWatchers()
+        restartClipboardWatcher()
         statusIsError = false
         statusMessage = "连接与账号设置已保存"
         Task {
@@ -303,6 +307,7 @@ public final class SyncAppModel: ObservableObject {
             state.uploadSessions = []
         }
         config = store.load().config
+        restartClipboardWatcher()
         connectionStatus = ""
         statusIsError = false
         statusMessage = "已重置服务端凭证与断点会话缓存"
@@ -418,22 +423,37 @@ public final class SyncAppModel: ObservableObject {
                 deviceLabel: config.deviceLabel,
                 client: client
             )
-            applyClipboardSnapshot(
-                rev: outcome.snapshot.rev,
-                latest: outcome.snapshot.latest,
-                history: outcome.snapshot.history
-            )
-            if let text = outcome.textToApplyLocally {
-                writePasteboardText(text)
-                clipboardStatus = "已同步远端剪贴板（来自 \(outcome.snapshot.latest?.sourceDevice ?? "其他设备")）"
-            } else if clipboardIsError {
-                clipboardStatus = "已连接（v\(outcome.snapshot.rev)）"
-            }
-            clipboardIsError = false
+            applyClipboardOutcome(outcome)
         } catch {
             clipboardIsError = true
             clipboardStatus = "拉取剪贴板失败：\(error.localizedDescription)"
         }
+    }
+
+    private func applyClipboardOutcome(_ outcome: ClipboardPullOutcome) {
+        applyClipboardSnapshot(
+            rev: outcome.snapshot.rev,
+            latest: outcome.snapshot.latest,
+            history: outcome.snapshot.history
+        )
+        if let text = outcome.textToApplyLocally {
+            writePasteboardText(text)
+            clipboardStatus = "已同步远端剪贴板（来自 \(outcome.snapshot.latest?.sourceDevice ?? "其他设备")）"
+        } else if clipboardIsError || clipboardSSEConnected {
+            clipboardStatus = clipboardSSEConnected
+                ? "实时推送已连接（v\(outcome.snapshot.rev)）"
+                : "已连接（v\(outcome.snapshot.rev)）"
+        }
+        clipboardIsError = false
+    }
+
+    private func handleStreamClipboardSnapshot(_ snapshot: ClipboardSnapshot) async {
+        let outcome = await clipboardCoordinator.applyRemoteSnapshot(
+            snapshot,
+            config: extensions.clipboard,
+            deviceLabel: config.deviceLabel
+        )
+        applyClipboardOutcome(outcome)
     }
 
     private func applyClipboardSnapshot(rev: Int, latest: ClipboardEntry?, history: [ClipboardEntry]) {
@@ -474,6 +494,9 @@ public final class SyncAppModel: ObservableObject {
         clipboardTimer?.invalidate()
         clipboardTimer = nil
         clipboardTickCounter = 0
+        clipboardSSETask?.cancel()
+        clipboardSSETask = nil
+        clipboardSSEConnected = false
 
         guard extensions.clipboard.enabled else { return }
         lastPasteboardChangeCount = NSPasteboard.general.changeCount
@@ -485,6 +508,43 @@ public final class SyncAppModel: ObservableObject {
         }
         RunLoop.main.add(t, forMode: .common)
         clipboardTimer = t
+
+        startClipboardSSELoop()
+    }
+
+    private func startClipboardSSELoop() {
+        clipboardSSETask?.cancel()
+        clipboardSSEConnected = false
+        guard extensions.clipboard.enabled else { return }
+
+        clipboardSSETask = Task { [weak self] in
+            var backoffSec: UInt64 = 2
+            while !Task.isCancelled {
+                guard let self else { return }
+                let enabled = self.extensions.clipboard.enabled
+                let baseURL = self.config.serverURL
+                let token = self.config.serverToken
+                if !enabled || baseURL.isEmpty {
+                    return
+                }
+
+                do {
+                    let stream = StorageClient.streamClipboardEvents(baseURL: baseURL, token: token)
+                    for try await snapshot in stream {
+                        if Task.isCancelled { break }
+                        self.clipboardSSEConnected = true
+                        backoffSec = 2
+                        await self.handleStreamClipboardSnapshot(snapshot)
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+
+                self.clipboardSSEConnected = false
+                try? await Task.sleep(nanoseconds: backoffSec * 1_000_000_000)
+                backoffSec = min(30, backoffSec * 2)
+            }
+        }
     }
 
     private func pollClipboardTick() async {
@@ -521,7 +581,8 @@ public final class SyncAppModel: ObservableObject {
             return
         }
 
-        if clipboardTickCounter % 2 == 0 {
+        // SSE 实时通道在线时不进行周期性 GET /clipboard 空轮询；仅在 SSE 断线重连期间以 30s 兜底对账
+        if !clipboardSSEConnected && clipboardTickCounter % 25 == 0 {
             isClipboardSyncing = true
             let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
             await pullClipboardInternal(client: client)
@@ -654,6 +715,7 @@ public final class SyncAppModel: ObservableObject {
             if backendRunning {
                 publicActionStatus = "本机服务已启动（:\(networkConfig.lanPort)）"
                 if extensions.clipboard.enabled {
+                    restartClipboardWatcher()
                     await syncClipboardNow(pushCurrent: false)
                 }
             } else {
