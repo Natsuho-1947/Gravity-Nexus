@@ -2,8 +2,24 @@ import AppKit
 import GNXSyncCore
 import SwiftUI
 
+public final class GNXSyncAppDelegate: NSObject, NSApplicationDelegate {
+    public var reopenHandler: (() -> Void)?
+
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            reopenHandler?()
+        }
+        return true
+    }
+}
+
 @main
 public struct GNXSyncApp: App {
+    @NSApplicationDelegateAdaptor(GNXSyncAppDelegate.self) private var appDelegate
     @StateObject private var model = SyncAppModel()
     @Environment(\.openWindow) private var openWindow
 
@@ -12,10 +28,16 @@ public struct GNXSyncApp: App {
     }
 
     public var body: some Scene {
-        Window("Gravity Nexus Sync", id: "main") {
+        Window("引枢同步 · GNX Sync", id: "main") {
             MainSyncWindowView(model: model)
                 .frame(minWidth: 820, minHeight: 540)
                 .preferredColorScheme(model.theme.followSystem ? nil : (model.resolvedPalette.isDark ? .dark : .light))
+                .onAppear {
+                    appDelegate.reopenHandler = {
+                        NSApp.activate(ignoringOtherApps: true)
+                        openWindow(id: "main")
+                    }
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 960, height: 640)
@@ -25,6 +47,12 @@ public struct GNXSyncApp: App {
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
             })
+            .onAppear {
+                appDelegate.reopenHandler = {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openWindow(id: "main")
+                }
+            }
         }
         .menuBarExtraStyle(.window)
     }
@@ -223,6 +251,12 @@ public struct MenuBarQuickView: View {
                     openMainWindow()
                 }
                 .buttonStyle(.bordered)
+
+                Button("退出") {
+                    NSApplication.shared.terminate(nil)
+                }
+                .buttonStyle(.borderless)
+                .foregroundColor(.secondary)
             }
         }
         .padding(14)
