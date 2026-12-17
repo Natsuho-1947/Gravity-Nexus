@@ -326,10 +326,35 @@ export struct FilesPage {
     });
   }
 
+  private dismissMenus(): void {
+    this.activeMenuKey = '';
+    this.showBlankMenu = false;
+  }
+
+  private openItemMenu(item: WorkspaceItem): void {
+    this.showBlankMenu = false;
+    this.selectedKey = item.key;
+    this.detailItem = item;
+    this.activeMenuKey = item.key;
+  }
+
+  private openBlankContextMenu(): void {
+    this.activeMenuKey = '';
+    this.selectedKey = '';
+    this.detailItem = null;
+    this.showBlankMenu = true;
+  }
+
+  private clearWorkspaceSelection(): void {
+    this.selectedKey = '';
+    this.detailItem = null;
+    this.dismissMenus();
+  }
+
   private enterDir(relDir: string): void {
     this.currentDir = normalizeRelPath(relDir);
     this.selectedKey = '';
-    this.activeMenuKey = '';
+    this.dismissMenus();
     this.detailItem = null;
     this.lastTapKey = '';
     this.lastTapTime = 0;
@@ -337,6 +362,7 @@ export struct FilesPage {
   }
 
   private handleItemTap(item: WorkspaceItem): void {
+    this.dismissMenus();
     const now: number = Date.now();
     const isDoubleTap: boolean = this.lastTapKey === item.key && (now - this.lastTapTime) < 350;
     this.lastTapKey = item.key;
@@ -1490,15 +1516,11 @@ export struct FilesPage {
     .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
-        this.selectedKey = item.key;
-        this.detailItem = item;
-        this.activeMenuKey = item.key;
+        this.openItemMenu(item);
       }
     })
     .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-      this.selectedKey = item.key;
-      this.detailItem = item;
-      this.activeMenuKey = item.key;
+      this.openItemMenu(item);
     }))
     .bindContextMenu(this.activeMenuKey === item.key, this.workspaceItemMenu(item), {
       onDisappear: () => {
@@ -1527,15 +1549,11 @@ export struct FilesPage {
     .onClick(() => this.handleItemTap(item))
     .onMouse((ev: MouseEvent) => {
       if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
-        this.selectedKey = item.key;
-        this.detailItem = item;
-        this.activeMenuKey = item.key;
+        this.openItemMenu(item);
       }
     })
     .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-      this.selectedKey = item.key;
-      this.detailItem = item;
-      this.activeMenuKey = item.key;
+      this.openItemMenu(item);
     }))
     .bindContextMenu(this.activeMenuKey === item.key, this.workspaceItemMenu(item), {
       onDisappear: () => {
@@ -1924,11 +1942,11 @@ export struct FilesPage {
               .alignItems(HorizontalAlign.Center)
               .onMouse((ev: MouseEvent) => {
                 if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
-                  this.showBlankMenu = true;
+                  this.openBlankContextMenu();
                 }
               })
               .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-                this.showBlankMenu = true;
+                this.openBlankContextMenu();
               }))
               .bindContextMenu(this.showBlankMenu, this.blankWorkspaceMenu(), {
                 onDisappear: () => {
@@ -1940,8 +1958,7 @@ export struct FilesPage {
                 ForEach(this.workspaceItems, (item: WorkspaceItem) => {
                   this.workspaceIconTile(item)
                 }, (item: WorkspaceItem) => item.key + '-' + item.syncStatus + '-' + item.rev + '-' +
-                  item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key) +
-                  '-' + item.childCount + '-' + item.unsyncedCount + '-' + item.conflictCount)
+                  item.size + '-' + item.childCount + '-' + item.unsyncedCount + '-' + item.conflictCount)
               }
               .width('100%')
             } else {
@@ -1949,7 +1966,7 @@ export struct FilesPage {
                 ForEach(this.workspaceItems, (item: WorkspaceItem) => {
                   this.workspaceListRow(item)
                 }, (item: WorkspaceItem) => item.key + '-' + item.syncStatus + '-' + item.rev + '-' +
-                  item.size + '-' + (this.selectedKey === item.key) + '-' + (this.activeMenuKey === item.key))
+                  item.size)
               }
               .width('100%')
             }
@@ -1958,9 +1975,8 @@ export struct FilesPage {
           .constraintSize({ minHeight: '100%' })
           .padding(14)
           .onClick(() => {
-            // 点击空白区域取消选中并收起选中摘要（条目自身点击会被消费）
-            this.selectedKey = '';
-            this.detailItem = null;
+            // 点击空白区域时同步取消选中、详情与已打开的上下文菜单（条目点击由自身消费）
+            this.clearWorkspaceSelection();
           })
         }
         .layoutWeight(1)
@@ -2043,7 +2059,7 @@ export struct FilesPage {
                   .padding({ left: 4, right: 4, top: 2, bottom: 2 })
                   .onClick(() => {
                     if (this.detailItem !== null) {
-                      this.activeMenuKey = this.detailItem.key;
+                      this.openItemMenu(this.detailItem);
                     }
                   })
               }
@@ -2076,11 +2092,11 @@ export struct FilesPage {
         .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .onMouse((ev: MouseEvent) => {
           if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
-            this.showBlankMenu = true;
+            this.openBlankContextMenu();
           }
         })
         .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-          this.showBlankMenu = true;
+          this.openBlankContextMenu();
         }))
         .bindContextMenu(this.showBlankMenu, this.blankWorkspaceMenu(), {
           onDisappear: () => {
@@ -2103,5 +2119,6 @@ export struct FilesPage {
     .height('100%')
     .alignItems(HorizontalAlign.Center)
     .padding({ left: 20, right: 20, bottom: 20 })
+    .onClick(() => this.dismissMenus())
   }
 }
