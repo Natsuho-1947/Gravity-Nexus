@@ -138,6 +138,48 @@ public final class LocalBackendManager {
         FileManager.default.fileExists(atPath: launchAgentURL.path)
     }
 
+    public var isLaunchAgentLoaded: Bool {
+        runLaunchctl(args: ["print", "gui/\(getuid())/\(Self.launchAgentLabel)"]) == 0
+    }
+
+    public func startPreferred(networkStore: BackendNetworkConfigStore) throws {
+        let cfg = networkStore.load()
+        networkStore.save(cfg)
+        if isLaunchAgentInstalled {
+            if isLaunchAgentLoaded {
+                let code = runLaunchctl(args: ["kickstart", "-k", "gui/\(getuid())/\(Self.launchAgentLabel)"])
+                if code == 0 { return }
+            } else {
+                let code = runLaunchctl(args: ["bootstrap", "gui/\(getuid())", launchAgentURL.path])
+                if code == 0 { return }
+            }
+        }
+        try start(networkStore: networkStore)
+    }
+
+    public func restartPreferred(networkStore: BackendNetworkConfigStore) async throws {
+        let cfg = networkStore.load()
+        networkStore.save(cfg)
+        if isLaunchAgentLoaded {
+            _ = runLaunchctl(args: ["kickstart", "-k", "gui/\(getuid())/\(Self.launchAgentLabel)"])
+            return
+        }
+        if isLaunchAgentInstalled {
+            _ = runLaunchctl(args: ["bootstrap", "gui/\(getuid())", launchAgentURL.path])
+            return
+        }
+        stop()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        try start(networkStore: networkStore)
+    }
+
+    public func stopPreferred() {
+        stop()
+        if isLaunchAgentLoaded {
+            _ = runLaunchctl(args: ["bootout", "gui/\(getuid())/\(Self.launchAgentLabel)"])
+        }
+    }
+
     public func installLaunchAgent(networkStore: BackendNetworkConfigStore) throws {
         guard let nodePath = findNodeExecutable(),
               let serverScript = findBackendServerScript() else {
@@ -169,24 +211,30 @@ public final class LocalBackendManager {
 
         // 先停止 App 内部临时子进程，再交由 launchd 接管，避免 8765 端口冲突
         stop()
-        runLaunchctl(args: ["bootout", "gui/\(getuid())/\(Self.launchAgentLabel)"])
-        runLaunchctl(args: ["bootstrap", "gui/\(getuid())", launchAgentURL.path])
+        _ = runLaunchctl(args: ["bootout", "gui/\(getuid())/\(Self.launchAgentLabel)"])
+        _ = runLaunchctl(args: ["bootstrap", "gui/\(getuid())", launchAgentURL.path])
     }
 
     public func uninstallLaunchAgent() throws {
-        runLaunchctl(args: ["bootout", "gui/\(getuid())/\(Self.launchAgentLabel)"])
+        _ = runLaunchctl(args: ["bootout", "gui/\(getuid())/\(Self.launchAgentLabel)"])
         if FileManager.default.fileExists(atPath: launchAgentURL.path) {
             try FileManager.default.removeItem(at: launchAgentURL)
         }
     }
 
-    private func runLaunchctl(args: [String]) {
+    @discardableResult
+    private func runLaunchctl(args: [String]) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         p.arguments = args
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        try? p.run()
-        p.waitUntilExit()
+        do {
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus
+        } catch {
+            return -1
+        }
     }
 }

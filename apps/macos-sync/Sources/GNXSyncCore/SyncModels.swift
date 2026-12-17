@@ -287,6 +287,7 @@ public struct SyncFolderConfig: Codable, Equatable, Sendable {
     public var deviceLabel: String
     public var lastSyncAt: String
     public var lastError: String
+    public var autoStartBackend: Bool
 
     public init(
         enabled: Bool = true,
@@ -297,7 +298,8 @@ public struct SyncFolderConfig: Codable, Equatable, Sendable {
         accountName: String = "Natsuho",
         deviceLabel: String = Host.current().localizedName ?? "Mac",
         lastSyncAt: String = "",
-        lastError: String = ""
+        lastError: String = "",
+        autoStartBackend: Bool = false
     ) {
         self.enabled = enabled
         self.rootDir = rootDir
@@ -308,5 +310,35 @@ public struct SyncFolderConfig: Codable, Equatable, Sendable {
         self.deviceLabel = deviceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Mac" : deviceLabel
         self.lastSyncAt = lastSyncAt
         self.lastError = lastError
+        self.autoStartBackend = autoStartBackend
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case rootDir
+        case autoSyncIntervalSec
+        case serverURL
+        case serverToken
+        case accountName
+        case deviceLabel
+        case lastSyncAt
+        case lastError
+        case autoStartBackend
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true,
+            rootDir: try c.decodeIfPresent(String.self, forKey: .rootDir) ?? "",
+            autoSyncIntervalSec: try c.decodeIfPresent(Int.self, forKey: .autoSyncIntervalSec) ?? 30,
+            serverURL: try c.decodeIfPresent(String.self, forKey: .serverURL) ?? SyncFolderConfig.defaultServerURL,
+            serverToken: try c.decodeIfPresent(String.self, forKey: .serverToken) ?? SyncFolderConfig.defaultServerToken,
+            accountName: try c.decodeIfPresent(String.self, forKey: .accountName) ?? "Natsuho",
+            deviceLabel: try c.decodeIfPresent(String.self, forKey: .deviceLabel) ?? (Host.current().localizedName ?? "Mac"),
+            lastSyncAt: try c.decodeIfPresent(String.self, forKey: .lastSyncAt) ?? "",
+            lastError: try c.decodeIfPresent(String.self, forKey: .lastError) ?? "",
+            autoStartBackend: try c.decodeIfPresent(Bool.self, forKey: .autoStartBackend) ?? false
+        )
     }
 }

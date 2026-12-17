@@ -356,6 +356,52 @@ public struct MenuBarQuickView: View {
 
             Divider()
 
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.backendRunning ? Color.green : Color.secondary.opacity(0.6))
+                    .frame(width: 6, height: 6)
+                Text("server.js · \(model.backendStatusSummary)")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !model.backendRunning {
+                    Button("启动") {
+                        Task { await model.startLocalBackend() }
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .buttonStyle(GNXQuickPillButtonStyle(
+                        fillColor: accent,
+                        foregroundColor: Color(gnxHex: palette.onAccentHex),
+                        radius: 6,
+                        reduceMotion: model.theme.reduceMotion
+                    ))
+                } else if model.canStopOrRestartBackend {
+                    Button("重启") {
+                        Task { await model.restartLocalBackend() }
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .buttonStyle(GNXQuickPillButtonStyle(
+                        fillColor: Color.primary.opacity(palette.isDark ? 0.12 : 0.07),
+                        foregroundColor: .primary,
+                        radius: 6,
+                        reduceMotion: model.theme.reduceMotion
+                    ))
+                    Button("停止") {
+                        model.stopLocalBackend()
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .buttonStyle(GNXQuickPillButtonStyle(
+                        fillColor: Color.primary.opacity(palette.isDark ? 0.10 : 0.05),
+                        foregroundColor: .secondary,
+                        radius: 6,
+                        reduceMotion: model.theme.reduceMotion
+                    ))
+                }
+            }
+
+            Divider()
+
             HStack(spacing: 8) {
                 Button(model.isSyncing ? "同步中…" : "立即同步") {
                     Task { await model.syncNow() }

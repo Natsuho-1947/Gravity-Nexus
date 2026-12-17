@@ -40,6 +40,7 @@ public final class SyncAppModel: ObservableObject {
     @Published public var networkRuntime: NetworkRuntimeStatus?
     @Published public var backendRunning: Bool = false
     @Published public var backendManagedByApp: Bool = false
+    @Published public var backendLaunchdLoaded: Bool = false
     @Published public var launchAgentInstalled: Bool = false
     @Published public var publicActionStatus: String = ""
     @Published public var publicActionIsError: Bool = false
@@ -105,6 +106,9 @@ public final class SyncAppModel: ObservableObject {
         Task {
             await self.refreshLocalScan()
             await self.refreshBackendAndNetworkStatus()
+            if self.config.autoStartBackend && !self.backendRunning {
+                await self.startLocalBackend()
+            }
             self.restartBackgroundWatchers()
             self.restartClipboardWatcher()
             if self.config.enabled && !self.config.rootDir.isEmpty {
@@ -1043,28 +1047,56 @@ public final class SyncAppModel: ObservableObject {
 
     // MARK: - Built-in Lucky & Local Backend Hosting
 
+    public var backendStatusSummary: String {
+        if !backendRunning {
+            return "未启动"
+        }
+        if backendLaunchdLoaded {
+            return "运行中 · 后台常驻"
+        }
+        if backendManagedByApp {
+            return "运行中 · App 托管"
+        }
+        return "运行中 · 外部进程"
+    }
+
+    public var canStopOrRestartBackend: Bool {
+        backendManagedByApp || backendLaunchdLoaded
+    }
+
     public func refreshBackendAndNetworkStatus() async {
         let lanPort = networkConfig.lanPort
         let reachable = await backendManager.isLocalHealthReachable(port: lanPort)
         backendRunning = reachable
         backendManagedByApp = backendManager.isManagedByApp
         launchAgentInstalled = backendManager.isLaunchAgentInstalled
+        backendLaunchdLoaded = backendManager.isLaunchAgentLoaded
 
         guard reachable else {
             networkRuntime = nil
             return
         }
-        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
-        if let rt = try? await client.fetchNetworkStatus() {
+        let localClient = StorageClient(baseURL: "http://127.0.0.1:\(lanPort)", token: config.serverToken)
+        if let rt = try? await localClient.fetchNetworkStatus() {
             networkRuntime = rt
+        }
+    }
+
+    public func setAutoStartBackend(_ enabled: Bool) {
+        store.update { state in
+            state.config.autoStartBackend = enabled
+        }
+        config = store.load().config
+        if enabled && !backendRunning {
+            Task { await startLocalBackend() }
         }
     }
 
     public func startLocalBackend() async {
         publicActionIsError = false
-        publicActionStatus = "正在启动本机后端服务…"
+        publicActionStatus = "正在启动本机 server.js 服务…"
         do {
-            try backendManager.start(networkStore: networkStore)
+            try backendManager.startPreferred(networkStore: networkStore)
             try? await Task.sleep(nanoseconds: 450_000_000)
             await refreshBackendAndNetworkStatus()
             if backendRunning {
@@ -1085,11 +1117,37 @@ public final class SyncAppModel: ObservableObject {
         }
     }
 
-    public func stopLocalBackend() {
-        backendManager.stop()
-        backendManagedByApp = false
+    public func restartLocalBackend() async {
         publicActionIsError = false
-        publicActionStatus = "已停止由客户端托管的服务进程"
+        publicActionStatus = "正在重启本机 server.js 服务…"
+        do {
+            try await backendManager.restartPreferred(networkStore: networkStore)
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            await refreshBackendAndNetworkStatus()
+            if backendRunning {
+                publicActionStatus = "本机服务已重启（:\(networkConfig.lanPort)）"
+                if extensions.clipboard.enabled {
+                    restartClipboardWatcher()
+                    await syncClipboardNow(pushCurrent: false)
+                }
+            } else {
+                publicActionIsError = true
+                publicActionStatus = backendManager.lastLogLine.isEmpty
+                    ? "重启后未检测到端口监听，请检查日志"
+                    : backendManager.lastLogLine
+            }
+        } catch {
+            publicActionIsError = true
+            publicActionStatus = error.localizedDescription
+        }
+    }
+
+    public func stopLocalBackend() {
+        backendManager.stopPreferred()
+        backendManagedByApp = false
+        backendLaunchdLoaded = false
+        publicActionIsError = false
+        publicActionStatus = "已停止本机 server.js 服务"
         Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             await refreshBackendAndNetworkStatus()

@@ -579,6 +579,23 @@ struct GNXSyncCoreTests {
         customDark.wallpaperUri = "/tmp/night.jpg"
         customDark.wallpaperIsDark = true
         #expect(GNXTheme.resolvedSurfaceIsDark(palette: lightPalette, theme: customDark) == true)
+
+        let legacyCfgJSON = """
+        {
+          "enabled": true,
+          "rootDir": "/tmp/gnx",
+          "autoSyncIntervalSec": 15,
+          "serverURL": "http://127.0.0.1:8765",
+          "serverToken": "tok",
+          "accountName": "Natsuho",
+          "deviceLabel": "Mac",
+          "lastSyncAt": "",
+          "lastError": ""
+        }
+        """
+        let cfgDecoded = try JSONDecoder().decode(SyncFolderConfig.self, from: Data(legacyCfgJSON.utf8))
+        #expect(cfgDecoded.autoStartBackend == false)
+        #expect(cfgDecoded.autoSyncIntervalSec == 15)
     }
 
     @Test("WorkspaceBrowser hierarchy, empty folders, filters & breadcrumbs")

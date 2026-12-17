@@ -994,35 +994,61 @@ public struct DirectoryConnectionSectionView: View {
 
                 Divider()
 
-                HStack(spacing: 10) {
-                    if !model.backendRunning {
-                        Button("启动本机服务") {
-                            Task { await model.startLocalBackend() }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(model.backendRunning ? Color.green : Color.secondary.opacity(0.6))
+                                .frame(width: 7, height: 7)
+                            Text("server.js \(model.backendStatusSummary)")
+                                .font(.system(size: 11.5, weight: .medium))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                    } else if model.backendManagedByApp {
-                        Button("停止托管服务") {
-                            model.stopLocalBackend()
+
+                        if !model.backendRunning {
+                            Button("启动本机服务") {
+                                Task { await model.startLocalBackend() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accent)
+                            .controlSize(.small)
+                        } else {
+                            if model.canStopOrRestartBackend {
+                                Button("重启服务") {
+                                    Task { await model.restartLocalBackend() }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                Button("停止服务") {
+                                    model.stopLocalBackend()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
                         }
-                        .buttonStyle(.bordered)
+
+                        Spacer()
+
+                        if let lanFirst = model.networkRuntime?.lanUrls.first {
+                            Text("局域网：\(lanFirst)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
                     }
 
-                    Toggle("开机后台自启", isOn: Binding(
-                        get: { model.launchAgentInstalled },
-                        set: { val in Task { await model.setLaunchAgentEnabled(val) } }
-                    ))
+                    HStack(spacing: 18) {
+                        Toggle("打开 GNX Sync 时自动启动本机服务", isOn: Binding(
+                            get: { model.config.autoStartBackend },
+                            set: { model.setAutoStartBackend($0) }
+                        ))
+                        Toggle("开机后台自启（LaunchAgent）", isOn: Binding(
+                            get: { model.launchAgentInstalled },
+                            set: { val in Task { await model.setLaunchAgentEnabled(val) } }
+                        ))
+                    }
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .tint(accent)
-
-                    Spacer()
-
-                    if let lanFirst = model.networkRuntime?.lanUrls.first {
-                        Text("局域网：\(lanFirst)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.secondary)
-                    }
                 }
             }
 
