@@ -299,24 +299,32 @@ public struct MenuBarQuickView: View {
             .tint(accent)
 
             if model.extensions.clipboard.enabled {
-                HStack(spacing: 8) {
-                    Text(model.clipboardLatest?.text ?? "云端剪贴板暂无内容")
-                        .font(.system(size: 11))
-                        .foregroundColor(model.clipboardLatest == nil ? .secondary : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 4)
-                    Button("推本机") {
-                        Task { await model.pushCurrentPasteboardNow() }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    if let latest = model.clipboardLatest {
-                        Button("复制") {
-                            model.copyHistoryItemToPasteboard(latest)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(model.clipboardLatest?.text ?? "云端剪贴板暂无内容")
+                            .font(.system(size: 11))
+                            .foregroundColor(model.clipboardLatest == nil ? .secondary : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Button("推本机") {
+                            Task { await model.pushCurrentPasteboardNow() }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
+                        if let latest = model.clipboardLatest {
+                            Button("复制") {
+                                model.copyHistoryItemToPasteboard(latest)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                    if !model.clipboardStatus.isEmpty {
+                        Text(model.clipboardStatus)
+                            .font(.system(size: 10))
+                            .foregroundColor(model.clipboardIsError ? .red : .secondary)
+                            .lineLimit(2)
                     }
                 }
                 .padding(.horizontal, 8)

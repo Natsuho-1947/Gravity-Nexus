@@ -421,6 +421,7 @@ public final class SyncAppModel: ObservableObject {
         let pb = NSPasteboard.general
         let typeIds = pb.types?.map(\.rawValue) ?? []
         let text = pb.string(forType: .string)
+            ?? (pb.readObjects(forClasses: [NSString.self])?.first as? String)
         guard PasteboardFiltering.isSafeTextToSync(
             text: text,
             typeIdentifiers: typeIds,
@@ -446,15 +447,17 @@ public final class SyncAppModel: ObservableObject {
         guard extensions.clipboard.enabled else { return }
         lastPasteboardChangeCount = NSPasteboard.general.changeCount
 
-        clipboardTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.pollClipboardTick()
             }
         }
+        RunLoop.main.add(t, forMode: .common)
+        clipboardTimer = t
     }
 
     private func pollClipboardTick() async {
-        guard extensions.clipboard.enabled else { return }
+        guard extensions.clipboard.enabled, !isClipboardSyncing else { return }
         clipboardTickCounter += 1
 
         let pb = NSPasteboard.general
@@ -464,7 +467,7 @@ public final class SyncAppModel: ObservableObject {
             lastPasteboardChangeCount = currentCount
         }
 
-        if localChanged, let localText = readSafePasteboardText(), !isClipboardSyncing {
+        if localChanged, let localText = readSafePasteboardText() {
             isClipboardSyncing = true
             let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
             do {
@@ -487,7 +490,7 @@ public final class SyncAppModel: ObservableObject {
             return
         }
 
-        if clipboardTickCounter % 2 == 0, !isClipboardSyncing {
+        if clipboardTickCounter % 2 == 0 {
             isClipboardSyncing = true
             let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
             await pullClipboardInternal(client: client)
