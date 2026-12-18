@@ -43,6 +43,7 @@ import {
   KEY_GLASS_STYLE,
   KEY_LAST_DARK_THEME,
   KEY_LAST_LIGHT_THEME,
+  KEY_NOTES_SYNC_ENABLED,
   KEY_NOTIFY_ENABLED,
   KEY_NOTIFY_LEAD_MINUTES,
   KEY_NOTIFY_PROPOSALS,
@@ -79,6 +80,8 @@ import { ClipboardNotifier } from '../model/ClipboardNotifier';
 import { BackgroundKeepAlive, KEY_KEEPALIVE_STATUS } from '../model/BackgroundKeepAlive';
 import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
+import { NoteSyncEngine } from '../model/NoteStore';
+import { KEY_NOTES_SSE_CONNECTED } from '../net/NoteSseClient';
 
 @Component
 struct SettingsSidebarItem {
@@ -166,6 +169,8 @@ export struct SettingsPage {
   @StorageLink(KEY_CLIPBOARD_RETENTION_MINUTES) private clipRetentionRaw: string = DEFAULT_CLIPBOARD_RETENTION_MINUTES;
   @StorageLink(KEY_CLIPBOARD_STATE) private clipStateJson: string = DEFAULT_CLIPBOARD_STATE;
   @StorageLink(KEY_CLIPBOARD_SSE_CONNECTED) private clipSseConnected: boolean = false;
+  @StorageLink(KEY_NOTES_SYNC_ENABLED) private notesSyncRaw: string = '1';
+  @StorageLink(KEY_NOTES_SSE_CONNECTED) private notesSseConnected: boolean = false;
   @StorageLink(KEY_KEEPALIVE_STATUS) private clipKeepAliveStatus: string = '';
   @StorageLink(KEY_CLIPBOARD_READ_PERMISSION) private clipReadPerm: string = 'unknown';
 
@@ -426,6 +431,7 @@ export struct SettingsPage {
     this.draftUrl = this.serverUrl;
     this.draftToken = this.serverToken;
     ClipboardSyncEngine.restartSseSync();
+    NoteSyncEngine.restartSseSync();
     this.statusMsg = '服务端连接配置已保存';
   }
 
@@ -434,6 +440,7 @@ export struct SettingsPage {
     this.draftUrl = DEFAULT_SERVER_URL;
     this.draftToken = DEFAULT_SERVER_TOKEN;
     ClipboardSyncEngine.restartSseSync();
+    NoteSyncEngine.restartSseSync();
     this.statusMsg = '已恢复默认本地服务配置';
   }
 
@@ -1521,6 +1528,74 @@ export struct SettingsPage {
             }
             .width('100%')
           }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+
+      GlassCard() {
+        Column({ space: 12 }) {
+          Row() {
+            Text('跨端笔记同步（GNX ↔ Mac）')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .layoutWeight(1)
+
+            Text(this.notesSyncRaw === '0'
+              ? '已关闭'
+              : (this.notesSseConnected ? '实时推送中' : '自动同步'))
+              .fontSize(11)
+              .fontColor(this.notesSyncRaw !== '0' ? this.palette().accent : ThemeStore.textTertiary(this.textLight))
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(10)
+              .backgroundColor(this.palette().navActiveBg)
+          }
+          .width('100%')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('启用跨端笔记自动同步')
+                .fontSize(13)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('支持 GNX 笔记实时同步到 Mac `.md` / Apple 备忘录；受鸿蒙沙箱限制不支持静默读写华为系统备忘录')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.notesSyncRaw !== '0' })
+              .selectedColor(this.palette().accent)
+              .onChange((isOn: boolean) => {
+                ThemeStore.setNotesSyncEnabled(isOn);
+                if (isOn) {
+                  NoteSyncEngine.onAppForeground();
+                } else {
+                  NoteSyncEngine.stopRealtimeSync();
+                }
+              })
+          }
+          .width('100%')
+
+          Row() {
+            Text('在「笔记」页管理瀑布流便签卡片并一键导出到系统备忘录')
+              .fontSize(12)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .layoutWeight(1)
+            MacFloat({ radius: 9 }) {
+              Text('前往笔记 ›')
+                .fontSize(12)
+                .fontColor(this.palette().accent)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(9)
+                .backgroundColor(this.palette().navActiveBg)
+                .onClick(() => {
+                  this.onOpenTab(4);
+                })
+            }
+          }
+          .width('100%')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)

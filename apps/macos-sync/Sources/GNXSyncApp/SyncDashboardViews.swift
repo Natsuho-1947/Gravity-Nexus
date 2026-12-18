@@ -1590,6 +1590,9 @@ public struct DirectoryConnectionSectionView: View {
 
 public struct ExtensionsSyncSectionView: View {
     @ObservedObject public var model: SyncAppModel
+    @State private var showQuickNoteComposer = false
+    @State private var quickNoteTitle = ""
+    @State private var quickNoteContent = ""
 
     public var body: some View {
         let palette = model.resolvedPalette
@@ -1740,14 +1743,21 @@ public struct ExtensionsSyncSectionView: View {
 
             GNXGlassCard(palette: palette, theme: model.theme) {
                 HStack {
-                    Label("同步笔记（三端互通）", systemImage: "note.text")
+                    Label("同步笔记（GNX ↔ Mac）", systemImage: "note.text")
                         .font(.system(size: 14, weight: .semibold))
                     Spacer()
-                    Text("下一阶段接入（Slice 3）")
-                        .font(.system(size: 11))
-                        .foregroundColor(accent)
+                    Text(
+                        !model.extensions.notes.enabled
+                            ? "已关闭"
+                            : (model.notesSSEConnected ? "实时已连 · \(model.notesList.count) 条" : "自动同步 · \(model.notesList.count) 条")
+                    )
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color(gnxHex: palette.navActiveBgHex), in: Capsule())
+                    .foregroundColor(model.extensions.notes.enabled ? accent : .secondary)
                 }
-                Text("打通 GNX 应用内 NotesPage、同步目录 `.md` 文件与 Mac 备忘录之间的增量同步与双向冲突保留。")
+                Text("双向同步 GNX 应用内笔记与 Mac 本地 `.md` 文件夹（支持 Obsidian/外部编辑）；可选同步系统 Apple 备忘录「GNX」文件夹。受鸿蒙沙箱限制不支持后台静默读写华为备忘录，Fold S 侧使用 GNX 笔记页。")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
 
@@ -1758,17 +1768,17 @@ public struct ExtensionsSyncSectionView: View {
                     ))
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Toggle("同步 GNX 工作区笔记", isOn: Binding(
-                            get: { model.extensions.notes.syncGnxNotes },
-                            set: { v in model.updateExtensions { $0.notes.syncGnxNotes = v } }
-                        ))
-                        Toggle("同步鸿蒙笔记", isOn: Binding(
+                        Toggle("同步 GNX 鸿蒙端与工作区笔记（NotesPage）", isOn: Binding(
                             get: { model.extensions.notes.syncHarmonyNotes },
-                            set: { v in model.updateExtensions { $0.notes.syncHarmonyNotes = v } }
+                            set: { v in model.updateExtensions { $0.notes.syncHarmonyNotes = v; $0.notes.syncGnxNotes = v } }
                         ))
-                        Toggle("同步 Mac 笔记（Apple Notes / Markdown）", isOn: Binding(
+                        Toggle("同步 Mac 本地 Markdown 目录（.md）", isOn: Binding(
                             get: { model.extensions.notes.syncMacNotes },
                             set: { v in model.updateExtensions { $0.notes.syncMacNotes = v } }
+                        ))
+                        Toggle("同步系统备忘录（Apple Notes · GNX 文件夹）", isOn: Binding(
+                            get: { model.extensions.notes.syncAppleNotes },
+                            set: { v in model.updateExtensions { $0.notes.syncAppleNotes = v } }
                         ))
                     }
                     .padding(.leading, 12)
@@ -1781,6 +1791,142 @@ public struct ExtensionsSyncSectionView: View {
                         reduceMotion: model.theme.reduceMotion
                     )
                 )
+
+                if model.extensions.notes.syncMacNotes {
+                    HStack(spacing: 8) {
+                        Text("笔记目录：\(model.extensions.notes.effectiveNotesDirectoryPath())")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 6)
+                        Button("选择目录") {
+                            model.pickNotesDirectory()
+                        }
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion,
+                                compact: true
+                            )
+                        )
+                        Button("在访达中打开") {
+                            model.openNotesDirectoryInFinder()
+                        }
+                        .buttonStyle(
+                            GNXQuickPillButtonStyle.secondary(
+                                palette: palette,
+                                reduceMotion: model.theme.reduceMotion,
+                                compact: true
+                            )
+                        )
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button(model.isNotesSyncing ? "同步中…" : "立即同步笔记") {
+                        Task { await model.syncNotesNow() }
+                    }
+                    .disabled(!model.extensions.notes.enabled || model.isNotesSyncing)
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.primary(
+                            accent: accent,
+                            onAccent: Color(gnxHex: palette.onAccentHex),
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
+
+                    Button(showQuickNoteComposer ? "收起新建" : "新建笔记") {
+                        showQuickNoteComposer.toggle()
+                    }
+                    .buttonStyle(
+                        GNXQuickPillButtonStyle.secondary(
+                            palette: palette,
+                            reduceMotion: model.theme.reduceMotion
+                        )
+                    )
+
+                    Spacer()
+                }
+
+                if showQuickNoteComposer {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("输入笔记标题...", text: $quickNoteTitle)
+                            .textFieldStyle(.roundedBorder)
+                        TextEditor(text: $quickNoteContent)
+                            .font(.system(size: 12))
+                            .frame(height: 86)
+                            .padding(4)
+                            .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                        HStack {
+                            Spacer()
+                            Button("保存并同步") {
+                                let t = quickNoteTitle
+                                let c = quickNoteContent
+                                quickNoteTitle = ""
+                                quickNoteContent = ""
+                                showQuickNoteComposer = false
+                                Task { await model.createQuickNoteFromMac(title: t, content: c) }
+                            }
+                            .buttonStyle(
+                                GNXQuickPillButtonStyle.primary(
+                                    accent: accent,
+                                    onAccent: Color(gnxHex: palette.onAccentHex),
+                                    reduceMotion: model.theme.reduceMotion,
+                                    compact: true
+                                )
+                            )
+                        }
+                    }
+                    .padding(10)
+                    .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                if !model.notesStatus.isEmpty {
+                    Text(model.notesStatus)
+                        .font(.system(size: 11))
+                        .foregroundColor(model.notesIsError ? .red : .secondary)
+                }
+
+                if !model.notesList.isEmpty {
+                    Divider()
+                    Text("最近多端笔记（点击复制 Markdown）")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.secondary)
+
+                    VStack(spacing: 6) {
+                        ForEach(model.notesList.prefix(6)) { note in
+                            let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(note.title)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .lineLimit(1)
+                                        Text(note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（空白笔记）" : note.content)
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 6)
+                                    Button("复制") {
+                                        model.copyNoteToPasteboard(note)
+                                    }
+                                    .buttonStyle(
+                                        GNXQuickPillButtonStyle.secondary(
+                                            palette: palette,
+                                            reduceMotion: model.theme.reduceMotion,
+                                            compact: true
+                                        )
+                                    )
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color(gnxHex: palette.navActiveBgHex).opacity(0.55), in: rowShape)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

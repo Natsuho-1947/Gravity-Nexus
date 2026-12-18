@@ -42,6 +42,8 @@ export const KEY_CLIPBOARD_AUTO_WRITE = 'gnx_clipboard_auto_write';
 export const KEY_CLIPBOARD_NOTIFY_ENABLED = 'gnx_clipboard_notify_enabled';
 export const KEY_CLIPBOARD_RETENTION_MINUTES = 'gnx_clipboard_retention_minutes';
 export const KEY_CLIPBOARD_STATE = 'gnx_clipboard_state';
+export const KEY_NOTES_SYNC_ENABLED = 'gnx_notes_sync_enabled';
+export const KEY_NOTES_STATE = 'gnx_notes_state';
 
 export const KEY_NOTIFY_ENABLED = 'gnx_notify_enabled';
 export const KEY_NOTIFY_PROPOSALS = 'gnx_notify_proposals';
@@ -77,6 +79,8 @@ export const DEFAULT_CLIPBOARD_AUTO_WRITE = '1';
 export const DEFAULT_CLIPBOARD_NOTIFY_ENABLED = '1';
 export const DEFAULT_CLIPBOARD_RETENTION_MINUTES = '60';
 export const DEFAULT_CLIPBOARD_STATE = '';
+export const DEFAULT_NOTES_SYNC_ENABLED = '1';
+export const DEFAULT_NOTES_STATE = '';
 
 export const DEFAULT_NOTIFY_ENABLED = '1';
 export const DEFAULT_NOTIFY_PROPOSALS = '1';
@@ -398,6 +402,8 @@ export class ThemeStore {
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_NOTIFY_ENABLED, DEFAULT_CLIPBOARD_NOTIFY_ENABLED);
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_RETENTION_MINUTES, DEFAULT_CLIPBOARD_RETENTION_MINUTES);
     AppStorage.setOrCreate<string>(KEY_CLIPBOARD_STATE, DEFAULT_CLIPBOARD_STATE);
+    AppStorage.setOrCreate<string>(KEY_NOTES_SYNC_ENABLED, DEFAULT_NOTES_SYNC_ENABLED);
+    AppStorage.setOrCreate<string>(KEY_NOTES_STATE, DEFAULT_NOTES_STATE);
     AppStorage.setOrCreate<string>(KEY_NOTIFY_ENABLED, DEFAULT_NOTIFY_ENABLED);
     AppStorage.setOrCreate<string>(KEY_NOTIFY_PROPOSALS, DEFAULT_NOTIFY_PROPOSALS);
     AppStorage.setOrCreate<string>(KEY_NOTIFY_LEAD_MINUTES, DEFAULT_NOTIFY_LEAD_MINUTES);
@@ -741,6 +747,14 @@ export class ThemeStore {
 
   static setClipboardSyncEnabled(enabled: boolean): void {
     ReliableStore.setString(KEY_CLIPBOARD_SYNC_ENABLED, enabled ? '1' : '0');
+  }
+
+  static notesSyncEnabled(): boolean {
+    return AppStorage.get<string>(KEY_NOTES_SYNC_ENABLED) !== '0';
+  }
+
+  static setNotesSyncEnabled(enabled: boolean): void {
+    ReliableStore.setString(KEY_NOTES_SYNC_ENABLED, enabled ? '1' : '0');
   }
 
   static clipboardAutoWrite(): boolean {

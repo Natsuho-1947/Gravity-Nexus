@@ -21,6 +21,7 @@ import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/Uni
 import { SyncCoordinator } from '../model/SyncCoordinator';
 import { SyncSchema } from '../model/SyncSchema';
 import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { NoteSyncEngine } from '../model/NoteStore';
 import { ClipboardNotifier, ClipboardToastPayload, KEY_CLIPBOARD_TOAST_JSON } from '../model/ClipboardNotifier';
 import { ClipboardSseManager } from '../net/ClipboardSseClient';
 import { FolderSyncEngine } from '../model/FolderSync';
@@ -388,7 +389,10 @@ struct Index {
         out.push(new SearchResult(c.name, '联系人', 6, c.id));
       }
     }
-    return out.slice(0, 6);
+    for (const n of NoteSyncEngine.listVisibleNotes('', q)) {
+      out.push(new SearchResult(n.title === '' ? '无标题笔记' : n.title, '笔记', 4, n.id));
+    }
+    return out.slice(0, 8);
   }
 
   private toggleSidebar(expand: boolean): void {
@@ -530,6 +534,8 @@ struct Index {
   private openResult(r: SearchResult): void {
     if (r.kind === '联系人') {
       AppStorage.setOrCreate<string>('gnx_pending_contact', r.contactId);
+    } else if (r.kind === '笔记') {
+      AppStorage.setOrCreate<string>('gnx_pending_note_id', r.contactId);
     }
     this.currentTab = r.tab;
     this.searchQuery = '';
@@ -601,7 +607,8 @@ struct Index {
                 MacFloat({ radius: 8 }) {
                   Row({ space: 8 }) {
                     SymbolGlyph(r.kind === '联系人' ? $r('sys.symbol.person')
-                      : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2')))
+                      : (r.kind === '笔记' ? $r('sys.symbol.square_and_pencil')
+                        : (r.kind === '日程' ? $r('sys.symbol.clock') : $r('sys.symbol.rectangle_grid_1x2'))))
                       .fontSize(13)
                       .fontColor([ThemeStore.textSecondary(this.textLight)])
                     Text(r.label)
@@ -907,6 +914,12 @@ struct Index {
           }
           .layoutWeight(1)
           .height('100%')
+        } else if (this.currentTab === 4) {
+          Column() {
+            NotesPage()
+          }
+          .layoutWeight(1)
+          .height('100%')
         } else if (this.currentTab === 15) {
           Column() {
             SettingsPage({
@@ -936,8 +949,6 @@ struct Index {
                 // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
                 // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
                 SchedulePage()
-              } else if (this.currentTab === 4) {
-                NotesPage()
               } else if (this.currentTab === 5) {
                 ScheduledTasksPage()
               } else if (this.currentTab === 6) {

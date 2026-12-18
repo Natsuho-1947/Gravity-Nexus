@@ -23,6 +23,7 @@ const { FileStore } = require('./storage/store');
 const { handleStorageRoutes } = require('./storage/routes');
 const { ClipboardStore } = require('./clipboard/store');
 const { handleClipboardRoutes, closeAllClipboardStreams } = require('./clipboard/routes');
+const { handleNotesRoutes, closeAllNoteStreams } = require('./notes/routes');
 const { NetworkConfigStore } = require('./lucky/config');
 const { DdnsScheduler } = require('./lucky/ddns');
 const { resolveActiveCertFiles, issueCertificateDns01, needsAutoRenew } = require('./lucky/acme');
@@ -746,6 +747,7 @@ function stopHttpsServer() {
     const closing = httpsServer;
     httpsServer = null;
     closeAllClipboardStreams();
+    closeAllNoteStreams();
     closing.close(() => resolve());
   });
 }
@@ -823,6 +825,15 @@ function requestHandler(req, res) {
 
   if (handleClipboardRoutes(req, res, url, {
     store: workspace.clipboardStore,
+    workspaceId: workspace.workspaceId,
+    send: send,
+    sendError: sendError,
+  })) {
+    return;
+  }
+
+  if (handleNotesRoutes(req, res, url, {
+    store: workspace.noteStore,
     workspaceId: workspace.workspaceId,
     send: send,
     sendError: sendError,
@@ -941,6 +952,7 @@ function gracefulShutdown() {
   ddnsScheduler.stop();
   clearInterval(certRenewTimer);
   closeAllClipboardStreams();
+  closeAllNoteStreams();
   stopHttpsServer().finally(() => {
     server.close(() => process.exit(0));
   });
