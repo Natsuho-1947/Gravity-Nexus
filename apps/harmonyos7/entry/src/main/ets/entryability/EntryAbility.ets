@@ -12,6 +12,7 @@ import { CalendarSyncNotify } from '../model/CalendarSyncNotify';
 import { RealCalendarBridge } from '../model/SystemCalendar';
 import { FolderSyncEngine } from '../model/FolderSync';
 import { ClipboardSyncEngine } from '../model/ClipboardSync';
+import { NoteSyncEngine } from '../model/NoteStore';
 import { ClipboardNotifier } from '../model/ClipboardNotifier';
 import { StatusBarController } from '../model/StatusBarController';
 import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
@@ -57,6 +58,7 @@ export default class EntryAbility extends UIAbility {
     ClipboardNotifier.setContext(this.context);
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.onAppForeground();
+    NoteSyncEngine.onAppForeground();
     StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     try {
       const sysDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
@@ -78,6 +80,7 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     ClipboardSyncEngine.stopRealtimeSync();
+    NoteSyncEngine.stopRealtimeSync();
     StatusBarController.unregister(this.context);
     ClipboardNotifier.setContext(undefined);
     BackgroundKeepAlive.stop(this.context).catch(() => {});
@@ -149,6 +152,7 @@ export default class EntryAbility extends UIAbility {
     ClipboardNotifier.setContext(this.context);
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.onAppForeground();
+    NoteSyncEngine.onAppForeground();
     StatusBarController.register(this.context, ClipboardSyncEngine.loadState().latest).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }

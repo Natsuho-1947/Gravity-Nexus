@@ -304,7 +304,7 @@ public struct MenuBarQuickView: View {
                     get: { model.extensions.clipboard.enabled },
                     set: { v in model.updateExtensions { $0.clipboard.enabled = v } }
                 ))
-                Toggle("笔记同步（Slice 3）", isOn: Binding(
+                Toggle("笔记同步（\(model.notesList.count) 条）", isOn: Binding(
                     get: { model.extensions.notes.enabled },
                     set: { v in model.updateExtensions { $0.notes.enabled = v } }
                 ))

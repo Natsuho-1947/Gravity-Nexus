@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { FileStore } = require('../storage/store');
 const { ClipboardStore } = require('../clipboard/store');
+const { NoteStore } = require('../notes/store');
 const { EntitlementError, normalizeWorkspaceId } = require('./entitlements');
 
 function writeJsonAtomic(filePath, data) {
@@ -126,12 +127,14 @@ class WorkspaceRegistry {
         uploadMaxBytes: this.uploadMaxBytes,
       });
       const clipboardStore = new ClipboardStore({ dataDir: metaDir });
+      const noteStore = new NoteStore({ dataDir: metaDir });
       const devices = new DeviceRegistry(path.join(metaDir, 'devices.json'));
       rec = {
         workspaceId: wid,
         metaDir,
         fileStore,
         clipboardStore,
+        noteStore,
         devices,
       };
       this.workspaces.set(wid, rec);

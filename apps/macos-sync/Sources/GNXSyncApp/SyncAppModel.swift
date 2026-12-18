@@ -64,12 +64,20 @@ public final class SyncAppModel: ObservableObject {
     @Published public var clipboardRev: Int = 0
     @Published public var clipboardStatus: String = ""
     @Published public var clipboardIsError: Bool = false
+    @Published public var notesList: [GnxNoteRecord] = []
+    @Published public var notesStatus: String = ""
+    @Published public var notesIsError: Bool = false
+    @Published public var isNotesSyncing: Bool = false
+    @Published public var notesSSEConnected: Bool = false
 
     private let clipboardCoordinator = ClipboardSyncCoordinator()
+    private let notesCoordinator = NotesSyncCoordinator()
     private var timer: Timer?
     private var clipboardTimer: Timer?
     private var clipboardSSETask: Task<Void, Never>?
     private var clipboardSSEConnected: Bool = false
+    private var notesTimer: Timer?
+    private var notesSSETask: Task<Void, Never>?
     private var clipboardTickCounter: Int = 0
     private var isClipboardSyncing: Bool = false
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
@@ -143,11 +151,15 @@ public final class SyncAppModel: ObservableObject {
             }
             self.restartBackgroundWatchers()
             self.restartClipboardWatcher()
+            self.restartNotesWatcher()
             if self.config.enabled && !self.config.rootDir.isEmpty {
                 await self.syncNow()
             }
             if self.extensions.clipboard.enabled {
                 await self.syncClipboardNow(pushCurrent: false)
+            }
+            if self.extensions.notes.enabled {
+                await self.syncNotesNow()
             }
             if self.networkConfig.publicAccess.enabled && self.networkConfig.publicAccess.ddns.enabled {
                 self.scheduleAutoDdnsRefresh(delayNs: 1_500_000_000)
@@ -159,6 +171,8 @@ public final class SyncAppModel: ObservableObject {
         timer?.invalidate()
         clipboardTimer?.invalidate()
         clipboardSSETask?.cancel()
+        notesTimer?.invalidate()
+        notesSSETask?.cancel()
         networkDdnsDebounceTask?.cancel()
         pathMonitor?.cancel()
         dirWatcher?.cancel()
@@ -573,12 +587,16 @@ public final class SyncAppModel: ObservableObject {
         config = store.load().config
         restartBackgroundWatchers()
         restartClipboardWatcher()
+        restartNotesWatcher()
         statusIsError = false
         statusMessage = "连接与账号设置已保存"
         Task {
             await clipboardCoordinator.resetTracking()
             if extensions.clipboard.enabled {
                 await syncClipboardNow(pushCurrent: false)
+            }
+            if extensions.notes.enabled {
+                await syncNotesNow()
             }
         }
     }
@@ -615,6 +633,7 @@ public final class SyncAppModel: ObservableObject {
         }
         config = store.load().config
         restartClipboardWatcher()
+        restartNotesWatcher()
         connectionStatus = ""
         statusIsError = false
         statusMessage = "已重置服务端凭证与断点会话缓存"
@@ -624,6 +643,7 @@ public final class SyncAppModel: ObservableObject {
 
     public func updateExtensions(_ mutate: (inout SyncExtensionsConfig) -> Void) {
         let wasClipboardEnabled = extensions.clipboard.enabled
+        let prevNotes = extensions.notes
         store.update { state in
             mutate(&state.extensions)
         }
@@ -638,6 +658,21 @@ public final class SyncAppModel: ObservableObject {
             } else {
                 clipboardStatus = "剪贴板同步已关闭"
                 clipboardIsError = false
+            }
+        }
+        if extensions.notes != prevNotes {
+            let needRestart = (extensions.notes.enabled != prevNotes.enabled)
+            if needRestart {
+                restartNotesWatcher()
+            }
+            if extensions.notes.enabled {
+                Task {
+                    await self.syncNotesNow()
+                }
+            } else {
+                notesSSEConnected = false
+                notesStatus = "笔记同步已关闭"
+                notesIsError = false
             }
         }
     }
@@ -895,6 +930,159 @@ public final class SyncAppModel: ObservableObject {
             await pullClipboardInternal(client: client)
             isClipboardSyncing = false
         }
+    }
+
+    // MARK: - Notes Sync (GNX ↔ Local Markdown ↔ Optional Apple Notes)
+
+    public func restartNotesWatcher() {
+        notesTimer?.invalidate()
+        notesTimer = nil
+        notesSSETask?.cancel()
+        notesSSETask = nil
+        notesSSEConnected = false
+
+        guard extensions.notes.enabled else { return }
+
+        let t = Timer(timeInterval: 18.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                await self?.syncNotesNow()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        notesTimer = t
+
+        startNotesSSELoop()
+    }
+
+    private func startNotesSSELoop() {
+        notesSSETask?.cancel()
+        notesSSEConnected = false
+        guard extensions.notes.enabled else { return }
+
+        notesSSETask = Task { [weak self] in
+            var backoffSec: UInt64 = 2
+            while !Task.isCancelled {
+                guard let self else { return }
+                let enabled = self.extensions.notes.enabled
+                let baseURL = self.config.serverURL
+                let token = self.config.serverToken
+                if !enabled || baseURL.isEmpty {
+                    return
+                }
+                do {
+                    let stream = StorageClient.streamNoteEvents(baseURL: baseURL, token: token)
+                    for try await event in stream {
+                        if Task.isCancelled { break }
+                        self.notesSSEConnected = true
+                        backoffSec = 2
+                        await self.handleNoteStreamEvent(event)
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+                self.notesSSEConnected = false
+                try? await Task.sleep(nanoseconds: backoffSec * 1_000_000_000)
+                backoffSec = min(30, backoffSec * 2)
+            }
+        }
+    }
+
+    private func handleNoteStreamEvent(_ event: NoteStreamEvent) async {
+        switch event {
+        case .snapshot(let payload):
+            self.notesList = payload.notes.filter { !$0.deleted }
+        case .upsert(_, let note):
+            if let idx = notesList.firstIndex(where: { $0.id == note.id }) {
+                notesList[idx] = note
+            } else {
+                notesList.insert(note, at: 0)
+            }
+        case .delete(_, let note):
+            notesList.removeAll { $0.id == note.id }
+        }
+        if extensions.notes.enabled && (extensions.notes.syncMacNotes || extensions.notes.syncAppleNotes) {
+            await syncNotesNow()
+        }
+    }
+
+    public func syncNotesNow() async {
+        guard extensions.notes.enabled, !isNotesSyncing else { return }
+        isNotesSyncing = true
+        defer { isNotesSyncing = false }
+
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+        do {
+            let summary = try await notesCoordinator.syncAll(
+                config: extensions.notes,
+                deviceLabel: config.deviceLabel,
+                client: client
+            )
+            notesList = summary.notes
+            if !summary.warning.isEmpty {
+                notesIsError = true
+                notesStatus = summary.warning
+            } else {
+                notesIsError = false
+                var parts: [String] = ["已同步 \(summary.notes.count) 条笔记"]
+                if summary.uploaded > 0 { parts.append("上传 \(summary.uploaded)") }
+                if summary.downloaded > 0 { parts.append("拉取 \(summary.downloaded)") }
+                if summary.conflictsPreserved > 0 { parts.append("保留冲突 \(summary.conflictsPreserved)") }
+                if summary.appleSynced > 0 { parts.append("Apple 备忘录 \(summary.appleSynced)") }
+                notesStatus = parts.joined(separator: " · ")
+            }
+        } catch {
+            notesIsError = true
+            notesStatus = "笔记同步失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func pickNotesDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "设为笔记目录"
+        panel.message = "请选择 Mac 本地存储 Markdown 笔记（.md）的文件夹"
+        if panel.runModal() == .OK, let url = panel.url {
+            updateExtensions { $0.notes.notesDirectoryPath = url.path }
+        }
+    }
+
+    public func openNotesDirectoryInFinder() {
+        let dirPath = extensions.notes.effectiveNotesDirectoryPath()
+        let url = URL(fileURLWithPath: dirPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    public func createQuickNoteFromMac(title: String, content: String) async {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBody = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty || !cleanBody.isEmpty else { return }
+
+        let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
+        do {
+            _ = try await client.upsertNote(
+                title: cleanTitle.isEmpty ? "Mac 快速笔记" : cleanTitle,
+                kind: "markdown",
+                content: content,
+                sourceApp: "mac_md",
+                sourceDevice: config.deviceLabel
+            )
+            notesIsError = false
+            await syncNotesNow()
+        } catch {
+            notesIsError = true
+            notesStatus = "新建笔记失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func copyNoteToPasteboard(_ note: GnxNoteRecord) {
+        let text = NotesFormatHelpers.formatMarkdownFile(title: note.title, content: note.content)
+        writePasteboardText(text)
+        notesIsError = false
+        notesStatus = "已复制「\(note.title)」到剪贴板"
     }
 
     // MARK: - Theme

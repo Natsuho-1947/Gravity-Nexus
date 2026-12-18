@@ -29,6 +29,8 @@ private final class InMemoryStorageServer: StorageTransport, @unchecked Sendable
     var nextIdCounter = 1
     var clipboardRev = 0
     var clipboardHistory: [ClipboardEntry] = []
+    var notesRev = 0
+    var notesById: [String: GnxNoteRecord] = [:]
 
     func seedFile(id: String, name: String, text: String, rev: Int = 1) {
         lock.lock()
@@ -241,6 +243,99 @@ private final class InMemoryStorageServer: StorageTransport, @unchecked Sendable
             clipboardHistory = []
             let snap = ClipboardSnapshot(rev: clipboardRev, latest: nil, history: [])
             return StorageResponse(status: 200, body: try JSONEncoder().encode(snap))
+        }
+
+        if path.hasPrefix("/notes") {
+            if method == "GET" {
+                let list = NotesListPayload(
+                    registryRev: notesRev,
+                    notes: Array(notesById.values).sorted { $0.rev > $1.rev }
+                )
+                return StorageResponse(status: 200, body: try JSONEncoder().encode(list))
+            }
+            if path == "/notes" && method == "POST" {
+                let json = try JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any] ?? [:]
+                let rawId = json["id"] as? String ?? ""
+                let title = (json["title"] as? String ?? "").isEmpty ? "无标题笔记" : (json["title"] as? String ?? "")
+                let content = json["content"] as? String ?? ""
+                let kind = json["kind"] as? String ?? "markdown"
+                let baseRev = (json["baseRev"] as? NSNumber)?.intValue
+                let externalId = json["externalId"] as? String ?? ""
+                let sourceApp = json["sourceApp"] as? String ?? "gnx"
+
+                if !rawId.isEmpty, let existing = notesById[rawId] {
+                    if let baseRev, existing.rev != baseRev {
+                        let errBody: [String: Any] = [
+                            "error": [
+                                "code": "REV_CONFLICT",
+                                "message": "conflict",
+                                "currentRecord": try JSONSerialization.jsonObject(with: try JSONEncoder().encode(existing))
+                            ]
+                        ]
+                        return StorageResponse(status: 409, body: try JSONSerialization.data(withJSONObject: errBody))
+                    }
+                    notesRev += 1
+                    let upd = GnxNoteRecord(
+                        id: rawId,
+                        title: title,
+                        kind: kind,
+                        content: content,
+                        pinned: existing.pinned,
+                        sourceApp: sourceApp,
+                        externalId: externalId.isEmpty ? existing.externalId : externalId,
+                        rev: notesRev,
+                        deleted: false,
+                        createdAt: existing.createdAt,
+                        updatedAt: "2026-12-18T12:00:00.000Z",
+                        sha256: PathSafety.sha256Hex(data: Data((title + content).utf8))
+                    )
+                    notesById[rawId] = upd
+                    let resp = NoteMutationResponse(ok: true, created: false, deduplicated: false, registryRev: notesRev, note: upd)
+                    return StorageResponse(status: 200, body: try JSONEncoder().encode(resp))
+                } else {
+                    notesRev += 1
+                    let nid = rawId.isEmpty ? "note_\(notesRev)" : rawId
+                    let created = GnxNoteRecord(
+                        id: nid,
+                        title: title,
+                        kind: kind,
+                        content: content,
+                        sourceApp: sourceApp,
+                        externalId: externalId,
+                        rev: notesRev,
+                        deleted: false,
+                        createdAt: "2026-12-18T12:00:00.000Z",
+                        updatedAt: "2026-12-18T12:00:00.000Z",
+                        sha256: PathSafety.sha256Hex(data: Data((title + content).utf8))
+                    )
+                    notesById[nid] = created
+                    let resp = NoteMutationResponse(ok: true, created: true, deduplicated: false, registryRev: notesRev, note: created)
+                    return StorageResponse(status: 201, body: try JSONEncoder().encode(resp))
+                }
+            }
+            if path.hasPrefix("/notes/") && method == "DELETE" {
+                let rawTail = String(path.dropFirst("/notes/".count))
+                let noteId = rawTail.components(separatedBy: "?").first ?? ""
+                if let existing = notesById[noteId] {
+                    notesRev += 1
+                    let tomb = GnxNoteRecord(
+                        id: existing.id,
+                        title: existing.title,
+                        kind: existing.kind,
+                        content: "",
+                        sourceApp: existing.sourceApp,
+                        externalId: existing.externalId,
+                        rev: notesRev,
+                        deleted: true,
+                        createdAt: existing.createdAt,
+                        updatedAt: "2026-12-18T12:01:00.000Z"
+                    )
+                    notesById[noteId] = tomb
+                    let resp = NoteMutationResponse(ok: true, created: false, deduplicated: false, registryRev: notesRev, note: tomb)
+                    return StorageResponse(status: 200, body: try JSONEncoder().encode(resp))
+                }
+                return StorageResponse(status: 404)
+            }
         }
 
         return StorageResponse(status: 404)
@@ -707,5 +802,136 @@ struct GNXSyncCoreTests {
         let crumbs = WorkspaceBrowser.breadcrumbs(for: "docs/nested")
         #expect(crumbs.map(\.label) == ["文件库", "docs", "nested"])
         #expect(crumbs.map(\.relPath) == ["", "docs", "docs/nested"])
+    }
+
+    @Test("NotesSyncConfig backward decoding, Markdown & Apple Notes HTML helpers, SSE decode & 4-way notes sync")
+    func notesSyncEndToEnd() async throws {
+        // Legacy NotesSyncConfig JSON without syncAppleNotes / notesDirectoryPath
+        let legacyJson = Data("{\"enabled\":true,\"syncGnxNotes\":true,\"syncHarmonyNotes\":true,\"syncMacNotes\":true,\"conflictStrategy\":\"preserve_both\"}".utf8)
+        let decodedCfg = try JSONDecoder().decode(NotesSyncConfig.self, from: legacyJson)
+        #expect(decodedCfg.enabled == true)
+        #expect(decodedCfg.syncAppleNotes == false)
+        #expect(decodedCfg.notesDirectoryPath == "")
+
+        // Format helpers
+        #expect(NotesFormatHelpers.sanitizedMarkdownFilename(title: "工作/周报:第1期") == "工作_周报_第1期.md")
+        let md = NotesFormatHelpers.formatMarkdownFile(title: "AI 备忘", content: "接入 OpenClaw\n支持 M-Pencil")
+        let parsedMd = NotesFormatHelpers.parseTitleAndBodyFromMarkdown(md, fallbackFilename: "fallback.md")
+        #expect(parsedMd.title == "AI 备忘")
+        #expect(parsedMd.content == "接入 OpenClaw\n支持 M-Pencil")
+
+        let html = NotesFormatHelpers.markdownToAppleNotesHtml(title: "Apple 标题", content: "Line <1> & Line 2")
+        #expect(html.contains("&lt;1&gt; &amp; Line 2"))
+        let fromApple = NotesFormatHelpers.appleNotesHtmlToMarkdown(
+            html: html,
+            plaintext: "Apple 标题\n\n第一行正文\n第二行正文",
+            fallbackName: "Apple 标题"
+        )
+        #expect(fromApple.title == "Apple 标题")
+        #expect(fromApple.content == "第一行正文\n第二行正文")
+
+        // SSE decode
+        let frame = SSEFrame(
+            event: "note.upsert",
+            data: "{\"registryRev\":9,\"note\":{\"id\":\"n1\",\"title\":\"SSE 笔记\",\"kind\":\"markdown\",\"content\":\"hi\",\"rev\":9,\"deleted\":false}}"
+        )
+        let ev = StorageClient.decodeNoteStreamFrame(frame)
+        if case .upsert(let rev, let note)? = ev {
+            #expect(rev == 9)
+            #expect(note.title == "SSE 笔记")
+        } else {
+            Issue.record("Expected .upsert NoteStreamEvent")
+        }
+
+        // 4-way Markdown folder sync + conflict preservation + mock Apple Notes bridge
+        let notesDir = try makeTempDir()
+        let stateDir = try makeTempDir()
+        defer {
+            try? FileManager.default.removeItem(at: notesDir)
+            try? FileManager.default.removeItem(at: stateDir)
+        }
+
+        let server = InMemoryStorageServer()
+        let client = StorageClient(transport: server)
+
+        actor MockAppleGateway: AppleNotesGateway {
+            var appleNotes: [AppleNoteEntry] = [
+                AppleNoteEntry(id: "ap-1", name: "Apple 收件箱", plaintext: "Apple 收件箱\n\n来自系统备忘录", body: "")
+            ]
+            private func htmlToPlain(_ html: String) -> String {
+                html.replacingOccurrences(of: "<div><br></div>", with: "\n")
+                    .replacingOccurrences(of: "</div><div>", with: "\n")
+                    .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "&lt;", with: "<")
+                    .replacingOccurrences(of: "&gt;", with: ">")
+                    .replacingOccurrences(of: "&amp;", with: "&")
+            }
+            func listGnxFolderNotes() async throws -> [AppleNoteEntry] { appleNotes }
+            func createNoteInGnxFolder(htmlBody: String) async throws -> AppleNoteEntry {
+                let plain = htmlToPlain(htmlBody)
+                let first = plain.components(separatedBy: "\n").first ?? "Note"
+                let entry = AppleNoteEntry(id: "ap-\(appleNotes.count + 1)", name: first, plaintext: plain, body: htmlBody)
+                appleNotes.append(entry)
+                return entry
+            }
+            func updateNote(appleNoteId: String, htmlBody: String) async throws -> AppleNoteEntry? {
+                if let idx = appleNotes.firstIndex(where: { $0.id == appleNoteId }) {
+                    let existing = appleNotes[idx]
+                    let plain = htmlToPlain(htmlBody)
+                    let upd = AppleNoteEntry(id: existing.id, name: existing.name, plaintext: plain, body: htmlBody)
+                    appleNotes[idx] = upd
+                    return upd
+                }
+                return nil
+            }
+        }
+
+        let appleMock = MockAppleGateway()
+        let coordinator = NotesSyncCoordinator(
+            indexFileURL: stateDir.appendingPathComponent("notes_index.json"),
+            appleGateway: appleMock
+        )
+
+        // Create local Mac note + remote Fold S note
+        let localURL = notesDir.appendingPathComponent("Mac 本地草稿.md")
+        try Data("# Mac 本地草稿\n\nMac 写的计划\n".utf8).write(to: localURL)
+        _ = try await client.upsertNote(title: "Fold S 笔记", content: "手机端记下的灵感", sourceApp: "gnx", sourceDevice: "Fold S")
+
+        let cfg = NotesSyncConfig(
+            enabled: true,
+            syncGnxNotes: true,
+            syncHarmonyNotes: true,
+            syncMacNotes: true,
+            syncAppleNotes: true,
+            notesDirectoryPath: notesDir.path
+        )
+        let s1 = try await coordinator.syncAll(config: cfg, deviceLabel: "Mac mini", client: client)
+        #expect(s1.uploaded >= 1)
+        #expect(s1.downloaded >= 1)
+        #expect(s1.appleSynced >= 1)
+        #expect(FileManager.default.fileExists(atPath: notesDir.appendingPathComponent("Fold S 笔记.md").path))
+
+        // Diverge both Mac local file and remote note -> conflict copy must be preserved
+        try Data("# Fold S 笔记\n\nMac 本地改版\n".utf8).write(to: notesDir.appendingPathComponent("Fold S 笔记.md"))
+        let foldRemote = s1.notes.first { $0.title == "Fold S 笔记" }!
+        _ = try await client.upsertNote(
+            id: foldRemote.id,
+            title: foldRemote.title,
+            content: "Fold S 端也同时改了",
+            baseRev: foldRemote.rev,
+            sourceApp: "gnx",
+            sourceDevice: "Fold S"
+        )
+        let s2 = try await coordinator.syncAll(config: cfg, deviceLabel: "Mac mini", client: client)
+        #expect(s2.conflictsPreserved == 1)
+        let filesInDir = try FileManager.default.contentsOfDirectory(atPath: notesDir.path)
+        #expect(filesInDir.contains(where: { $0.contains("Fold S 笔记 (conflict ") }))
+
+        // Delete remote note -> clean local unchanged file should be removed
+        let s2Remote = s2.notes.first { $0.title == "Fold S 笔记" }!
+        _ = try await client.deleteNote(id: s2Remote.id, baseRev: s2Remote.rev)
+        let s3 = try await coordinator.syncAll(config: cfg, deviceLabel: "Mac mini", client: client)
+        #expect(s3.deletedLocal >= 1)
+        #expect(!FileManager.default.fileExists(atPath: notesDir.appendingPathComponent("Fold S 笔记.md").path))
     }
 }

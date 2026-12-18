@@ -25,7 +25,7 @@ if [ -f "$BACKEND_SRC/server.js" ]; then
   rm -rf "$BACKEND_DST"
   mkdir -p "$BACKEND_DST"
   cp "$BACKEND_SRC/server.js" "$BACKEND_DST/"
-  for sub in storage clipboard lucky platform agent; do
+  for sub in storage clipboard lucky platform agent notes; do
     if [ -d "$BACKEND_SRC/$sub" ]; then
       cp -R "$BACKEND_SRC/$sub" "$BACKEND_DST/"
     fi
