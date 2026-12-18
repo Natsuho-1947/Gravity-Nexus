@@ -1,11 +1,10 @@
 /**
- * Commercialization & Out-of-Box Agent Hub regression suite (isolated instance):
+ * Cloud Subscription & OpenClaw Agent Foundation regression suite (isolated instance):
  * - HMAC-SHA256 signed workspace tokens & expiration/tamper checks
+ * - Cloud plans (free / pro / team): cloudRelay flag, storage quota, version limits, device cap
  * - Multi-tenant workspace isolation (files, clipboard, SSE streams, tasks, devices)
- * - Storage quota (402 QUOTA_EXCEEDED) & device cap (403 DEVICE_LIMIT_REACHED)
  * - Host-only route guard (403 HOST_ADMIN_ONLY) on /workspace/network* & /agent/config
- * - Agent modes: mock, free deepseek_byok (zero GNX quota), free openclaw (zero GNX quota),
- *   and subscription gnx_agent (402 SUBSCRIPTION_REQUIRED on Free, metered 402 AGENT_QUOTA_EXCEEDED on Pro)
+ * - Agent Hub: mock fallback + free OpenClaw gateway (503 when unconfigured, 501 HARNESS_NOT_READY for deferred gnx_agent)
  */
 'use strict';
 
@@ -23,7 +22,7 @@ const {
   issueSignedEntitlementToken,
   verifySignedEntitlementToken,
 } = require('../platform/entitlements');
-const { resolveChatEndpoint, buildConversationMessages } = require('../agent/providers');
+const { resolveOpenClawEndpoint, buildConversationMessages } = require('../agent/providers');
 
 const SERVER_JS = path.join(__dirname, '..', 'server.js');
 const TEST_PORT = 18769;
@@ -32,9 +31,9 @@ const HOST_TOKEN = 'gnx-dev-token';
 const LICENSE_SECRET = 'gnx-test-license-secret-012345';
 
 let child = null;
-let mockLlmServer = null;
-let mockLlmPort = 0;
-const capturedLlmRequests = [];
+let mockOpenClawServer = null;
+let mockOpenClawPort = 0;
+const capturedGatewayRequests = [];
 
 let aliceToken = '';
 let bobToken = '';
@@ -150,9 +149,9 @@ async function waitForServer(tries = 60) {
   throw new Error('subscription test server failed to start');
 }
 
-function startMockLlmServer() {
+function startMockOpenClawServer() {
   return new Promise((resolve, reject) => {
-    mockLlmServer = http.createServer((req, res) => {
+    mockOpenClawServer = http.createServer((req, res) => {
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
@@ -161,7 +160,7 @@ function startMockLlmServer() {
         try {
           parsed = raw ? JSON.parse(raw) : null;
         } catch (e) { /* ignore */ }
-        capturedLlmRequests.push({
+        capturedGatewayRequests.push({
           url: req.url,
           headers: req.headers,
           body: parsed,
@@ -172,31 +171,9 @@ function startMockLlmServer() {
           'Cache-Control': 'no-cache',
         });
 
-        if (req.url === '/v1/chat/completions') {
-          res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Hello ' } }] }) + '\n\n');
-          res.write('data: ' + JSON.stringify({
-            choices: [{ delta: { content: 'DeepSeek!' } }],
-            usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
-          }) + '\n\n');
-          res.write('data: [DONE]\n\n');
-          res.end();
-          return;
-        }
-
         if (req.url === '/openclaw/v1/chat/completions') {
           res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'OpenClaw ' } }] }) + '\n\n');
           res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Online!' } }] }) + '\n\n');
-          res.write('data: [DONE]\n\n');
-          res.end();
-          return;
-        }
-
-        if (req.url === '/hosted/v1/chat/completions') {
-          res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: 'GNX ' } }] }) + '\n\n');
-          res.write('data: ' + JSON.stringify({
-            choices: [{ delta: { content: 'Ready!' } }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-          }) + '\n\n');
           res.write('data: [DONE]\n\n');
           res.end();
           return;
@@ -206,16 +183,16 @@ function startMockLlmServer() {
         res.end();
       });
     });
-    mockLlmServer.on('error', reject);
-    mockLlmServer.listen(0, '127.0.0.1', () => {
-      mockLlmPort = mockLlmServer.address().port;
+    mockOpenClawServer.on('error', reject);
+    mockOpenClawServer.listen(0, '127.0.0.1', () => {
+      mockOpenClawPort = mockOpenClawServer.address().port;
       resolve();
     });
   });
 }
 
 before(async () => {
-  await startMockLlmServer();
+  await startMockOpenClawServer();
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
   fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
 
@@ -227,7 +204,6 @@ before(async () => {
   bobToken = issueSignedEntitlementToken({
     workspaceId: 'ws_bob',
     plan: 'pro',
-    overrides: { monthlyAgentTokens: 15 },
   }, LICENSE_SECRET);
   expiredToken = issueSignedEntitlementToken({
     workspaceId: 'ws_expired',
@@ -242,9 +218,6 @@ before(async () => {
       GNX_DEPLOYMENT_MODE: 'cloud',
       GNX_PLAN: 'free',
       GNX_LICENSE_SECRET: LICENSE_SECRET,
-      GNX_DEEPSEEK_API_KEY: 'sk-hosted-test-key',
-      GNX_DEEPSEEK_BASE_URL: 'http://127.0.0.1:' + mockLlmPort + '/hosted/v1',
-      GNX_DEEPSEEK_MODEL: 'deepseek-chat',
     }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -259,19 +232,23 @@ after(async () => {
     await new Promise((r) => setTimeout(r, 200));
     child = null;
   }
-  if (mockLlmServer !== null) {
-    await new Promise((r) => mockLlmServer.close(() => r()));
-    mockLlmServer = null;
+  if (mockOpenClawServer !== null) {
+    await new Promise((r) => mockOpenClawServer.close(() => r()));
+    mockOpenClawServer = null;
   }
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
 });
 
-test('entitlements unit: token signing, verification, tamper & expiration handling', () => {
+test('entitlements unit: token signing, verification, cloud plan structure & OpenClaw URL helper', () => {
   assert.ok(PLAN_DEFS.self_hosted && PLAN_DEFS.free && PLAN_DEFS.pro && PLAN_DEFS.team);
-  const ents = buildEntitlements('free', { maxDevices: 5, hostedAgent: true });
+  assert.equal(PLAN_DEFS.free.cloudRelay, false);
+  assert.equal(PLAN_DEFS.pro.cloudRelay, true);
+  assert.equal(PLAN_DEFS.pro.hostedAgent, false, 'GNX Harness remains disabled until implemented');
+
+  const ents = buildEntitlements('free', { maxDevices: 5, cloudRelay: true });
   assert.equal(ents.plan, 'free');
   assert.equal(ents.maxDevices, 5);
-  assert.equal(ents.hostedAgent, true);
+  assert.equal(ents.cloudRelay, true);
 
   assert.throws(() => issueSignedEntitlementToken({ workspaceId: 'ws_1' }, 'too-short'));
 
@@ -291,14 +268,14 @@ test('entitlements unit: token signing, verification, tamper & expiration handli
   }, LICENSE_SECRET);
   assert.deepEqual(verifySignedEntitlementToken(expTok, LICENSE_SECRET, 2000), { expired: true });
 
-  assert.equal(resolveChatEndpoint('https://api.deepseek.com'), 'https://api.deepseek.com/chat/completions');
-  assert.equal(resolveChatEndpoint('http://127.0.0.1:8000/v1/'), 'http://127.0.0.1:8000/v1/chat/completions');
-  const msgs = buildConversationMessages({ messages: [{ role: 'user', content: 'hi', status: 'done' }] }, 'next', 'sys');
-  assert.equal(msgs[0].role, 'system');
-  assert.equal(msgs[msgs.length - 1].content, 'next');
+  assert.equal(resolveOpenClawEndpoint('http://127.0.0.1:18789'), 'http://127.0.0.1:18789/v1/chat/completions');
+  assert.equal(resolveOpenClawEndpoint('http://127.0.0.1:18789/v1/'), 'http://127.0.0.1:18789/v1/chat/completions');
+  const msgs = buildConversationMessages({ messages: [{ role: 'user', content: 'hi', status: 'done' }] }, 'next');
+  assert.equal(msgs.length, 2);
+  assert.equal(msgs[1].content, 'next');
 });
 
-test('auth & entitlements: reports workspace plan, rejects expired/tampered licenses, guards host routes', async () => {
+test('auth & entitlements: reports cloud plan, rejects expired/tampered licenses, guards host routes', async () => {
   const expRes = await request('GET', '/workspace/status', { token: expiredToken });
   assert.equal(expRes.status, 401);
   assert.equal(expRes.json.error.code, 'LICENSE_EXPIRED');
@@ -312,6 +289,7 @@ test('auth & entitlements: reports workspace plan, rejects expired/tampered lice
   assert.equal(aliceStatus.json.workspaceId, 'ws_alice');
   assert.equal(aliceStatus.json.deploymentMode, 'cloud');
   assert.equal(aliceStatus.json.plan, 'free');
+  assert.equal(aliceStatus.json.entitlements.cloudRelay, false);
   assert.equal(aliceStatus.json.entitlements.storageQuotaBytes, 100);
   assert.equal(aliceStatus.json.usage.storageUsedBytes, 0);
 
@@ -320,8 +298,9 @@ test('auth & entitlements: reports workspace plan, rejects expired/tampered lice
   assert.equal(bobEnts.json.workspaceId, 'ws_bob');
   assert.equal(bobEnts.json.plan, 'pro');
   assert.equal(bobEnts.json.source, 'signed_license');
-  assert.equal(bobEnts.json.entitlements.hostedAgent, true);
-  assert.equal(bobEnts.json.entitlements.monthlyAgentTokens, 15);
+  assert.equal(bobEnts.json.entitlements.cloudRelay, true);
+  assert.equal(bobEnts.json.entitlements.hostedAgent, false);
+  assert.equal(bobEnts.json.entitlements.openClaw, true);
 
   const forbiddenCfg = await request('GET', '/agent/config', { token: aliceToken });
   assert.equal(forbiddenCfg.status, 403);
@@ -368,7 +347,7 @@ test('devices: tracks active devices and enforces maxDevices cap per workspace',
   assert.equal(ents.status, 200);
   assert.equal(ents.json.devices.length, 2);
 
-  // Bob's pro plan has maxDevices=0 (unlimited).
+  // Bob's cloud pro plan has maxDevices=0 (unlimited).
   for (const id of ['bob-1', 'bob-2', 'bob-3', 'bob-4']) {
     const r = await request('GET', '/workspace/status', {
       token: bobToken,
@@ -456,52 +435,36 @@ test('isolation & storage quota: separates tenants across files, clipboard SSE &
   assert.equal(bobTasks.json.tasks.some((t) => t.id === 't-alice-only'), false);
 });
 
-test('agents: host configures BYOK + OpenClaw with secret redaction, free users run both at zero GNX quota, Pro meters gnx_agent', async () => {
-  const cfgRes = await request('POST', '/agent/config', {
-    token: HOST_TOKEN,
-    body: {
-      byok: {
-        baseUrl: 'http://127.0.0.1:' + mockLlmPort + '/v1',
-        model: 'deepseek-chat',
-        apiKey: 'sk-byok-test-secret',
-      },
-      openclaw: {
-        gatewayUrl: 'http://127.0.0.1:' + mockLlmPort + '/openclaw',
-        gatewayToken: 'oc-test-secret',
-        agentId: 'main',
-      },
-    },
+test('agents: only OpenClaw + mock registered; unconfigured returns 503, gnx_agent returns 501 HARNESS_NOT_READY, OpenClaw streams free', async () => {
+  // Before host configures OpenClaw, /agent/providers shows openclaw unconfigured & harnessReady=false.
+  const preProv = await request('GET', '/agent/providers', { token: aliceToken });
+  assert.equal(preProv.status, 200);
+  assert.equal(preProv.json.harnessReady, false);
+  const preById = Object.fromEntries(preProv.json.providers.map((p) => [p.id, p]));
+  assert.deepEqual(Object.keys(preById).sort(), ['mock', 'openclaw']);
+  assert.equal(preById.openclaw.configured, false);
+
+  // Attempting to message unconfigured OpenClaw returns 503 AGENT_NOT_CONFIGURED.
+  const unconfSess = await request('POST', '/agent/sessions', {
+    token: aliceToken,
+    body: { provider: 'openclaw' },
   });
-  assert.equal(cfgRes.status, 200);
-  assert.equal(cfgRes.json.config.byok.apiKey, '');
-  assert.equal(cfgRes.json.config.byok.hasApiKey, true);
-  assert.equal(cfgRes.json.config.openclaw.gatewayToken, '');
-  assert.equal(cfgRes.json.config.openclaw.hasToken, true);
-
-  // Verify keepExistingSecrets preserves keys on subsequent updates.
-  const keepRes = await request('POST', '/agent/config', {
-    token: HOST_TOKEN,
-    body: {
-      keepExistingSecrets: true,
-      byok: { model: 'deepseek-reasoner', apiKey: '' },
-    },
+  assert.equal(unconfSess.status, 201);
+  const unconfMsg = await request('POST', '/agent/sessions/' + unconfSess.json.sessionId + '/messages', {
+    token: aliceToken,
+    body: { content: 'Not configured yet' },
   });
-  assert.equal(keepRes.status, 200);
-  assert.equal(keepRes.json.config.byok.model, 'deepseek-reasoner');
-  assert.equal(keepRes.json.config.byok.hasApiKey, true);
+  assert.equal(unconfMsg.status, 503);
+  assert.equal(unconfMsg.json.error.code, 'AGENT_NOT_CONFIGURED');
 
-  // Free user inspects providers.
-  const provRes = await request('GET', '/agent/providers', { token: aliceToken });
-  assert.equal(provRes.status, 200);
-  const byId = Object.fromEntries(provRes.json.providers.map((p) => [p.id, p]));
-  assert.equal(byId.deepseek_byok.allowedByPlan, true);
-  assert.equal(byId.deepseek_byok.configured, true);
-  assert.equal(byId.openclaw.allowedByPlan, true);
-  assert.equal(byId.openclaw.configured, true);
-  assert.equal(byId.gnx_agent.allowedByPlan, false);
-  assert.equal(byId.gnx_agent.requiresSubscription, true);
+  // Requesting deferred gnx_agent returns 501 HARNESS_NOT_READY; unknown returns 400 INVALID_PROVIDER.
+  const harnessSess = await request('POST', '/agent/sessions', {
+    token: bobToken,
+    body: { provider: 'gnx_agent' },
+  });
+  assert.equal(harnessSess.status, 501);
+  assert.equal(harnessSess.json.error.code, 'HARNESS_NOT_READY');
 
-  // Invalid provider rejected.
   const badProv = await request('POST', '/agent/sessions', {
     token: aliceToken,
     body: { provider: 'nonexistent' },
@@ -509,50 +472,36 @@ test('agents: host configures BYOK + OpenClaw with secret redaction, free users 
   assert.equal(badProv.status, 400);
   assert.equal(badProv.json.error.code, 'INVALID_PROVIDER');
 
-  // Free user blocked from hosted gnx_agent.
-  const freeHostedSess = await request('POST', '/agent/sessions', {
-    token: aliceToken,
-    body: { provider: 'gnx_agent' },
+  // Host configures OpenClaw with secret redaction & keepExistingSecrets behavior.
+  const cfgRes = await request('POST', '/agent/config', {
+    token: HOST_TOKEN,
+    body: {
+      openclaw: {
+        gatewayUrl: 'http://127.0.0.1:' + mockOpenClawPort + '/openclaw',
+        gatewayToken: 'oc-test-secret',
+        agentId: 'main',
+      },
+    },
   });
-  assert.equal(freeHostedSess.status, 201);
-  assert.ok(freeHostedSess.json && freeHostedSess.json.sessionId);
-  const freeBlocked = await request('POST', '/agent/sessions/' + freeHostedSess.json.sessionId + '/messages', {
-    token: aliceToken,
-    body: { content: 'Should require Pro' },
+  assert.equal(cfgRes.status, 200);
+  assert.equal(cfgRes.json.config.openclaw.gatewayToken, '');
+  assert.equal(cfgRes.json.config.openclaw.hasToken, true);
+
+  const keepRes = await request('POST', '/agent/config', {
+    token: HOST_TOKEN,
+    body: {
+      keepExistingSecrets: true,
+      openclaw: { agentId: 'work', gatewayToken: '' },
+    },
   });
-  assert.equal(freeBlocked.status, 402);
-  assert.equal(freeBlocked.json.error.code, 'SUBSCRIPTION_REQUIRED');
+  assert.equal(keepRes.status, 200);
+  assert.equal(keepRes.json.config.openclaw.agentId, 'work');
+  assert.equal(keepRes.json.config.openclaw.hasToken, true);
 
-  // Free user runs deepseek_byok via SSE and consumes 0 GNX quota.
-  const byokSess = await request('POST', '/agent/sessions', {
-    token: aliceToken,
-    body: { title: 'BYOK Chat', provider: 'deepseek_byok' },
-  });
-  assert.equal(byokSess.status, 201);
-  assert.equal(byokSess.json.provider, 'deepseek_byok');
-  const byokEvents = [];
-  const byokSse = await openSse('/agent/sessions/' + byokSess.json.sessionId + '/events', aliceToken, (_, data) => byokEvents.push(data));
-  try {
-    const sendByok = await request('POST', '/agent/sessions/' + byokSess.json.sessionId + '/messages', {
-      token: aliceToken,
-      body: { content: 'Hi DeepSeek BYOK' },
-    });
-    assert.ok(sendByok.status >= 200 && sendByok.status < 300);
-    await waitUntil(() => byokEvents.some((e) => e && e.type === 'task.update' && e.taskState === 'succeeded'), 3000, 'byok sse done');
-  } finally {
-    byokSse.close();
-  }
-  const byokMsgs = await request('GET', '/agent/sessions/' + byokSess.json.sessionId + '/messages', { token: aliceToken });
-  assert.equal(byokMsgs.status, 200);
-  const byokAssistant = byokMsgs.json.messages.find((m) => m.role === 'assistant');
-  assert.equal(byokAssistant.content, 'Hello DeepSeek!');
+  // Free user sees openclaw configured and streams via OpenClaw gateway with x-openclaw-session.
+  const postProv = await request('GET', '/agent/providers', { token: aliceToken });
+  assert.equal(postProv.json.providers.find((p) => p.id === 'openclaw').configured, true);
 
-  const byokReq = capturedLlmRequests.find((r) => r.url === '/v1/chat/completions');
-  assert.ok(byokReq);
-  assert.equal(byokReq.headers.authorization, 'Bearer sk-byok-test-secret');
-  assert.equal(byokReq.body.model, 'deepseek-reasoner');
-
-  // Free user runs openclaw via SSE and consumes 0 GNX quota.
   const ocSess = await request('POST', '/agent/sessions', {
     token: aliceToken,
     body: { title: 'OpenClaw Chat', provider: 'openclaw' },
@@ -572,54 +521,30 @@ test('agents: host configures BYOK + OpenClaw with secret redaction, free users 
     ocSse.close();
   }
   const ocMsgs = await request('GET', '/agent/sessions/' + ocSess.json.sessionId + '/messages', { token: aliceToken });
-  const ocAssistant = ocMsgs.json.messages.find((m) => m.role === 'assistant');
-  assert.equal(ocAssistant.content, 'OpenClaw Online!');
+  assert.equal(ocMsgs.json.messages.find((m) => m.role === 'assistant').content, 'OpenClaw Online!');
 
-  const ocReq = capturedLlmRequests.find((r) => r.url === '/openclaw/v1/chat/completions');
+  const ocReq = capturedGatewayRequests.find((r) => r.url === '/openclaw/v1/chat/completions');
   assert.ok(ocReq);
   assert.equal(ocReq.headers.authorization, 'Bearer oc-test-secret');
   assert.equal(ocReq.headers['x-openclaw-session'], 'gnx:' + ocSess.json.sessionId);
-  assert.equal(ocReq.body.model, 'openclaw:main');
+  assert.equal(ocReq.body.model, 'openclaw:work');
 
-  // Confirm Alice still has 0 metered GNX token usage after BYOK + OpenClaw.
-  const aliceEntsAfter = await request('GET', '/workspace/entitlements', { token: aliceToken });
-  assert.equal(aliceEntsAfter.json.usage.agentTokensUsed, 0);
-  assert.equal(aliceEntsAfter.json.usage.agentRequests, 0);
-
-  // Pro user (Bob, quota=15) uses hosted gnx_agent once -> succeeds & records 15 tokens; second hits 402 AGENT_QUOTA_EXCEEDED.
-  const proSess = await request('POST', '/agent/sessions', {
+  // Mock fallback works with zero external config.
+  const mockSess = await request('POST', '/agent/sessions', {
     token: bobToken,
-    body: { title: 'Hosted GNX Agent', provider: 'gnx_agent' },
+    body: { title: 'Mock Check', provider: 'mock' },
   });
-  assert.equal(proSess.status, 201);
-  assert.equal(proSess.json.provider, 'gnx_agent');
-  const proEvents = [];
-  const proSse = await openSse('/agent/sessions/' + proSess.json.sessionId + '/events', bobToken, (_, data) => proEvents.push(data));
+  assert.equal(mockSess.status, 201);
+  const mockEvents = [];
+  const mockSse = await openSse('/agent/sessions/' + mockSess.json.sessionId + '/events', bobToken, (_, data) => mockEvents.push(data));
   try {
-    const sendPro1 = await request('POST', '/agent/sessions/' + proSess.json.sessionId + '/messages', {
+    const sendMock = await request('POST', '/agent/sessions/' + mockSess.json.sessionId + '/messages', {
       token: bobToken,
-      body: { content: 'Hi GNX Agent' },
+      body: { content: 'Ping mock' },
     });
-    assert.ok(sendPro1.status >= 200 && sendPro1.status < 300);
-    await waitUntil(() => proEvents.some((e) => e && e.type === 'task.update' && e.taskState === 'succeeded'), 3000, 'hosted gnx sse done');
+    assert.ok(sendMock.status >= 200 && sendMock.status < 300);
+    await waitUntil(() => mockEvents.some((e) => e && e.type === 'task.update' && e.taskState === 'succeeded'), 4000, 'mock sse done');
   } finally {
-    proSse.close();
+    mockSse.close();
   }
-  const proMsgs = await request('GET', '/agent/sessions/' + proSess.json.sessionId + '/messages', { token: bobToken });
-  assert.equal(proMsgs.json.messages.find((m) => m.role === 'assistant').content, 'GNX Ready!');
-
-  const hostedReq = capturedLlmRequests.find((r) => r.url === '/hosted/v1/chat/completions');
-  assert.ok(hostedReq);
-  assert.equal(hostedReq.headers.authorization, 'Bearer sk-hosted-test-key');
-
-  const bobEntsAfter = await request('GET', '/workspace/entitlements', { token: bobToken });
-  assert.equal(bobEntsAfter.json.usage.agentTokensUsed, 15);
-  assert.equal(bobEntsAfter.json.usage.agentRequests, 1);
-
-  const sendPro2 = await request('POST', '/agent/sessions/' + proSess.json.sessionId + '/messages', {
-    token: bobToken,
-    body: { content: 'Second request over quota' },
-  });
-  assert.equal(sendPro2.status, 402);
-  assert.equal(sendPro2.json.error.code, 'AGENT_QUOTA_EXCEEDED');
 });

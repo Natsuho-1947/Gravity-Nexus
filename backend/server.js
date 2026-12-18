@@ -310,6 +310,14 @@ function handleAgentRoutes(req, res, url, runtimeCtx) {
             // Empty or non-JSON body is acceptable for session creation.
           }
           const providerId = requestedProvider || resolveDefaultProvider();
+          if (providerId === 'gnx_agent') {
+            return sendError(
+              res,
+              501,
+              'HARNESS_NOT_READY',
+              'GNX Agent 需自研 Harness 完成后开放，当前仅支持 OpenClaw 或 Mock 模式。'
+            );
+          }
           if (!Object.prototype.hasOwnProperty.call(providers, providerId)) {
             return sendError(res, 400, 'INVALID_PROVIDER', 'Unknown agent provider: ' + providerId);
           }
@@ -759,13 +767,11 @@ function requestHandler(req, res) {
   }
 
   // Bearer token + multi-tenant license context check. / 校验宿主 token 或签名订阅凭证。
-  const hostHasDeepSeekKey = Boolean(process.env.GNX_DEEPSEEK_API_KEY || agentConfigStore.load().hostedDeepSeek.apiKey);
   const authCtx = resolveAuthContext(req, {
     hostToken: networkStore.effectiveToken(),
     deploymentMode: DEPLOYMENT_MODE,
     defaultPlan: DEFAULT_PLAN,
     licenseSecret: LICENSE_SECRET,
-    hostHasDeepSeekKey,
   });
   if (!authCtx) {
     return sendError(res, 401, 'UNAUTHORIZED', 'Missing or invalid token.');

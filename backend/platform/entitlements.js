@@ -2,9 +2,9 @@
  * Subscription entitlements, deployment mode, and signed workspace token verification.
  * 订阅权益与鉴权上下文：
  * - 自建模式（self_hosted，默认）：沿用本机 Bearer Token，全能力不限额，100% 向后兼容；
- * - 云托管/订阅模式：通过 HMAC-SHA256 签名凭证校验 workspaceId 与档位配额（free / pro / team）。
- * - 原则：自带 OpenClaw 与 BYOK（自有 API Key）永远免费不受订阅 token 池限制；
- *   订阅费对应云托管存储、免配置中继穿透与开箱 GNX Agent（DeepSeek token 池）。
+ * - 云托管/订阅模式：通过 HMAC-SHA256 签名凭证校验 workspaceId 与云端服务配额（free / pro / team）；
+ * - 初期订阅制专注云端同步与中继服务（空间配额、版本历史、云中继、多端设备）；
+ * - 个人 AI 目前只开放免费自托管 OpenClaw 网关接入；hostedAgent 标志位预留给后续自研 Harness。
  */
 'use strict';
 
@@ -18,8 +18,7 @@ const PLAN_DEFS = Object.freeze({
     displayName: '自建 / 社区版',
     cloudRelay: false,
     hostedStorage: true,
-    hostedAgent: false, // Self-hosted users can still opt-in via host env GNX_DEEPSEEK_API_KEY
-    byokAgent: true,
+    hostedAgent: false, // Reserved for future self-built GNX Harness
     openClaw: true,
     lanSync: true,
     wanLucky: true,
@@ -27,7 +26,6 @@ const PLAN_DEFS = Object.freeze({
     maxFileVersions: 10,
     clipboardMaxHistory: 20,
     maxDevices: 0, // 0 = unlimited
-    monthlyAgentTokens: 0, // 0 = unlimited / user-managed
   }),
   free: Object.freeze({
     plan: 'free',
@@ -35,7 +33,6 @@ const PLAN_DEFS = Object.freeze({
     cloudRelay: false,
     hostedStorage: true,
     hostedAgent: false,
-    byokAgent: true,
     openClaw: true,
     lanSync: true,
     wanLucky: true,
@@ -43,15 +40,13 @@ const PLAN_DEFS = Object.freeze({
     maxFileVersions: 3,
     clipboardMaxHistory: 20,
     maxDevices: 3,
-    monthlyAgentTokens: 0,
   }),
   pro: Object.freeze({
     plan: 'pro',
-    displayName: 'GNX Pro',
+    displayName: 'GNX Cloud Pro',
     cloudRelay: true,
     hostedStorage: true,
-    hostedAgent: true,
-    byokAgent: true,
+    hostedAgent: false,
     openClaw: true,
     lanSync: true,
     wanLucky: true,
@@ -59,15 +54,13 @@ const PLAN_DEFS = Object.freeze({
     maxFileVersions: 30,
     clipboardMaxHistory: 100,
     maxDevices: 0,
-    monthlyAgentTokens: 5 * 1000 * 1000, // 5M DeepSeek tokens / month
   }),
   team: Object.freeze({
     plan: 'team',
-    displayName: 'GNX Team',
+    displayName: 'GNX Cloud Team',
     cloudRelay: true,
     hostedStorage: true,
-    hostedAgent: true,
-    byokAgent: true,
+    hostedAgent: false,
     openClaw: true,
     lanSync: true,
     wanLucky: true,
@@ -75,7 +68,6 @@ const PLAN_DEFS = Object.freeze({
     maxFileVersions: 50,
     clipboardMaxHistory: 200,
     maxDevices: 0,
-    monthlyAgentTokens: 20 * 1000 * 1000, // 20M DeepSeek tokens / month
   }),
 });
 
@@ -105,13 +97,13 @@ function buildEntitlements(plan, overrides) {
   const canonical = normalizePlan(plan, 'self_hosted');
   const base = Object.assign({}, PLAN_DEFS[canonical]);
   const ov = overrides && typeof overrides === 'object' ? overrides : {};
-  const boolKeys = ['cloudRelay', 'hostedStorage', 'hostedAgent', 'byokAgent', 'openClaw', 'lanSync', 'wanLucky'];
+  const boolKeys = ['cloudRelay', 'hostedStorage', 'hostedAgent', 'openClaw', 'lanSync', 'wanLucky'];
   for (const k of boolKeys) {
     if (typeof ov[k] === 'boolean') {
       base[k] = ov[k];
     }
   }
-  const intKeys = ['storageQuotaBytes', 'maxFileVersions', 'clipboardMaxHistory', 'maxDevices', 'monthlyAgentTokens'];
+  const intKeys = ['storageQuotaBytes', 'maxFileVersions', 'clipboardMaxHistory', 'maxDevices'];
   for (const k of intKeys) {
     if (typeof ov[k] === 'number' && Number.isFinite(ov[k]) && ov[k] >= 0) {
       base[k] = Math.floor(ov[k]);
@@ -205,12 +197,11 @@ function resolveAuthContext(req, deps) {
   const defaultPlan = normalizePlan(deps.defaultPlan, deploymentMode === 'cloud' ? 'free' : 'self_hosted');
 
   if (presented !== '' && presented === hostToken) {
-    const overrides = deps.hostHasDeepSeekKey ? { hostedAgent: true } : undefined;
     return {
       workspaceId: 'default',
       plan: defaultPlan,
       deploymentMode,
-      entitlements: buildEntitlements(defaultPlan, overrides),
+      entitlements: buildEntitlements(defaultPlan),
       source: 'host_token',
       expiresAt: null,
     };

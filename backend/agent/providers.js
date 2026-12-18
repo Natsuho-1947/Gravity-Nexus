@@ -1,37 +1,35 @@
 /**
- * Unified GNX Agent Providers:
- * - mock: Built-in zero-cost stub (active by default when no Agent key/gateway is set)
+ * Unified GNX Agent Providers (OpenClaw + Mock fallback):
+ * - mock: Built-in zero-cost stub (active by default when no OpenClaw gateway is set)
  * - openclaw: Self-hosted OpenClaw gateway over OpenAI-compatible SSE (always free)
- * - deepseek_byok: Lightweight API-only DeepSeek/OpenAI-compatible Agent using user's own API key (free)
- * - gnx_agent: Hosted out-of-box GNX Agent backed by managed DeepSeek API & monthly token quota (subscription)
+ * Note: Self-built GNX Harness (gnx_agent) is intentionally deferred until core cloud/sync features finish.
  */
 'use strict';
 
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
-const { DEFAULT_DEEPSEEK_BASE_URL, DEFAULT_DEEPSEEK_MODEL } = require('./config');
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function resolveChatEndpoint(baseUrl) {
-  const clean = String(baseUrl || DEFAULT_DEEPSEEK_BASE_URL).trim().replace(/\/+$/, '');
-  if (clean.endsWith('/chat/completions')) {
-    return clean;
+function resolveOpenClawEndpoint(gatewayUrl) {
+  const base = String(gatewayUrl || '').trim().replace(/\/+$/, '');
+  if (!base) {
+    return '';
   }
-  if (clean.endsWith('/v1')) {
-    return clean + '/chat/completions';
+  if (base.endsWith('/chat/completions')) {
+    return base;
   }
-  return clean + '/chat/completions';
+  if (base.endsWith('/v1')) {
+    return base + '/chat/completions';
+  }
+  return base + '/v1/chat/completions';
 }
 
-function buildConversationMessages(session, latestContent, systemPrompt) {
+function buildConversationMessages(session, latestContent) {
   const out = [];
-  if (systemPrompt) {
-    out.push({ role: 'system', content: systemPrompt });
-  }
   const history = Array.isArray(session.messages) ? session.messages : [];
   for (const m of history) {
     if (!m || m.status === 'failed' || m.status === 'streaming') continue;
@@ -46,35 +44,20 @@ function buildConversationMessages(session, latestContent, systemPrompt) {
   return out;
 }
 
-function estimateTokens(messages, outputText) {
-  let inChars = 0;
-  for (const m of messages) {
-    inChars += String(m.content || '').length;
-  }
-  const promptTokens = Math.max(1, Math.ceil(inChars / 3));
-  const completionTokens = Math.max(1, Math.ceil(String(outputText || '').length / 3));
-  return {
-    promptTokens,
-    completionTokens,
-    totalTokens: promptTokens + completionTokens,
-  };
-}
-
-function streamOpenAICompatibleChat(opts) {
+function streamOpenClawChat(opts) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
       parsed = new URL(opts.endpoint);
     } catch (e) {
-      reject(new Error('Invalid LLM endpoint URL: ' + opts.endpoint));
+      reject(new Error('Invalid OpenClaw endpoint URL: ' + opts.endpoint));
       return;
     }
 
     const bodyObj = {
-      model: opts.model || DEFAULT_DEEPSEEK_MODEL,
+      model: opts.model,
       messages: opts.messages,
       stream: true,
-      stream_options: { include_usage: true },
     };
     const payload = Buffer.from(JSON.stringify(bodyObj), 'utf8');
     const transport = parsed.protocol === 'http:' ? http : https;
@@ -92,16 +75,12 @@ function streamOpenAICompatibleChat(opts) {
 
     let settled = false;
     let outputText = '';
-    let usage = null;
     let sseBuf = '';
 
     const finishOk = () => {
       if (settled) return;
       settled = true;
-      resolve({
-        text: outputText,
-        usage: usage || estimateTokens(opts.messages, outputText),
-      });
+      resolve({ text: outputText });
     };
 
     const finishErr = (err) => {
@@ -124,7 +103,7 @@ function streamOpenAICompatibleChat(opts) {
           res.on('data', (c) => errChunks.push(c));
           res.on('end', () => {
             const rawErr = Buffer.concat(errChunks).toString('utf8').slice(0, 400);
-            finishErr(new Error('Upstream LLM HTTP ' + res.statusCode + ': ' + rawErr));
+            finishErr(new Error('OpenClaw HTTP ' + res.statusCode + ': ' + rawErr));
           });
           return;
         }
@@ -139,20 +118,13 @@ function streamOpenAICompatibleChat(opts) {
               const msgText = obj && obj.choices && obj.choices[0] && obj.choices[0].message
                 ? String(obj.choices[0].message.content || '')
                 : '';
-              if (obj && obj.usage) {
-                usage = {
-                  promptTokens: Number(obj.usage.prompt_tokens) || 0,
-                  completionTokens: Number(obj.usage.completion_tokens) || 0,
-                  totalTokens: Number(obj.usage.total_tokens) || 0,
-                };
-              }
               if (msgText && typeof opts.onDelta === 'function') {
                 outputText += msgText;
                 opts.onDelta(msgText);
               }
               finishOk();
             } catch (e) {
-              finishErr(new Error('Malformed non-stream response from LLM endpoint.'));
+              finishErr(new Error('Malformed non-stream response from OpenClaw gateway.'));
             }
           });
           return;
@@ -169,18 +141,11 @@ function streamOpenAICompatibleChat(opts) {
           }
           try {
             const chunk = JSON.parse(payloadStr);
-            if (chunk && chunk.usage) {
-              usage = {
-                promptTokens: Number(chunk.usage.prompt_tokens) || 0,
-                completionTokens: Number(chunk.usage.completion_tokens) || 0,
-                totalTokens: Number(chunk.usage.total_tokens) || 0,
-              };
-            }
             const choice = chunk && Array.isArray(chunk.choices) ? chunk.choices[0] : null;
             const delta = choice && choice.delta ? choice.delta : null;
             const textPart = delta && typeof delta.content === 'string' && delta.content !== ''
               ? delta.content
-              : (delta && typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '');
+              : '';
             if (textPart) {
               outputText += textPart;
               if (typeof opts.onDelta === 'function') {
@@ -232,8 +197,7 @@ class MockProvider {
     emit({ type: 'task.update', taskState: 'running' });
     const reply =
       '收到："' + content + '"。\n' +
-      '我是 Mock Provider，Agent Hub 的流式链路已打通。' +
-      '也可接入自带 OpenClaw 网关、DeepSeek BYOK 密钥，或启用订阅版 GNX Agent。';
+      '当前运行在 Mock 模式；接入自建 OpenClaw 网关即可启用真实 Agent 能力。';
     for (const ch of reply) {
       emit({ type: 'message.delta', text: ch });
       await sleep(25);
@@ -245,15 +209,16 @@ class MockProvider {
 class OpenClawProvider {
   constructor(agentConfigStore) {
     this.id = 'openclaw';
-    this.capabilities = ['chat', 'streaming', 'memory', 'self_hosted'];
+    this.capabilities = ['chat', 'streaming', 'memory', 'self_hosted', 'harness'];
     this.agentConfigStore = agentConfigStore;
   }
 
   resolveSettings() {
-    const cfg = this.agentConfigStore.load();
-    const gatewayUrl = process.env.GNX_OPENCLAW_URL || cfg.openclaw.gatewayUrl || '';
-    const gatewayToken = process.env.GNX_OPENCLAW_TOKEN || cfg.openclaw.gatewayToken || '';
-    const agentId = cfg.openclaw.agentId || 'main';
+    const cfg = this.agentConfigStore ? this.agentConfigStore.load() : { openclaw: {} };
+    const oc = cfg && cfg.openclaw ? cfg.openclaw : {};
+    const gatewayUrl = process.env.GNX_OPENCLAW_URL || oc.gatewayUrl || '';
+    const gatewayToken = process.env.GNX_OPENCLAW_TOKEN || oc.gatewayToken || '';
+    const agentId = oc.agentId || 'main';
     return { gatewayUrl, gatewayToken, agentId };
   }
 
@@ -261,24 +226,30 @@ class OpenClawProvider {
     return this.resolveSettings().gatewayUrl !== '';
   }
 
-  async processMessage(session, content, emit, runtimeCtx) {
+  checkPreconditions(runtimeCtx) {
     const ents = runtimeCtx && runtimeCtx.authCtx ? runtimeCtx.authCtx.entitlements : null;
     if (ents && ents.openClaw === false) {
-      throw new Error('OpenClaw integration is disabled for current plan.');
+      const err = new Error('OpenClaw integration is disabled for current workspace.');
+      err.status = 403;
+      err.code = 'ENTITLEMENT_DISABLED';
+      throw err;
     }
-    const settings = this.resolveSettings();
-    if (!settings.gatewayUrl) {
-      throw new Error('OpenClaw adapter is not configured on this host yet.');
+    if (!this.isConfigured()) {
+      const err = new Error('OpenClaw 网关尚未配置，请先在 /agent/config 填入 gatewayUrl。');
+      err.status = 503;
+      err.code = 'AGENT_NOT_CONFIGURED';
+      throw err;
     }
+  }
 
-    const base = settings.gatewayUrl.replace(/\/+$/, '');
-    const endpoint = base.endsWith('/chat/completions')
-      ? base
-      : (base.endsWith('/v1') ? base + '/chat/completions' : base + '/v1/chat/completions');
-    const messages = buildConversationMessages(session, content, '');
+  async processMessage(session, content, emit, runtimeCtx) {
+    this.checkPreconditions(runtimeCtx);
+    const settings = this.resolveSettings();
+    const endpoint = resolveOpenClawEndpoint(settings.gatewayUrl);
+    const messages = buildConversationMessages(session, content);
 
     emit({ type: 'task.update', taskState: 'running' });
-    await streamOpenAICompatibleChat({
+    await streamOpenClawChat({
       endpoint,
       apiKey: settings.gatewayToken,
       model: 'openclaw:' + settings.agentId,
@@ -290,127 +261,18 @@ class OpenClawProvider {
   }
 }
 
-class DeepSeekByokProvider {
-  constructor(agentConfigStore) {
-    this.id = 'deepseek_byok';
-    this.capabilities = ['chat', 'streaming', 'byok', 'deepseek'];
-    this.agentConfigStore = agentConfigStore;
-  }
-
-  resolveSettings() {
-    const cfg = this.agentConfigStore.load();
-    const apiKey = process.env.GNX_BYOK_API_KEY || cfg.byok.apiKey || '';
-    const baseUrl = process.env.GNX_BYOK_BASE_URL || cfg.byok.baseUrl || DEFAULT_DEEPSEEK_BASE_URL;
-    const model = process.env.GNX_BYOK_MODEL || cfg.byok.model || DEFAULT_DEEPSEEK_MODEL;
-    const systemPrompt = cfg.byok.systemPrompt || '';
-    return { apiKey, baseUrl, model, systemPrompt };
-  }
-
-  isConfigured() {
-    return this.resolveSettings().apiKey !== '';
-  }
-
-  async processMessage(session, content, emit, runtimeCtx) {
-    const ents = runtimeCtx && runtimeCtx.authCtx ? runtimeCtx.authCtx.entitlements : null;
-    if (ents && ents.byokAgent === false) {
-      throw new Error('BYOK Agent is not permitted for current workspace.');
-    }
-    const settings = this.resolveSettings();
-    if (!settings.apiKey) {
-      throw new Error('DeepSeek BYOK API Key 未配置，请先在 /agent/config 填入个人 API Key。');
-    }
-
-    const endpoint = resolveChatEndpoint(settings.baseUrl);
-    const messages = buildConversationMessages(session, content, settings.systemPrompt);
-    emit({ type: 'task.update', taskState: 'running' });
-    await streamOpenAICompatibleChat({
-      endpoint,
-      apiKey: settings.apiKey,
-      model: settings.model,
-      messages,
-      onDelta: (text) => emit({ type: 'message.delta', text }),
-    });
-    emit({ type: 'task.update', taskState: 'succeeded' });
-  }
-}
-
-class GnxHostedAgentProvider {
-  constructor(agentConfigStore) {
-    this.id = 'gnx_agent';
-    this.capabilities = ['chat', 'streaming', 'hosted', 'deepseek', 'metered'];
-    this.agentConfigStore = agentConfigStore;
-  }
-
-  resolveSettings() {
-    const cfg = this.agentConfigStore.load();
-    const apiKey = process.env.GNX_DEEPSEEK_API_KEY || cfg.hostedDeepSeek.apiKey || '';
-    const baseUrl = process.env.GNX_DEEPSEEK_BASE_URL || cfg.hostedDeepSeek.baseUrl || DEFAULT_DEEPSEEK_BASE_URL;
-    const model = process.env.GNX_DEEPSEEK_MODEL || cfg.hostedDeepSeek.model || DEFAULT_DEEPSEEK_MODEL;
-    const systemPrompt = cfg.hostedDeepSeek.systemPrompt || '';
-    return { apiKey, baseUrl, model, systemPrompt };
-  }
-
-  isConfigured() {
-    return this.resolveSettings().apiKey !== '';
-  }
-
-  checkPreconditions(runtimeCtx) {
-    const authCtx = runtimeCtx && runtimeCtx.authCtx;
-    const workspace = runtimeCtx && runtimeCtx.workspace;
-    if (!authCtx || !authCtx.entitlements || !authCtx.entitlements.hostedAgent) {
-      const err = new Error('开箱 GNX Agent 需订阅 GNX Pro / Team（或改用免费 BYOK Key / 自建 OpenClaw）。');
-      err.status = 402;
-      err.code = 'SUBSCRIPTION_REQUIRED';
-      throw err;
-    }
-    if (workspace && authCtx.entitlements.monthlyAgentTokens > 0) {
-      workspace.usage.checkAgentAllowance(authCtx.entitlements.monthlyAgentTokens);
-    }
-    if (!this.isConfigured()) {
-      const err = new Error('服务端托管 DeepSeek API Key 尚未配置。');
-      err.status = 503;
-      err.code = 'AGENT_NOT_CONFIGURED';
-      throw err;
-    }
-  }
-
-  async processMessage(session, content, emit, runtimeCtx) {
-    this.checkPreconditions(runtimeCtx);
-    const settings = this.resolveSettings();
-    const endpoint = resolveChatEndpoint(settings.baseUrl);
-    const messages = buildConversationMessages(session, content, settings.systemPrompt);
-
-    emit({ type: 'task.update', taskState: 'running' });
-    const result = await streamOpenAICompatibleChat({
-      endpoint,
-      apiKey: settings.apiKey,
-      model: settings.model,
-      messages,
-      onDelta: (text) => emit({ type: 'message.delta', text }),
-    });
-    if (runtimeCtx && runtimeCtx.workspace && result && result.usage) {
-      runtimeCtx.workspace.usage.recordAgentUsage(result.usage);
-    }
-    emit({ type: 'task.update', taskState: 'succeeded' });
-  }
-}
-
 function createProviderRegistry(agentConfigStore) {
   return {
     mock: new MockProvider(),
     openclaw: new OpenClawProvider(agentConfigStore),
-    deepseek_byok: new DeepSeekByokProvider(agentConfigStore),
-    gnx_agent: new GnxHostedAgentProvider(agentConfigStore),
   };
 }
 
 module.exports = {
-  resolveChatEndpoint,
+  resolveOpenClawEndpoint,
   buildConversationMessages,
-  streamOpenAICompatibleChat,
+  streamOpenClawChat,
   MockProvider,
   OpenClawProvider,
-  DeepSeekByokProvider,
-  GnxHostedAgentProvider,
   createProviderRegistry,
 };

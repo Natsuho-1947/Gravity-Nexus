@@ -1,8 +1,8 @@
 /**
- * Multi-workspace storage/clipboard/device/token-usage isolation registry.
- * 多工作空间隔离注册表：
+ * Multi-workspace storage/clipboard/device isolation registry.
+ * 多工作空间隔离注册表（初期云端服务底座）：
  * - 'default' 工作空间原地复用 DATA_DIR/files-root 与 DATA_DIR/clipboard.json，兼容已有单机数据；
- * - 独立租户按 DATA_DIR/workspaces/<workspaceId>/ 隔离文件、剪贴板、活跃设备与月度 AI Token 计量。
+ * - 独立租户按 DATA_DIR/workspaces/<workspaceId>/ 隔离文件、剪贴板与活跃设备（后续接云中继）。
  */
 'use strict';
 
@@ -99,68 +99,6 @@ class DeviceRegistry {
   }
 }
 
-class UsageLedger {
-  constructor(filePath) {
-    this.filePath = filePath;
-    this.months = {};
-    this.load();
-  }
-
-  load() {
-    const parsed = readJsonSafe(this.filePath, null);
-    this.months = parsed && parsed.months && typeof parsed.months === 'object' ? parsed.months : {};
-  }
-
-  save() {
-    writeJsonAtomic(this.filePath, { months: this.months });
-  }
-
-  static currentMonthKey(now = new Date()) {
-    return now.toISOString().slice(0, 7);
-  }
-
-  summary(monthKey = UsageLedger.currentMonthKey()) {
-    const row = this.months[monthKey] || {};
-    return {
-      month: monthKey,
-      promptTokens: Number(row.promptTokens) || 0,
-      completionTokens: Number(row.completionTokens) || 0,
-      totalTokens: Number(row.totalTokens) || 0,
-      requests: Number(row.requests) || 0,
-    };
-  }
-
-  checkAgentAllowance(monthlyLimit, monthKey = UsageLedger.currentMonthKey()) {
-    if (!(monthlyLimit > 0)) {
-      return;
-    }
-    const cur = this.summary(monthKey);
-    if (cur.totalTokens >= monthlyLimit) {
-      throw new EntitlementError(
-        402,
-        'AGENT_QUOTA_EXCEEDED',
-        'Monthly GNX Agent token quota (' + monthlyLimit + ') exceeded; upgrade plan or use BYOK/OpenClaw.'
-      );
-    }
-  }
-
-  recordAgentUsage(tokens, monthKey = UsageLedger.currentMonthKey()) {
-    const t = tokens && typeof tokens === 'object' ? tokens : {};
-    const prompt = Math.max(0, Math.floor(Number(t.promptTokens) || 0));
-    const completion = Math.max(0, Math.floor(Number(t.completionTokens) || 0));
-    const total = Math.max(prompt + completion, Math.floor(Number(t.totalTokens) || 0));
-    const prev = this.summary(monthKey);
-    this.months[monthKey] = {
-      promptTokens: prev.promptTokens + prompt,
-      completionTokens: prev.completionTokens + completion,
-      totalTokens: prev.totalTokens + total,
-      requests: prev.requests + 1,
-    };
-    this.save();
-    return this.months[monthKey];
-  }
-}
-
 class WorkspaceRegistry {
   constructor(options) {
     const opts = options || {};
@@ -189,14 +127,12 @@ class WorkspaceRegistry {
       });
       const clipboardStore = new ClipboardStore({ dataDir: metaDir });
       const devices = new DeviceRegistry(path.join(metaDir, 'devices.json'));
-      const usage = new UsageLedger(path.join(metaDir, 'usage.json'));
       rec = {
         workspaceId: wid,
         metaDir,
         fileStore,
         clipboardStore,
         devices,
-        usage,
       };
       this.workspaces.set(wid, rec);
     }
@@ -222,7 +158,6 @@ class WorkspaceRegistry {
   usageSummary(workspaceId, entitlements) {
     const ws = this.getWorkspace(workspaceId, entitlements);
     const st = ws.fileStore.stats();
-    const ai = ws.usage.summary();
     const devs = ws.devices.list();
     return {
       workspaceId: ws.workspaceId,
@@ -232,16 +167,11 @@ class WorkspaceRegistry {
       versionCount: st.versionCount,
       deviceCount: devs.length,
       maxDevices: entitlements ? entitlements.maxDevices : 0,
-      agentMonth: ai.month,
-      agentTokensUsed: ai.totalTokens,
-      agentTokensQuota: entitlements ? entitlements.monthlyAgentTokens : 0,
-      agentRequests: ai.requests,
     };
   }
 }
 
 module.exports = {
   DeviceRegistry,
-  UsageLedger,
   WorkspaceRegistry,
 };

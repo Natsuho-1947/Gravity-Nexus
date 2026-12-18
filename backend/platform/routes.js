@@ -1,9 +1,9 @@
 /**
- * Platform / Entitlements / Agent config HTTP routes (mounted by server.js after auth context resolution).
+ * Platform / Entitlements / OpenClaw config HTTP routes (mounted by server.js after auth context resolution).
  * 平台能力、订阅配额与 Agent 配置路由：
- *   GET  /workspace/entitlements   查看当前工作空间订阅档位、功能权益、用量与活跃设备
- *   GET  /agent/providers          查看已注册 Agent 引擎与当前权益可用状态
- *   GET  /agent/config             查看脱敏 Agent 配置（OpenClaw / DeepSeek BYOK）
+ *   GET  /workspace/entitlements   查看当前工作空间云端订阅档位、功能权益、空间与设备用量
+ *   GET  /agent/providers          查看已注册 Agent 引擎（mock / openclaw）与当前可用状态
+ *   GET  /agent/config             查看脱敏 Agent 配置（OpenClaw 网关）
  *   POST /agent/config             更新 Agent 配置（仅宿主 token 可写）
  */
 'use strict';
@@ -76,26 +76,17 @@ function handlePlatformRoutes(req, res, url, deps) {
       const p = providers[id];
       let allowedByPlan = true;
       if (id === 'openclaw') allowedByPlan = authCtx.entitlements.openClaw !== false;
-      else if (id === 'deepseek_byok') allowedByPlan = authCtx.entitlements.byokAgent !== false;
-      else if (id === 'gnx_agent') allowedByPlan = authCtx.entitlements.hostedAgent === true;
       return {
         id: p.id,
         capabilities: p.capabilities,
         configured: typeof p.isConfigured === 'function' ? p.isConfigured() : true,
         allowedByPlan,
-        requiresSubscription: id === 'gnx_agent',
       };
     });
-    const aiUsage = workspace.usage.summary();
     return send(res, 200, {
       defaultProvider: process.env.GNX_AGENT_PROVIDER || cfg.defaultProvider,
+      harnessReady: false,
       providers: list,
-      usage: {
-        month: aiUsage.month,
-        usedTokens: aiUsage.totalTokens,
-        monthlyQuota: authCtx.entitlements.monthlyAgentTokens,
-        requests: aiUsage.requests,
-      },
     });
   }
 
