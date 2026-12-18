@@ -543,6 +543,55 @@ struct GNXSyncCoreTests {
         var stdPort = updated
         stdPort.publicAccess.httpsPort = 443
         #expect(stdPort.publicAccess.publicBaseURL == "https://gnx.example.com")
+
+        // Verify legacy DDNS config JSON decodes cleanly and new metadata fields round-trip
+        let legacyNetworkJSON = """
+        {
+          "lanPort": 8765,
+          "authToken": "tok",
+          "publicAccess": {
+            "enabled": true,
+            "domain": "gnx.example.com",
+            "httpsPort": 18443,
+            "tlsMode": "acme_dns01",
+            "customCertPath": "",
+            "customKeyPath": "",
+            "acmeEmail": "",
+            "acmeDirectory": "letsencrypt",
+            "dnsProvider": "cloudflare",
+            "dnsToken": "",
+            "dnsKeyId": "",
+            "dnsKeySecret": "",
+            "ddns": {
+              "enabled": true,
+              "recordType": "A",
+              "intervalSec": 300,
+              "lastPublicIpv4": "114.114.114.114",
+              "lastPublicIpv6": "",
+              "lastUpdatedAt": "2026-12-18T00:00:00Z",
+              "lastStatus": "ok"
+            },
+            "certStatus": {
+              "issuedDomain": "",
+              "expiresAt": "",
+              "lastRenewAt": "",
+              "lastStatus": ""
+            }
+          }
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(BackendNetworkConfig.self, from: Data(legacyNetworkJSON.utf8))
+        #expect(decodedLegacy.publicAccess.ddns.enabled == true)
+        #expect(decodedLegacy.publicAccess.ddns.lastPublicIpv4 == "114.114.114.114")
+        #expect(decodedLegacy.publicAccess.ddns.extraDomains == nil)
+
+        updated.publicAccess.ddns.extraDomains = ["nas.example.com"]
+        updated.publicAccess.ddns.lastSyncedTarget = "target-v1"
+        updated.publicAccess.ddns.lastDnsSyncAt = "2026-12-18T01:00:00Z"
+        netStore.save(updated)
+        let reloadedRich = netStore.load()
+        #expect(reloadedRich.publicAccess.ddns.extraDomains == ["nas.example.com"])
+        #expect(reloadedRich.publicAccess.ddns.lastSyncedTarget == "target-v1")
     }
 
     @Test("ThemeConfig backward-compatible decoding and wallpaper luminance resolution")

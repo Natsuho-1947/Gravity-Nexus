@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GNXSyncCore
+import Network
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -75,6 +76,10 @@ public final class SyncAppModel: ObservableObject {
     private var dirWatcher: DispatchSourceFileSystemObject?
     private var dirFD: Int32 = -1
     private var appearanceObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
+    private var pathMonitor: NWPathMonitor?
+    private var lastNetworkSignature: String = ""
+    private var networkDdnsDebounceTask: Task<Void, Never>?
     private var lastRemoteSnapshot: [FileMeta] = []
 
     public init(
@@ -103,6 +108,33 @@ public final class SyncAppModel: ObservableObject {
             }
         }
 
+        self.wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleAutoDdnsRefresh(delayNs: 2_500_000_000)
+            }
+        }
+
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let sig = path.status == .satisfied
+                ? "up:" + path.availableInterfaces.map { "\($0.name)-\($0.type)" }.sorted().joined(separator: ",")
+                : "down"
+            Task { @MainActor in
+                guard let self else { return }
+                let prev = self.lastNetworkSignature
+                self.lastNetworkSignature = sig
+                if !prev.isEmpty && prev != sig && path.status == .satisfied {
+                    self.scheduleAutoDdnsRefresh(delayNs: 2_500_000_000)
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.gravity.nexus.netpath"))
+        self.pathMonitor = monitor
+
         Task {
             await self.refreshLocalScan()
             await self.refreshBackendAndNetworkStatus()
@@ -117,6 +149,9 @@ public final class SyncAppModel: ObservableObject {
             if self.extensions.clipboard.enabled {
                 await self.syncClipboardNow(pushCurrent: false)
             }
+            if self.networkConfig.publicAccess.enabled && self.networkConfig.publicAccess.ddns.enabled {
+                self.scheduleAutoDdnsRefresh(delayNs: 1_500_000_000)
+            }
         }
     }
 
@@ -124,9 +159,14 @@ public final class SyncAppModel: ObservableObject {
         timer?.invalidate()
         clipboardTimer?.invalidate()
         clipboardSSETask?.cancel()
+        networkDdnsDebounceTask?.cancel()
+        pathMonitor?.cancel()
         dirWatcher?.cancel()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
+        }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
     }
 
@@ -1177,7 +1217,7 @@ public final class SyncAppModel: ObservableObject {
         defer { publicBusy = false }
 
         var next = updated
-        // 保留已保存但界面留空的敏感字段
+        // 保留已保存但界面留空的敏感字段与后台 DDNS 状态字段
         let existing = networkStore.load()
         if next.authToken.isEmpty {
             next.authToken = existing.authToken
@@ -1187,6 +1227,33 @@ public final class SyncAppModel: ObservableObject {
         }
         if next.publicAccess.dnsKeySecret.isEmpty {
             next.publicAccess.dnsKeySecret = existing.publicAccess.dnsKeySecret
+        }
+        if next.publicAccess.ddns.extraDomains == nil {
+            next.publicAccess.ddns.extraDomains = existing.publicAccess.ddns.extraDomains
+        }
+        if next.publicAccess.ddns.customIp4Url == nil {
+            next.publicAccess.ddns.customIp4Url = existing.publicAccess.ddns.customIp4Url
+        }
+        if next.publicAccess.ddns.customIp6Url == nil {
+            next.publicAccess.ddns.customIp6Url = existing.publicAccess.ddns.customIp6Url
+        }
+        if next.publicAccess.ddns.lastSyncedTarget == nil {
+            next.publicAccess.ddns.lastSyncedTarget = existing.publicAccess.ddns.lastSyncedTarget
+        }
+        if next.publicAccess.ddns.lastDnsSyncAt == nil {
+            next.publicAccess.ddns.lastDnsSyncAt = existing.publicAccess.ddns.lastDnsSyncAt
+        }
+        if next.publicAccess.ddns.lastPublicIpv4.isEmpty {
+            next.publicAccess.ddns.lastPublicIpv4 = existing.publicAccess.ddns.lastPublicIpv4
+        }
+        if next.publicAccess.ddns.lastPublicIpv6.isEmpty {
+            next.publicAccess.ddns.lastPublicIpv6 = existing.publicAccess.ddns.lastPublicIpv6
+        }
+        if next.publicAccess.ddns.lastUpdatedAt.isEmpty {
+            next.publicAccess.ddns.lastUpdatedAt = existing.publicAccess.ddns.lastUpdatedAt
+        }
+        if next.publicAccess.ddns.lastStatus.isEmpty {
+            next.publicAccess.ddns.lastStatus = existing.publicAccess.ddns.lastStatus
         }
 
         networkStore.save(next)
@@ -1305,6 +1372,21 @@ public final class SyncAppModel: ObservableObject {
         } catch {
             publicActionIsError = true
             publicActionStatus = error.localizedDescription
+        }
+    }
+
+    private func scheduleAutoDdnsRefresh(delayNs: UInt64) {
+        networkDdnsDebounceTask?.cancel()
+        networkDdnsDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshBackendAndNetworkStatus()
+            guard self.backendRunning,
+                  self.networkConfig.publicAccess.enabled,
+                  self.networkConfig.publicAccess.ddns.enabled else { return }
+            let localClient = StorageClient(baseURL: "http://127.0.0.1:\(self.networkConfig.lanPort)", token: self.config.serverToken)
+            _ = try? await localClient.triggerDdnsNow(force: false)
+            await self.refreshBackendAndNetworkStatus()
         }
     }
 

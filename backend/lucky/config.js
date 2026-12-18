@@ -34,6 +34,11 @@ function defaultConfig() {
         enabled: false, // 独立开关，默认关闭；已使用 DDNS-GO 的用户无需打开
         recordType: 'A', // 'A' | 'AAAA' | 'BOTH'
         intervalSec: 300,
+        extraDomains: [],
+        customIp4Url: '',
+        customIp6Url: '',
+        lastSyncedTarget: '',
+        lastDnsSyncAt: '',
         lastPublicIpv4: '',
         lastPublicIpv6: '',
         lastUpdatedAt: '',
@@ -93,6 +98,13 @@ function normalizeConfig(raw) {
   const iv = Number(ddns.intervalSec);
   base.publicAccess.ddns.intervalSec = Number.isFinite(iv)
     ? Math.max(60, Math.min(86400, Math.round(iv))) : 300;
+  base.publicAccess.ddns.extraDomains = Array.isArray(ddns.extraDomains)
+    ? ddns.extraDomains.map((d) => cleanStr(d, 253).toLowerCase()).filter(Boolean).slice(0, 32)
+    : [];
+  base.publicAccess.ddns.customIp4Url = cleanStr(ddns.customIp4Url, 512);
+  base.publicAccess.ddns.customIp6Url = cleanStr(ddns.customIp6Url, 512);
+  base.publicAccess.ddns.lastSyncedTarget = cleanStr(ddns.lastSyncedTarget, 1024);
+  base.publicAccess.ddns.lastDnsSyncAt = cleanStr(ddns.lastDnsSyncAt, 64);
   base.publicAccess.ddns.lastPublicIpv4 = cleanStr(ddns.lastPublicIpv4, 64);
   base.publicAccess.ddns.lastPublicIpv6 = cleanStr(ddns.lastPublicIpv6, 128);
   base.publicAccess.ddns.lastUpdatedAt = cleanStr(ddns.lastUpdatedAt, 64);
@@ -182,7 +194,19 @@ class NetworkConfigStore {
         }
       }
       if (pa.ddns && typeof pa.ddns === 'object') {
-        Object.assign(current.publicAccess.ddns, pa.ddns);
+        const ddnsKeys = ['enabled', 'recordType', 'intervalSec', 'extraDomains', 'customIp4Url',
+          'customIp6Url', 'lastSyncedTarget', 'lastDnsSyncAt', 'lastPublicIpv4', 'lastPublicIpv6',
+          'lastUpdatedAt', 'lastStatus'];
+        for (const k of ddnsKeys) {
+          if (pa.ddns[k] !== undefined) {
+            if ((k === 'lastPublicIpv4' || k === 'lastPublicIpv6' || k === 'lastUpdatedAt'
+              || k === 'lastStatus' || k === 'lastSyncedTarget' || k === 'lastDnsSyncAt')
+              && pa.ddns[k] === '' && current.publicAccess.ddns[k]) {
+              continue;
+            }
+            current.publicAccess.ddns[k] = pa.ddns[k];
+          }
+        }
       }
       if (pa.certStatus && typeof pa.certStatus === 'object') {
         Object.assign(current.publicAccess.certStatus, pa.certStatus);
