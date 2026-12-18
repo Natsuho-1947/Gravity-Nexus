@@ -57,6 +57,8 @@ class FileStore {
     this.dataDir = opts.dataDir;
     this.maxBytes = opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
     this.uploadMaxBytes = opts.uploadMaxBytes > 0 ? opts.uploadMaxBytes : DEFAULT_UPLOAD_MAX_BYTES;
+    this.quotaBytes = typeof opts.quotaBytes === 'number' && opts.quotaBytes >= 0 ? opts.quotaBytes : 0; // 0 = unlimited
+    this.maxVersions = typeof opts.maxVersions === 'number' && opts.maxVersions > 0 ? opts.maxVersions : MAX_VERSIONS;
     this.blobDir = path.join(this.dataDir, 'files');
     this.uploadDir = path.join(this.dataDir, 'uploads');
     this.versionsDir = path.join(this.dataDir, 'versions');
@@ -65,6 +67,39 @@ class FileStore {
     fs.mkdirSync(this.uploadDir, { recursive: true });
     fs.mkdirSync(this.versionsDir, { recursive: true });
     this.items = this.loadIndex();
+  }
+
+  stats() {
+    let totalBytes = 0;
+    let versionCount = 0;
+    for (const it of this.items) {
+      totalBytes += Number(it.size) || 0;
+      if (Array.isArray(it.versions)) {
+        versionCount += it.versions.length;
+        for (const v of it.versions) {
+          totalBytes += Number(v.size) || 0;
+        }
+      }
+    }
+    return {
+      fileCount: this.items.length,
+      versionCount,
+      totalBytes,
+    };
+  }
+
+  enforceQuota(incomingBytes) {
+    if (!(this.quotaBytes > 0)) {
+      return;
+    }
+    const used = this.stats().totalBytes;
+    if (used + incomingBytes > this.quotaBytes) {
+      throw new StorageError(
+        402,
+        'QUOTA_EXCEEDED',
+        'Workspace storage quota exceeded (' + used + ' + ' + incomingBytes + ' > ' + this.quotaBytes + ').'
+      );
+    }
   }
 
   loadIndex() {
@@ -147,7 +182,7 @@ class FileStore {
       sha256: existing.sha256,
       updatedAt: existing.updatedAt,
     });
-    while (versions.length > MAX_VERSIONS) {
+    while (versions.length > this.maxVersions) {
       const dropped = versions.shift();
       try {
         fs.unlinkSync(path.join(dir, 'v' + dropped.rev + '.bin'));
@@ -203,10 +238,11 @@ class FileStore {
     } else {
       id = crypto.randomBytes(12).toString('hex');
     }
+    const buf = input.buffer;
+    this.enforceQuota(buf.length);
     if (existing !== null) {
       this.archiveVersion(existing);
     }
-    const buf = input.buffer;
     const meta = {
       id: id,
       name: input.name !== undefined ? safeDisplayName(input.name) : (existing ? existing.name : id),
@@ -342,6 +378,7 @@ class FileStore {
     if (!Number.isInteger(totalSize) || totalSize < 0 || totalSize > this.uploadMaxBytes) {
       throw new StorageError(413, 'BODY_TOO_LARGE', 'totalSize exceeds the upload limit.');
     }
+    this.enforceQuota(totalSize);
     if (!Number.isInteger(chunkSize) || chunkSize <= 0 || chunkSize > 8 * 1024 * 1024) {
       throw new StorageError(400, 'INVALID_BODY', 'chunkSize must be between 1 and 8MB.');
     }

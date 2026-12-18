@@ -12,14 +12,45 @@ All endpoints require Bearer auth (see [README.md](README.md)). All responses ar
 - **Session / 会话**: `{ sessionId, title, provider, createdAt }`. Owned by the hub; in-memory in the prototype.
   由 Hub 持有；原型阶段存内存。
 - **Message / 消息**: `{ id, role: "user" | "assistant", content, status: "complete" | "streaming" | "failed", createdAt }`.
-- **Provider adapter / Provider 适配器**: produces SSE events only; never touches transport, session storage, or delivery. Registered: `mock` (active), `openclaw` (stub until the backend reaches Mac mini).
-  只产出 SSE 事件，不接触传输、会话存储与分发。已注册：`mock`（启用中）、`openclaw`（占位，待后端迁移 Mac mini 后接入）。
+- **Provider adapter / Provider 适配器**: produces SSE events only; never touches transport, session storage, or delivery. Registered:
+  - `mock`: zero-dependency built-in stub (active by default when no OpenClaw gateway is configured).
+  - `openclaw`: self-hosted OpenClaw gateway (`gatewayUrl` / `GNX_OPENCLAW_URL`, `gatewayToken` / `GNX_OPENCLAW_TOKEN`, `agentId`), always free (`entitlements.openClaw`), currently the sole active AI Agent integration path.
+  - Note: Built-in `gnx_agent` (GNX Harness) is intentionally deferred until core cloud/sync features finish; requesting `gnx_agent` returns `501 HARNESS_NOT_READY`.
+  只产出 SSE 事件，不接触传输、会话存储与分发。当前仅开放：`mock`（无外部模型兜底）、`openclaw`（自托管 OpenClaw 网关）；自研 Harness（`gnx_agent`）留待基础云端能力完成后补齐。
 
 ## Endpoints / 接口
 
+### `GET /agent/providers` — provider availability / 查询已注册 Agent 引擎
+
+Response `200`:
+```json
+{
+  "defaultProvider": "mock",
+  "harnessReady": false,
+  "providers": [
+    {
+      "id": "mock",
+      "capabilities": ["chat", "streaming"],
+      "configured": true,
+      "allowedByPlan": true
+    },
+    {
+      "id": "openclaw",
+      "capabilities": ["chat", "streaming", "memory", "self_hosted", "harness"],
+      "configured": false,
+      "allowedByPlan": true
+    }
+  ]
+}
+```
+
+### `GET /agent/config` & `POST /agent/config` — host OpenClaw configuration / 宿主 OpenClaw 配置
+
+Requires `host_token` (`403 HOST_ADMIN_ONLY` for non-host `signed_license` tokens). Secret `openclaw.gatewayToken` is stored locally (`agent_config.json`, `0600`) and always redacted in responses (`hasToken` boolean). `POST` accepts partial updates for `defaultProvider`, `openclaw`, and optional `keepExistingSecrets: true`.
+
 ### `POST /agent/sessions` — create session / 创建会话
 
-Request: `{}` (optional `title: string`). 响应 `201`:
+Request: `{}` (optional `title: string`, `provider?: "mock" | "openclaw"`). Requesting `gnx_agent` returns `501 HARNESS_NOT_READY`; unknown provider returns `400 INVALID_PROVIDER`. Precondition checks on `POST /agent/sessions/:id/messages` may return `503 AGENT_NOT_CONFIGURED`. 响应 `201`:
 ```json
 { "sessionId": "sess_xxx", "provider": "mock", "createdAt": "2026-11-28T09:00:00.000Z" }
 ```

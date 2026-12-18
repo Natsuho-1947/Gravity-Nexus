@@ -27,6 +27,11 @@ const { NetworkConfigStore } = require('./lucky/config');
 const { DdnsScheduler } = require('./lucky/ddns');
 const { resolveActiveCertFiles, issueCertificateDns01, needsAutoRenew } = require('./lucky/acme');
 const { handleNetworkRoutes } = require('./lucky/routes');
+const { resolveAuthContext, EntitlementError } = require('./platform/entitlements');
+const { WorkspaceRegistry } = require('./platform/workspaces');
+const { handlePlatformRoutes } = require('./platform/routes');
+const { AgentConfigStore } = require('./agent/config');
+const { createProviderRegistry } = require('./agent/providers');
 
 // PR #11 review fix: GNX_PORT / GNX_DATA_DIR allow the test suite to spawn an
 // isolated instance on a private port + temp dir so real data is never touched.
@@ -52,37 +57,58 @@ const CONFIG_FILE = process.env.GNX_CONFIG_FILE && process.env.GNX_CONFIG_FILE !
   ? process.env.GNX_CONFIG_FILE : '';
 const networkStore = new NetworkConfigStore({ dataDir: DATA_DIR, configFile: CONFIG_FILE });
 const LISTEN_PORT = networkStore.effectiveLanPort();
-const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
+const taskStores = new Map(); // workspaceId -> { filePath, tasks, syncedAt, registryRev, processedOpIds }
 
-function loadTasksFromDisk() {
+function getTaskStore(workspaceId = 'default') {
+  const wid = typeof workspaceId === 'string' && workspaceId !== '' ? workspaceId : 'default';
+  let st = taskStores.get(wid);
+  if (st) {
+    return st;
+  }
+  const filePath = wid === 'default'
+    ? path.join(DATA_DIR, 'tasks.json')
+    : path.join(DATA_DIR, 'workspaces', wid, 'tasks.json');
+  st = {
+    filePath,
+    tasks: [],
+    syncedAt: null,
+    registryRev: 0,
+    processedOpIds: [],
+  };
   try {
-    const raw = fs.readFileSync(TASKS_FILE, 'utf8');
+    const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed.tasks)) {
-      agentTasks = parsed.tasks;
-      agentTasksSyncedAt = typeof parsed.syncedAt === 'string' ? parsed.syncedAt : null;
-      registryRev = typeof parsed.registryRev === 'number' && parsed.registryRev > 0 ? parsed.registryRev : agentTasks.length;
-      processedOpIds = Array.isArray(parsed.processedOpIds) ? parsed.processedOpIds : [];
-      console.log('[GNX] agent tasks restored from disk: ' + agentTasks.length + ' item(s), registryRev=' + registryRev + ', syncedAt=' + agentTasksSyncedAt);
+      st.tasks = parsed.tasks;
+      st.syncedAt = typeof parsed.syncedAt === 'string' ? parsed.syncedAt : null;
+      st.registryRev = typeof parsed.registryRev === 'number' && parsed.registryRev > 0
+        ? parsed.registryRev : st.tasks.length;
+      st.processedOpIds = Array.isArray(parsed.processedOpIds) ? parsed.processedOpIds : [];
+      if (wid === 'default') {
+        console.log('[GNX] agent tasks restored from disk: ' + st.tasks.length + ' item(s), registryRev=' + st.registryRev + ', syncedAt=' + st.syncedAt);
+      }
     }
   } catch (e) {
-    // First run or unreadable file: start empty. / 首次运行或文件不可读：从空清单开始。
+    // First run or unreadable file: start empty.
   }
+  taskStores.set(wid, st);
+  return st;
 }
 
-function persistTasksToDisk() {
+function persistTaskStore(st) {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    const dir = path.dirname(st.filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
     }
-    const tmp = TASKS_FILE + '.tmp';
+    const tmp = st.filePath + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({
-      tasks: agentTasks,
-      syncedAt: agentTasksSyncedAt,
-      registryRev: registryRev,
-      processedOpIds: processedOpIds,
+      tasks: st.tasks,
+      syncedAt: st.syncedAt,
+      registryRev: st.registryRev,
+      processedOpIds: st.processedOpIds,
     }));
-    fs.renameSync(tmp, TASKS_FILE); // Atomic on same filesystem. / 同文件系统下原子替换。
+    fs.renameSync(tmp, st.filePath); // Atomic on same filesystem.
   } catch (e) {
     console.error('[GNX] failed to persist agent tasks: ' + (e && e.message ? e.message : String(e)));
   }
@@ -159,49 +185,30 @@ function emit(session, event) {
   }
 }
 
-class MockProvider {
-  constructor() {
-    this.id = 'mock';
-    this.capabilities = ['chat', 'streaming'];
-  }
+const providers = createProviderRegistry(null); // Re-bound below after DATA_DIR/agentConfigStore init
+let agentConfigStoreRef = null;
 
-  async processMessage(session, content, emit) {
-    emit({ type: 'task.update', taskState: 'running' });
-    const reply =
-      '收到："' + content + '"。\n' +
-      '我是 Mock Provider，Agent Hub 的流式链路已打通。' +
-      'OpenClaw 适配器将在后端迁移到 Mac mini 后接入，届时由真实 Agent 接管会话。';
-    for (const ch of reply) {
-      emit({ type: 'message.delta', text: ch });
-      await sleep(25);
+function resolveDefaultProvider() {
+  const envProvider = typeof process.env.GNX_AGENT_PROVIDER === 'string' ? process.env.GNX_AGENT_PROVIDER.trim() : '';
+  if (envProvider && Object.prototype.hasOwnProperty.call(providers, envProvider)) {
+    return envProvider;
+  }
+  if (agentConfigStoreRef) {
+    const cfgProvider = agentConfigStoreRef.load().defaultProvider;
+    if (cfgProvider && Object.prototype.hasOwnProperty.call(providers, cfgProvider)) {
+      return cfgProvider;
     }
-    emit({ type: 'task.update', taskState: 'succeeded' });
   }
+  return 'mock';
 }
 
-class OpenClawProvider {
-  // Registered stub: the real adapter talks to the OpenClaw gateway on the
-  // Mac mini and is wired in when the backend leaves this device.
-  // 已注册的占位实现：真实适配器对接 Mac mini 上的 OpenClaw 网关，
-  // 待后端迁移后接入。
-  constructor() {
-    this.id = 'openclaw';
-    this.capabilities = ['chat', 'streaming', 'memory'];
-    this.available = false;
-  }
-
-  async processMessage() {
-    throw new Error('OpenClaw adapter is not configured on this host yet.');
-  }
-}
-
-const providers = { mock: new MockProvider(), openclaw: new OpenClawProvider() };
-const ACTIVE_PROVIDER = 'mock';
-
-function runProvider(session, content, assistantMessageId) {
+function runProvider(session, content, assistantMessageId, runtimeCtx) {
   const provider = providers[session.provider];
   let settled = false;
   let timer = null;
+  const timeoutMs = Number(process.env.GNX_AGENT_TIMEOUT_MS) > 0
+    ? Number(process.env.GNX_AGENT_TIMEOUT_MS)
+    : (session.provider === 'mock' ? PROVIDER_TIMEOUT_MS : 90000);
 
   const finish = (err) => {
     if (settled) {
@@ -220,9 +227,9 @@ function runProvider(session, content, assistantMessageId) {
       }
       emit(session, {
         type: 'error',
-        code: err.message === 'PROVIDER_TIMEOUT' ? 'PROVIDER_TIMEOUT' : 'PROVIDER_ERROR',
+        code: err.message === 'PROVIDER_TIMEOUT' ? 'PROVIDER_TIMEOUT' : (err.code || 'PROVIDER_ERROR'),
         message: err.message === 'PROVIDER_TIMEOUT'
-          ? 'Provider timed out after ' + PROVIDER_TIMEOUT_MS + 'ms; no duplicate side effects were produced.'
+          ? 'Provider timed out after ' + timeoutMs + 'ms; no duplicate side effects were produced.'
           : String(err.message || err),
       });
       emit(session, { type: 'task.update', taskState: 'failed' });
@@ -237,7 +244,7 @@ function runProvider(session, content, assistantMessageId) {
 
   timer = setTimeout(() => {
     finish(new Error('PROVIDER_TIMEOUT'));
-  }, PROVIDER_TIMEOUT_MS);
+  }, timeoutMs);
 
   const dispatch = (event) => {
     if (event.type === 'message.delta' && typeof event.text === 'string') {
@@ -250,7 +257,7 @@ function runProvider(session, content, assistantMessageId) {
   };
 
   Promise.resolve()
-    .then(() => provider.processMessage(session, content, dispatch))
+    .then(() => provider.processMessage(session, content, dispatch, runtimeCtx))
     .then(() => finish(null))
     .catch((e) => finish(e));
 }
@@ -258,6 +265,7 @@ function runProvider(session, content, assistantMessageId) {
 function sessionSummary(session) {
   return {
     sessionId: session.id,
+    title: session.title || '',
     provider: session.provider,
     createdAt: session.createdAt,
     messageCount: session.messages.length,
@@ -267,36 +275,58 @@ function sessionSummary(session) {
 
 const AGENT_ROUTE_RE = /^\/agent\/sessions(?:\/([^/]+))?(?:\/(messages|events))?$/;
 
-function handleAgentRoutes(req, res, url) {
+function handleAgentRoutes(req, res, url, runtimeCtx) {
   const match = url.pathname.match(AGENT_ROUTE_RE);
   if (!match) {
     return false;
   }
+  const workspaceId = runtimeCtx && runtimeCtx.authCtx ? runtimeCtx.authCtx.workspaceId : 'default';
   const sessionId = match[1] || null;
   const action = match[2] || null;
-  const session = sessionId !== null ? sessions.get(sessionId) : null;
+  const rawSession = sessionId !== null ? sessions.get(sessionId) : null;
+  const session = rawSession && rawSession.workspaceId === workspaceId ? rawSession : null;
 
   if (sessionId === null && action === null) {
     if (req.method === 'GET') {
-      return send(res, 200, { sessions: Array.from(sessions.values()).map(sessionSummary) });
+      const scoped = Array.from(sessions.values())
+        .filter((s) => s.workspaceId === workspaceId)
+        .map(sessionSummary);
+      return send(res, 200, { sessions: scoped });
     }
     if (req.method === 'POST') {
       return readBody(req)
         .then((body) => {
           let title = '';
+          let requestedProvider = '';
           try {
             const parsed = JSON.parse(body);
             if (parsed && typeof parsed.title === 'string') {
               title = parsed.title;
             }
+            if (parsed && typeof parsed.provider === 'string') {
+              requestedProvider = parsed.provider.trim();
+            }
           } catch (e) {
             // Empty or non-JSON body is acceptable for session creation.
           }
+          const providerId = requestedProvider || resolveDefaultProvider();
+          if (providerId === 'gnx_agent') {
+            return sendError(
+              res,
+              501,
+              'HARNESS_NOT_READY',
+              'GNX Agent 需自研 Harness 完成后开放，当前仅支持 OpenClaw 或 Mock 模式。'
+            );
+          }
+          if (!Object.prototype.hasOwnProperty.call(providers, providerId)) {
+            return sendError(res, 400, 'INVALID_PROVIDER', 'Unknown agent provider: ' + providerId);
+          }
           const now = new Date().toISOString();
-          const session = {
+          const created = {
             id: newId('sess'),
+            workspaceId: workspaceId,
             title: title,
-            provider: ACTIVE_PROVIDER,
+            provider: providerId,
             createdAt: now,
             messages: [],
             pending: [],
@@ -304,11 +334,11 @@ function handleAgentRoutes(req, res, url) {
             busy: false,
             taskState: 'idle',
           };
-          sessions.set(session.id, session);
+          sessions.set(created.id, created);
           return send(res, 201, {
-            sessionId: session.id,
-            provider: session.provider,
-            createdAt: session.createdAt,
+            sessionId: created.id,
+            provider: created.provider,
+            createdAt: created.createdAt,
           });
         })
         .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
@@ -346,6 +376,16 @@ function handleAgentRoutes(req, res, url) {
           if (session.busy) {
             return sendError(res, 409, 'TASK_IN_PROGRESS', 'A message is still being processed; wait for it to finish before sending another.');
           }
+          const provider = providers[session.provider];
+          if (provider && typeof provider.checkPreconditions === 'function') {
+            try {
+              provider.checkPreconditions(runtimeCtx);
+            } catch (preErr) {
+              const status = preErr.status || 402;
+              const code = preErr.code || 'ENTITLEMENT_ERROR';
+              return sendError(res, status, code, preErr.message);
+            }
+          }
           const now = new Date().toISOString();
           const userMessage = { id: newId('msg'), role: 'user', content: content, status: 'complete', createdAt: now };
           const assistantMessage = { id: newId('msg'), role: 'assistant', content: '', status: 'streaming', createdAt: now };
@@ -358,7 +398,7 @@ function handleAgentRoutes(req, res, url) {
             assistantMessageId: assistantMessage.id,
             taskState: session.taskState,
           });
-          runProvider(session, content, assistantMessage.id);
+          runProvider(session, content, assistantMessage.id, runtimeCtx);
         })
         .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
     }
@@ -405,18 +445,20 @@ function handleAgentRoutes(req, res, url) {
 // opId idempotency window. The client stays canonical (D-019).
 // v0.3（任务同步契约，packages/api-contracts/task-sync.md）：
 // 版本感知镜像：墓碑、单调 registryRev、opId 幂等窗口。权威仍在客户端（D-019）。
-let agentTasks = [];
-let agentTasksSyncedAt = null;
-let registryRev = 0;
-let processedOpIds = [];
-
-function findTask(entityId) {
-  for (const t of agentTasks) {
+function findTaskInStore(st, entityId) {
+  for (const t of st.tasks) {
     if (t.id === entityId) {
       return t;
     }
   }
   return null;
+}
+
+function rememberOpIdInStore(st, opId) {
+  st.processedOpIds.push(opId);
+  while (st.processedOpIds.length > OPID_WINDOW) {
+    st.processedOpIds.shift();
+  }
 }
 
 // Issue #7 (Schedule v8 §4.1): resolve the entity type of a stored/persisted
@@ -475,31 +517,8 @@ function normalizeTask(t, revision, deleted) {
   return record;
 }
 
-function rememberOpId(opId) {
-  processedOpIds.push(opId);
-  while (processedOpIds.length > OPID_WINDOW) {
-    processedOpIds.shift();
-  }
-}
-
-// POST /agent/tasks/ops — batch operations with per-op revision checks.
-// Issue #7 (Schedule v8 §4.1): nine-step pipeline with entity-type guards —
-// ① basic validation ② op entityType resolution (absent → 'project',
-// empty string or non-string → invalid, PR #11 fix ⑥) ③ opId idempotency
-// ④ locate record + stored type ⑤ type guard (op type ≠ stored type →
-// invalid, rejected with a log) ⑥a payload must be a non-null, non-array
-// object ⑥b payload entityType absent → filled with op type, explicit
-// mismatch → invalid ⑦ normalizeTask (missing entityType → 'project') ⑧
-// persist. Invariant: the persisted record's entityType always equals the
-// op's resolved type.
-// POST /agent/tasks/ops —— 批量操作，逐条按版本校验（applied/conflict/duplicate/invalid）。
-// 九步流水线（含实体类型守卫）：①基础校验 ②操作实体类型解析（缺失→'project'，
-// 空串/非字符串→invalid，PR #11 修复⑥）③opId 幂等 ④定位记录与已存类型
-// ⑤类型守卫（操作类型≠已存类型 →invalid 并留拒绝日志）⑥a payload 须为非 null
-// 非数组对象 ⑥b payload 的 entityType 缺失→补操作类型，显式不一致→invalid
-// ⑦normalizeTask（缺失补 'project'）⑧落盘。
-// 不变量：落盘记录的 entityType 恒等于操作的解析类型。
-function handleTaskOps(req, res) {
+function handleTaskOps(req, res, workspaceId) {
+  const st = getTaskStore(workspaceId);
   return readBody(req)
     .then((body) => {
       let deviceId = '';
@@ -530,26 +549,21 @@ function handleTaskOps(req, res) {
           continue;
         }
         // ② op entityType: absent → 'project' (legacy ops), non-string → invalid.
-        // ② 操作实体类型：缺失 → 'project'（旧格式操作），非字符串 → invalid。
         const opEntityType = resolveOpEntityType(op);
         if (opEntityType === null) {
           results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
           continue;
         }
-        // ③ opId idempotency window / opId 幂等窗口
-        if (processedOpIds.indexOf(opId) >= 0) {
+        // ③ opId idempotency window
+        if (st.processedOpIds.indexOf(opId) >= 0) {
           results.push({ opId: opId, entityId: entityId, status: 'duplicate', revision: 0 });
           continue;
         }
-        // ④ locate the record and its persisted type / 定位记录及其落盘类型
-        const stored = findTask(entityId);
+        // ④ locate the record and its persisted type
+        const stored = findTaskInStore(st, entityId);
         const storedEntityType = resolveEntityType(stored);
         const storedRev = stored === null ? 0 : (typeof stored.revision === 'number' ? stored.revision : 1);
-        // ⑤ type guard: an op may only operate on a record of its own entity
-        // type. Mismatch → invalid (rejected, logged); never silently applied
-        // across types (prevents a project edit from clobbering a schedule).
-        // ⑤ 类型守卫：操作只允许作用于同类型记录。不一致 → invalid（拒绝并留日志），
-        // 绝不跨类型静默改写（防止项目编辑覆盖日程记录）。
+        // ⑤ type guard
         if (stored !== null && opEntityType !== storedEntityType) {
           console.log('[GNX] task op rejected (entity type mismatch): entityId=' + entityId +
             ', opEntityType=' + opEntityType + ', storedEntityType=' + storedEntityType + ', opId=' + opId);
@@ -561,8 +575,8 @@ function handleTaskOps(req, res) {
           stored.revision = newRev;
           stored.lastModifiedBy = (op.actor === 'agent' || op.actor === 'system') ? op.actor : 'user';
           stored.updatedAt = new Date().toISOString();
-          registryRev += 1;
-          rememberOpId(opId);
+          st.registryRev += 1;
+          rememberOpIdInStore(st, opId);
           appliedCount += 1;
           results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
           continue;
@@ -575,30 +589,20 @@ function handleTaskOps(req, res) {
           continue;
         }
         if (stored === null && baseRev !== 0) {
-          // No record but the client expected one: surface as conflict (currentRev 0).
-          // 记录不存在但客户端以为存在：按冲突返回（currentRev 0）。
           results.push({ opId: opId, entityId: entityId, status: 'conflict', revision: 0, currentRev: 0, currentRecord: null });
           continue;
         }
         if (opType === 'delete') {
-          // stored === null && baseRev === 0: nothing to delete; idempotent no-op apply.
-          // 记录不存在且 baseRev 为 0：无可删，幂等空应用。
-          registryRev += 1;
-          rememberOpId(opId);
+          st.registryRev += 1;
+          rememberOpIdInStore(st, opId);
           appliedCount += 1;
           results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
           continue;
         }
-        // ⑥a upsert payload must be a non-null, non-array object (v8 §4.1):
-        // primitives/arrays carry no entity fields and must not be persisted.
-        // ⑥a upsert 载荷须为非 null 非数组对象：原始值/数组不含实体字段，不得落盘。
         if (op.payload === null || typeof op.payload !== 'object' || Array.isArray(op.payload)) {
           results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
           continue;
         }
-        // ⑥b payload entityType: absent → filled with the op's resolved type;
-        // explicitly present but different → invalid (rejected, logged).
-        // ⑥b 载荷实体类型：缺失 → 补操作解析类型；显式但不一致 → invalid（拒绝并留日志）。
         const payloadEntityType = op.payload.entityType;
         if (payloadEntityType === undefined || payloadEntityType === null || payloadEntityType === '') {
           op.payload.entityType = opEntityType;
@@ -608,60 +612,47 @@ function handleTaskOps(req, res) {
           results.push({ opId: opId, entityId: entityId, status: 'invalid', revision: 0 });
           continue;
         }
-        // ⑦⑧ normalize + persist (opType === 'upsert' with matching base revision
-        // or fresh create at baseRev 0) / 归一化并落盘（版本匹配的 upsert 或 baseRev 0 新建）
         const record = normalizeTask(op.payload, newRev, false);
         record.id = entityId;
-        // Issue #4 backward compatibility: an old client (pre-done payload) edits the
-        // task without done/doneAt fields. Preserve the stored completion state instead
-        // of letting the field-less payload wipe it. New clients always send done.
-        // 旧客户端（不支持完成状态）编辑时载荷不含 done/doneAt：从既有记录保留完成态，
-        // 防止旧客户端的普通编辑误清 done=true；新客户端载荷必含 done，按载荷为准。
         if (typeof record.done !== 'boolean' && typeof record.doneAt !== 'string' && stored !== null) {
           record.done = stored.done === true;
           record.doneAt = typeof stored.doneAt === 'string' ? stored.doneAt : '';
         }
         if (stored === null) {
-          agentTasks.push(record);
+          st.tasks.push(record);
         } else {
-          agentTasks[agentTasks.indexOf(stored)] = record;
+          st.tasks[st.tasks.indexOf(stored)] = record;
         }
-        registryRev += 1;
-        rememberOpId(opId);
+        st.registryRev += 1;
+        rememberOpIdInStore(st, opId);
         appliedCount += 1;
         results.push({ opId: opId, entityId: entityId, status: 'applied', revision: newRev });
       }
       if (appliedCount > 0) {
-        agentTasksSyncedAt = new Date().toISOString();
-        persistTasksToDisk();
-        console.log('[GNX] task ops applied: ' + appliedCount + '/' + ops.length + ' op(s), registryRev=' + registryRev + ', deviceId=' + (deviceId || '?'));
+        st.syncedAt = new Date().toISOString();
+        persistTaskStore(st);
+        console.log('[GNX] task ops applied: ' + appliedCount + '/' + ops.length + ' op(s), registryRev=' + st.registryRev + ', deviceId=' + (deviceId || '?'));
       }
-      return send(res, 200, { results: results, registryRev: registryRev });
+      return send(res, 200, { results: results, registryRev: st.registryRev });
     })
     .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
 }
 
-function handleTaskRoutes(req, res, url) {
+function handleTaskRoutes(req, res, url, workspaceId = 'default') {
   if (url.pathname === '/agent/tasks/ops') {
     if (req.method === 'POST') {
-      return handleTaskOps(req, res);
+      return handleTaskOps(req, res, workspaceId);
     }
     return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use POST.');
   }
   if (url.pathname !== '/agent/tasks') {
     return false;
   }
+  const st = getTaskStore(workspaceId);
   if (req.method === 'GET') {
-    return send(res, 200, { tasks: agentTasks, registryRev: registryRev, syncedAt: agentTasksSyncedAt });
+    return send(res, 200, { tasks: st.tasks, registryRev: st.registryRev, syncedAt: st.syncedAt });
   }
   if (req.method === 'POST') {
-    // Deprecated legacy full-replacement sync (task-sync.md §6). Kept during
-    // the v0.3 transition; records are normalized with revision bookkeeping.
-    // Issue #4: an old client full-syncing without done/doneAt fields must not
-    // wipe stored completion state — preserve per id, same rule as /ops.
-    // 已废弃的全量替换同步（task-sync.md 第 6 节）。过渡期保留；记录补齐版本记账。
-    // 旧客户端全量同步载荷不含 done/doneAt 时不得清掉已存完成态——按 id 保留，
-    // 与 /agent/tasks/ops 同一规则。
     return readBody(req)
       .then((body) => {
         let tasks = [];
@@ -671,31 +662,25 @@ function handleTaskRoutes(req, res, url) {
             tasks = parsed.tasks;
           }
         } catch (e) {
-          // fall through to validation below / 交由下方校验处理
+          // fall through to validation below
         }
-        // Issue #7 (Schedule v8 §3): refuse the legacy whole-table replacement
-        // when the registry already holds data such a client cannot represent —
-        // otherwise the replace would silently wipe it. Refused when any
-        // schedule record, tombstone, or unknown entity type is present.
-        // 全量替换同步在登记表已含旧客户端无法表达的数据时拒绝，防止整表 map 替换
-        // 静默清空：存在任一日程记录 / 墓碑 / 未知实体类型 → 409。
-        if (agentTasks.some((t) => resolveEntityType(t) === 'schedule')) {
+        if (st.tasks.some((t) => resolveEntityType(t) === 'schedule')) {
           return sendError(res, 409, 'SCHEDULE_RECORDS_PRESENT', 'Legacy full-table sync refused: registry contains schedule records.');
         }
-        if (agentTasks.some((t) => t.deleted === true)) {
+        if (st.tasks.some((t) => t.deleted === true)) {
           return sendError(res, 409, 'TOMBSTONES_PRESENT', 'Legacy full-table sync refused: registry contains tombstones.');
         }
-        if (agentTasks.some((t) => {
+        if (st.tasks.some((t) => {
           const et = resolveEntityType(t);
           return et !== 'project' && et !== 'schedule';
         })) {
           return sendError(res, 409, 'UNKNOWN_ENTITY_TYPES_PRESENT', 'Legacy full-table sync refused: registry contains unknown entity types.');
         }
         const prevById = {};
-        for (const t of agentTasks) {
+        for (const t of st.tasks) {
           prevById[t.id] = t;
         }
-        agentTasks = tasks.map((t) => {
+        st.tasks = tasks.map((t) => {
           const record = normalizeTask(t, typeof t.revision === 'number' && t.revision >= 1 ? t.revision : 1, false);
           const prev = prevById[record.id];
           if (typeof record.done !== 'boolean' && typeof record.doneAt !== 'string' && prev !== undefined) {
@@ -704,20 +689,19 @@ function handleTaskRoutes(req, res, url) {
           }
           return record;
         });
-        agentTasksSyncedAt = new Date().toISOString();
-        registryRev += 1;
-        persistTasksToDisk();
-        console.log('[GNX] agent tasks synced (legacy): ' + agentTasks.length + ' item(s) at ' + agentTasksSyncedAt);
-        return send(res, 200, { ok: true, count: agentTasks.length, syncedAt: agentTasksSyncedAt });
+        st.syncedAt = new Date().toISOString();
+        st.registryRev += 1;
+        persistTaskStore(st);
+        console.log('[GNX] agent tasks synced (legacy): ' + st.tasks.length + ' item(s) at ' + st.syncedAt);
+        return send(res, 200, { ok: true, count: st.tasks.length, syncedAt: st.syncedAt });
       })
       .catch(() => sendError(res, 413, 'BODY_TOO_LARGE', 'Request body exceeds 64KB.'));
   }
   return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');
 }
 
-// Restore the mirrored registry before the server starts accepting requests.
-// 服务开始受理请求前恢复镜像登记表。
-loadTasksFromDisk();
+// Restore the default mirrored registry before the server starts accepting requests.
+getTaskStore('default');
 
 // Storage Node prototype: its own data dir (files + index), never mixed with tasks.json.
 // Storage Node 原型：独立数据目录（文件 + 索引），绝不与 tasks.json 混用。
@@ -727,12 +711,26 @@ const STORAGE_DIR = process.env.GNX_STORAGE_DIR && process.env.GNX_STORAGE_DIR !
 const STORAGE_UPLOAD_MAX_BYTES = Number(process.env.GNX_STORAGE_CHUNK_MAX_BYTES) > 0
   ? Number(process.env.GNX_STORAGE_CHUNK_MAX_BYTES)
   : 64 * 1024 * 1024;
-const storageStore = new FileStore({ dataDir: STORAGE_DIR, uploadMaxBytes: STORAGE_UPLOAD_MAX_BYTES });
 const STORAGE_MAX_BYTES = Number(process.env.GNX_STORAGE_MAX_BYTES) > 0
   ? Number(process.env.GNX_STORAGE_MAX_BYTES)
   : 16 * 1024 * 1024;
-storageStore.maxBytes = STORAGE_MAX_BYTES;
-const clipboardStore = new ClipboardStore({ dataDir: DATA_DIR });
+const DEPLOYMENT_MODE = process.env.GNX_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'self_hosted';
+const DEFAULT_PLAN = process.env.GNX_PLAN || (DEPLOYMENT_MODE === 'cloud' ? 'free' : 'self_hosted');
+const LICENSE_SECRET = typeof process.env.GNX_LICENSE_SECRET === 'string' ? process.env.GNX_LICENSE_SECRET : '';
+
+const agentConfigStore = new AgentConfigStore({ dataDir: DATA_DIR });
+agentConfigStoreRef = agentConfigStore;
+Object.assign(providers, createProviderRegistry(agentConfigStore));
+
+const workspaceRegistry = new WorkspaceRegistry({
+  dataDir: DATA_DIR,
+  defaultStorageDir: STORAGE_DIR,
+  fileMaxBytes: STORAGE_MAX_BYTES,
+  uploadMaxBytes: STORAGE_UPLOAD_MAX_BYTES,
+});
+const defaultWs = workspaceRegistry.getWorkspace('default');
+const storageStore = defaultWs.fileStore;
+const clipboardStore = defaultWs.clipboardStore;
 const ddnsScheduler = new DdnsScheduler(networkStore);
 
 let httpsServer = null;
@@ -768,23 +766,55 @@ function requestHandler(req, res) {
     return send(res, 200, { status: 'ok' });
   }
 
-  // Bearer token check for everything else. / 其余路径一律校验 Bearer token。
-  const auth = req.headers['authorization'] || '';
-  if (auth !== 'Bearer ' + networkStore.effectiveToken()) {
+  // Bearer token + multi-tenant license context check. / 校验宿主 token 或签名订阅凭证。
+  const authCtx = resolveAuthContext(req, {
+    hostToken: networkStore.effectiveToken(),
+    deploymentMode: DEPLOYMENT_MODE,
+    defaultPlan: DEFAULT_PLAN,
+    licenseSecret: LICENSE_SECRET,
+  });
+  if (!authCtx) {
     return sendError(res, 401, 'UNAUTHORIZED', 'Missing or invalid token.');
   }
+  if (authCtx.expired) {
+    return sendError(res, 401, 'LICENSE_EXPIRED', 'Subscription or license token has expired.');
+  }
+
+  const workspace = workspaceRegistry.getWorkspace(authCtx.workspaceId, authCtx.entitlements);
+  try {
+    workspace.devices.touchAndCheck(req, authCtx.entitlements.maxDevices);
+  } catch (devErr) {
+    if (devErr instanceof EntitlementError) {
+      return sendError(res, devErr.status, devErr.code, devErr.message);
+    }
+    return sendError(res, 403, 'DEVICE_LIMIT_REACHED', 'Device registration blocked.');
+  }
+
+  const runtimeCtx = { authCtx, workspace };
 
   if (AGENT_ROUTE_RE.test(url.pathname)) {
-    handleAgentRoutes(req, res, url);
+    handleAgentRoutes(req, res, url, runtimeCtx);
     return;
   }
 
-  if (handleTaskRoutes(req, res, url)) {
+  if (handlePlatformRoutes(req, res, url, {
+    authCtx,
+    workspace,
+    workspaceRegistry,
+    agentConfigStore,
+    providers,
+    send,
+    sendError,
+  })) {
+    return;
+  }
+
+  if (handleTaskRoutes(req, res, url, authCtx.workspaceId)) {
     return;
   }
 
   if (handleStorageRoutes(req, res, url, {
-    store: storageStore,
+    store: workspace.fileStore,
     send: send,
     sendError: sendError,
   })) {
@@ -792,11 +822,16 @@ function requestHandler(req, res) {
   }
 
   if (handleClipboardRoutes(req, res, url, {
-    store: clipboardStore,
+    store: workspace.clipboardStore,
+    workspaceId: workspace.workspaceId,
     send: send,
     sendError: sendError,
   })) {
     return;
+  }
+
+  if (url.pathname.indexOf('/workspace/network') === 0 && authCtx.source !== 'host_token') {
+    return sendError(res, 403, 'HOST_ADMIN_ONLY', 'Host network settings cannot be modified by tenant tokens.');
   }
 
   if (handleNetworkRoutes(req, res, url, {
@@ -818,6 +853,11 @@ function requestHandler(req, res) {
       version: API_VERSION,
       phase: PHASE,
       serverTime: new Date().toISOString(),
+      workspaceId: authCtx.workspaceId,
+      deploymentMode: authCtx.deploymentMode,
+      plan: authCtx.plan,
+      entitlements: authCtx.entitlements,
+      usage: workspaceRegistry.usageSummary(authCtx.workspaceId, authCtx.entitlements),
     });
   }
 
