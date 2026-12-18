@@ -31,7 +31,20 @@ import {
 import { KEY_NOTES_SSE_CONNECTED } from '../net/NoteSseClient';
 
 @Component
-export struct NotesPage {
+struct NoteEditorSheet {
+  @Prop hostPaneWidth: number = 0;
+  @Prop hostPaneHeight: number = 0;
+  @Prop initialNoteId: string = '';
+  @Prop initialMode: string = 'markdown';
+  @Prop initialTitle: string = '';
+  @Prop initialContent: string = '';
+  @Prop initialTagsJson: string = '[]';
+  @Prop initialColor: string = '';
+  @Prop initialPinned: boolean = false;
+  @Prop @Watch('onInitialPropsSync') editorSessionKey: number = 0;
+  onClose: () => void = () => {
+  };
+
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
@@ -39,29 +52,12 @@ export struct NotesPage {
   @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
-  @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
-  @StorageLink(KEY_NOTES_SYNC_ENABLED) private notesSyncRaw: string = '1';
-  @StorageLink(KEY_NOTES_STATE) @Watch('onStoreTick') private notesStateJson: string = '';
-  @StorageLink(KEY_NOTES_TICK) @Watch('onStoreTick') private notesTick: number = 0;
-  @StorageLink(KEY_NOTES_SSE_CONNECTED) private notesSseConnected: boolean = false;
-  @StorageLink('gnx_pending_note_id') @Watch('onPendingNoteId') private pendingNoteId: string = '';
+  @StorageLink(KEY_NOTES_TICK) @Watch('onStoreSyncTick') private notesTick: number = 0;
 
-  @State private visibleNotes: LocalNoteItem[] = [];
-  @State private leftColumnNotes: LocalNoteItem[] = [];
-  @State private rightColumnNotes: LocalNoteItem[] = [];
-  @State private isWideLayout: boolean = true;
-  @State private searchQuery: string = '';
-  @State private filterKind: string = 'all'; // 'all' | 'markdown' | 'sketch' | 'board'
-  @State private isSyncing: boolean = false;
-  @State private hintMsg: string = '';
-  @State private showCapabilityBanner: boolean = false;
-
-  // 独立全屏编辑器状态
-  @State private editorOpen: boolean = false;
   @State private editingId: string = '';
-  @State private editorMode: string = 'markdown'; // 'markdown' | 'sketch' | 'board'
-  @State private draftTitle: string = '';
-  @State private draftContent: string = '';
+  @State private editorMode: string = 'markdown';
+  @State private titleSeed: string = '';
+  @State private bodySeed: string = '';
   @State private draftTags: string[] = [];
   @State private draftTagInput: string = '';
   @State private draftColor: string = '';
@@ -69,94 +65,121 @@ export struct NotesPage {
   @State private draftDirty: boolean = false;
   @State private confirmDelete: boolean = false;
   @State private editorHint: string = '';
+  @State private measuredSelfW: number = 0;
+  @State private measuredSelfH: number = 0;
+  @State private headerHeightVp: number = 0;
+
+  // 输入中实时文本不回绑为 @State，避免每次按键触发组件重绘导致 TextArea 布局重算/坍缩
+  private draftTitle: string = '';
+  private draftContent: string = '';
+  private lastSessionKey: number = -1;
 
   aboutToAppear(): void {
-    this.reloadNotes();
-    if (ThemeStore.notesSyncEnabled()) {
-      NoteSyncEngine.syncNow().catch(() => {});
-    }
-    this.consumePendingNote();
+    this.syncFromInitialProps();
   }
 
-  private onStoreTick(): void {
-    if (this.editorOpen && this.editingId !== '') {
+  private onInitialPropsSync(): void {
+    if (this.editorSessionKey !== this.lastSessionKey) {
+      this.syncFromInitialProps();
+    }
+  }
+
+  private syncFromInitialProps(): void {
+    this.lastSessionKey = this.editorSessionKey;
+    this.editingId = NoteSyncEngine.resolveNoteId(this.initialNoteId);
+    this.editorMode = this.initialMode === '' ? 'markdown' : this.initialMode;
+    this.draftTitle = this.initialTitle;
+    this.draftContent = this.initialContent;
+    this.titleSeed = this.initialTitle;
+    this.bodySeed = this.initialContent;
+    this.draftTags = this.parseInitialTags(this.initialTagsJson);
+    this.draftTagInput = '';
+    this.draftColor = this.initialColor;
+    this.draftPinned = this.initialPinned;
+    this.draftDirty = false;
+    this.confirmDelete = false;
+    this.editorHint = '';
+  }
+
+  private parseInitialTags(rawJson: string): string[] {
+    try {
+      const parsed: string[] = JSON.parse(rawJson) as string[];
+      if (parsed instanceof Array) {
+        const out: string[] = [];
+        for (const item of parsed) {
+          if (typeof item === 'string' && item !== '') {
+            out.push(item);
+          }
+        }
+        return out;
+      }
+    } catch (_e) {
+      // ignore invalid initial tags JSON
+    }
+    return [];
+  }
+
+  private onStoreSyncTick(): void {
+    if (this.editingId !== '') {
       const resolvedId: string = NoteSyncEngine.resolveNoteId(this.editingId);
       if (resolvedId !== '' && resolvedId !== this.editingId) {
         this.editingId = resolvedId;
       }
     }
-    this.reloadNotes();
   }
 
-  private onPendingNoteId(): void {
-    this.consumePendingNote();
-  }
-
-  private consumePendingNote(): void {
-    if (this.pendingNoteId === '') {
-      return;
+  private activePaneWidth(): number {
+    if (this.hostPaneWidth > 0) {
+      return this.hostPaneWidth;
     }
-    const targetId: string = this.pendingNoteId;
-    AppStorage.setOrCreate<string>('gnx_pending_note_id', '');
-    const found: LocalNoteItem | null = NoteSyncEngine.getNoteById(targetId);
-    if (found !== null) {
-      this.openEditorFor(found);
+    if (this.measuredSelfW > 0) {
+      return this.measuredSelfW;
     }
+    return 0;
   }
 
-  private reloadNotes(): void {
-    const items: LocalNoteItem[] = NoteSyncEngine.listVisibleNotes(
-      this.filterKind === 'all' ? '' : this.filterKind,
-      this.searchQuery
-    );
-    this.visibleNotes = items;
-    const left: LocalNoteItem[] = [];
-    const right: LocalNoteItem[] = [];
-    let leftWeight: number = 0;
-    let rightWeight: number = 0;
-
-    for (const item of items) {
-      const estLines: number = 2 + Math.min(6, Math.ceil(item.content.length / 26)) + (item.tags.length > 0 ? 1 : 0);
-      if (leftWeight <= rightWeight) {
-        left.push(item);
-        leftWeight += estLines;
-      } else {
-        right.push(item);
-        rightWeight += estLines;
-      }
+  private activePaneHeight(): number {
+    if (this.hostPaneHeight > 0) {
+      return this.hostPaneHeight;
     }
-    this.leftColumnNotes = left;
-    this.rightColumnNotes = right;
+    if (this.measuredSelfH > 0) {
+      return this.measuredSelfH;
+    }
+    return 0;
   }
 
-  private openNewNote(): void {
-    this.editingId = '';
-    this.editorMode = 'markdown';
-    this.draftTitle = '';
-    this.draftContent = '';
-    this.draftTags = [];
-    this.draftTagInput = '';
-    this.draftColor = '';
-    this.draftPinned = false;
-    this.draftDirty = false;
-    this.confirmDelete = false;
-    this.editorHint = '';
-    this.editorOpen = true;
+  private outerWidthAttr(): Length {
+    const w: number = this.activePaneWidth();
+    return w > 0 ? w : '100%';
   }
 
-  private openEditorFor(note: LocalNoteItem): void {
-    this.editingId = NoteSyncEngine.resolveNoteId(note.id);
-    this.editorMode = note.kind === '' ? 'markdown' : note.kind;
-    this.draftTitle = note.title;
-    this.draftContent = note.content;
-    this.draftTags = note.tags.slice();
-    this.draftTagInput = '';
-    this.draftColor = note.color;
-    this.draftPinned = note.pinned;
-    this.draftDirty = false;
-    this.confirmDelete = false;
-    this.editorHint = '';
-    this.editorOpen = true;
+  private outerHeightAttr(): Length {
+    const h: number = this.activePaneHeight();
+    return h > 0 ? h : '100%';
+  }
+
+  private bodyAreaHeightVp(): number {
+    const totalH: number = this.activePaneHeight();
+    if (totalH <= 0) {
+      return 0;
+    }
+    const topH: number = this.headerHeightVp > 0 ? this.headerHeightVp : 170;
+    return Math.max(120, totalH - topH);
+  }
+
+  private bodyAreaHeightAttr(): Length {
+    const bh: number = this.bodyAreaHeightVp();
+    return bh > 0 ? bh : '100%';
+  }
+
+  private contentWidthAttr(): Length {
+    const w: number = this.activePaneWidth();
+    return w > 64 ? (w - 48) : '100%';
+  }
+
+  private textAreaMinHeightAttr(): number {
+    const bh: number = this.bodyAreaHeightVp();
+    return bh > 60 ? (bh - 38) : 320;
   }
 
   private hasMeaningfulDraft(): boolean {
@@ -165,6 +188,16 @@ export struct NotesPage {
       || this.draftTags.length > 0
       || this.draftColor !== ''
       || this.draftPinned;
+  }
+
+  private statusTextLabel(): string {
+    if (this.editorHint !== '') {
+      return this.editorHint;
+    }
+    if (this.draftDirty) {
+      return '未保存修改（返回将自动保存）';
+    }
+    return '';
   }
 
   private saveAndCloseEditor(): void {
@@ -183,7 +216,7 @@ export struct NotesPage {
     }
     this.draftDirty = false;
     this.confirmDelete = false;
-    this.editorOpen = false;
+    this.onClose();
   }
 
   private saveWithoutClosing(): void {
@@ -250,14 +283,14 @@ export struct NotesPage {
     }
     this.draftDirty = false;
     this.confirmDelete = false;
-    this.editorOpen = false;
+    this.onClose();
   }
 
   private exportCurrentNote(): void {
     const temp: LocalNoteItem = {
       id: this.editingId,
       title: this.draftTitle,
-      kind: 'markdown',
+      kind: this.editorMode,
       content: this.draftContent,
       tags: this.draftTags,
       color: this.draftColor,
@@ -281,6 +314,480 @@ export struct NotesPage {
       .catch(() => {
         this.editorHint = '复制失败，请稍后重试';
       });
+  }
+
+  private switchEditorMode(modeKey: string): void {
+    if (this.editorMode === modeKey) {
+      return;
+    }
+    this.titleSeed = this.draftTitle;
+    this.bodySeed = this.draftContent;
+    this.editorMode = modeKey;
+    if (this.editingId !== '' || this.hasMeaningfulDraft()) {
+      this.draftDirty = true;
+      this.editorHint = '';
+    }
+  }
+
+  @Builder
+  modeChip(label: string, modeKey: string) {
+    Text(label)
+      .fontSize(11)
+      .fontWeight(this.editorMode === modeKey ? FontWeight.Medium : FontWeight.Regular)
+      .fontColor(this.editorMode === modeKey
+        ? ThemeStore.onAccent(this.themeId)
+        : ThemeStore.textSecondary(this.textLight))
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .borderRadius(9)
+      .backgroundColor(this.editorMode === modeKey
+        ? ThemeStore.accent(this.themeId)
+        : ThemeStore.navBg(this.themeId))
+      .onClick(() => {
+        this.switchEditorMode(modeKey);
+      })
+  }
+
+  build() {
+    Column({ space: 0 }) {
+      // 顶部固定区（工具栏 + 色标/状态/标题/标签 + 分割线）
+      Column({ space: 0 }) {
+        Row({ space: 8 }) {
+          MacFloat({ radius: 10 }) {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(15)
+                .fontColor([ThemeStore.textPrimary(this.textLight)])
+              Text('返回')
+                .fontSize(13)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+            }
+            .height(34)
+            .padding({ left: 10, right: 12 })
+            .borderRadius(10)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.saveAndCloseEditor();
+            })
+          }
+
+          Row({ space: 4 }) {
+            this.modeChip('文字 Markdown', 'markdown')
+            this.modeChip('手写画板', 'sketch')
+            this.modeChip('无限画板', 'board')
+          }
+          .layoutWeight(1)
+
+          Column() {
+            SymbolGlyph(this.draftPinned ? $r('sys.symbol.arrow_up_circle_fill') : $r('sys.symbol.arrow_up_circle'))
+              .fontSize(15)
+              .fontColor([this.draftPinned ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
+          }
+          .width(34)
+          .height(34)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.draftPinned = !this.draftPinned;
+            this.draftDirty = true;
+            this.editorHint = '';
+          })
+
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.doc_plaintext'))
+              .fontSize(14)
+              .fontColor([ThemeStore.accent(this.themeId)])
+            Text('导出')
+              .fontSize(12)
+              .fontColor(ThemeStore.accent(this.themeId))
+          }
+          .height(34)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.exportCurrentNote();
+          })
+
+          if (this.editingId !== '') {
+            if (this.confirmDelete) {
+              Text('确认删除')
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .borderRadius(10)
+                .backgroundColor($r('app.color.gnx_error'))
+                .onClick(() => {
+                  this.deleteEditingNote();
+                })
+            } else {
+              Column() {
+                SymbolGlyph($r('sys.symbol.trash'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.gnx_error')])
+              }
+              .width(34)
+              .height(34)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.confirmDelete = true;
+              })
+            }
+          }
+
+          MacFloat({ radius: 10 }) {
+            Text('保存')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.onAccent(this.themeId))
+              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.accent(this.themeId))
+              .onClick(() => {
+                this.saveWithoutClosing();
+              })
+          }
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 10 })
+
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            Text('色标：')
+              .fontSize(11)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
+            ForEach(NOTE_ACCENT_COLORS, (col: string) => {
+              Circle({ width: 16, height: 16 })
+                .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
+                .border(this.draftColor === col
+                  ? { width: 2, color: ThemeStore.accent(this.themeId) }
+                  : { width: 1, color: $r('app.color.gnx_glass_border') })
+                .onClick(() => {
+                  if (this.draftColor !== col) {
+                    this.draftColor = col;
+                    this.draftDirty = true;
+                    this.editorHint = '';
+                  }
+                })
+            }, (col: string) => 'col_' + col)
+
+            Blank()
+
+            Text(this.statusTextLabel())
+              .fontSize(11)
+              .fontColor(this.editorHint !== ''
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textTertiary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: '56%' })
+          }
+          .width('100%')
+
+          TextInput({ placeholder: '输入笔记标题...', text: this.titleSeed })
+            .id('notes_editor_title')
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .placeholderFont({ size: 20 })
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .placeholderColor(ThemeStore.textTertiary(this.textLight))
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 0, right: 0, top: 4, bottom: 4 })
+            .width(this.contentWidthAttr())
+            .onChange((v: string) => {
+              if (v !== this.draftTitle) {
+                this.draftTitle = v;
+                if (!this.draftDirty) {
+                  this.draftDirty = true;
+                }
+                if (this.editorHint !== '') {
+                  this.editorHint = '';
+                }
+              }
+            })
+
+          Row({ space: 6 }) {
+            ForEach(this.draftTags, (tag: string) => {
+              Row({ space: 4 }) {
+                Text('#' + tag)
+                  .fontSize(11)
+                  .fontColor(ThemeStore.accent(this.themeId))
+                Text('×')
+                  .fontSize(11)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+              }
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.removeDraftTag(tag);
+              })
+            }, (tag: string) => tag)
+
+            TextInput({ placeholder: '+ 标签', text: this.draftTagInput })
+              .fontSize(11)
+              .placeholderFont({ size: 11 })
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .placeholderColor(ThemeStore.textTertiary(this.textLight))
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .borderRadius(8)
+              .width(88)
+              .height(26)
+              .padding({ left: 8, right: 8 })
+              .onChange((v: string) => {
+                this.draftTagInput = v;
+              })
+              .onSubmit(() => {
+                this.addDraftTag();
+              })
+
+            if (this.draftTagInput.trim() !== '') {
+              Text('添加')
+                .fontSize(11)
+                .fontColor(ThemeStore.accent(this.themeId))
+                .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.addDraftTag();
+                })
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 24, right: 24, bottom: 10 })
+
+        Column() {
+          Divider()
+            .color($r('app.color.gnx_separator'))
+            .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 24, right: 24 })
+      }
+      .width(this.outerWidthAttr())
+      .alignItems(HorizontalAlign.Start)
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const h: number = Number(newArea.height);
+        if (!isNaN(h) && h > 0 && Math.abs(h - this.headerHeightVp) >= 1) {
+          this.headerHeightVp = h;
+        }
+      })
+
+      // 正文编辑区：Scroll + 显式宽高，避开 Column.layoutWeight(1) + TextArea 输入态坍缩
+      if (this.editorMode === 'markdown') {
+        Scroll() {
+          Column() {
+            TextArea({ placeholder: '开始记录灵感、会议纪要或使用 M-Pencil 手写输入（支持 Markdown）...', text: this.bodySeed })
+              .id('notes_editor_body')
+              .fontSize(15)
+              .lineHeight(23)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .placeholderColor(ThemeStore.textTertiary(this.textLight))
+              .placeholderFont({ size: 15 })
+              .backgroundColor(Color.Transparent)
+              .textAlign(TextAlign.Start)
+              .align(Alignment.TopStart)
+              .padding({ left: 0, right: 0, top: 0, bottom: 0 })
+              .width(this.contentWidthAttr())
+              .constraintSize({
+                minWidth: this.contentWidthAttr(),
+                minHeight: this.textAreaMinHeightAttr()
+              })
+              .onChange((v: string) => {
+                if (v !== this.draftContent) {
+                  this.draftContent = v;
+                  if (!this.draftDirty) {
+                    this.draftDirty = true;
+                  }
+                  if (this.editorHint !== '') {
+                    this.editorHint = '';
+                  }
+                }
+              })
+          }
+          .width(this.outerWidthAttr())
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 24, right: 24, top: 14, bottom: 24 })
+        }
+        .width(this.outerWidthAttr())
+        .height(this.bodyAreaHeightAttr())
+        .align(Alignment.TopStart)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+      } else {
+        Column({ space: 12 }) {
+          SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+            .fontSize(36)
+            .fontColor([ThemeStore.accent(this.themeId)])
+          Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+          Text(this.editorMode === 'sketch'
+            ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
+            : '节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
+            .fontSize(12)
+            .fontColor(ThemeStore.textSecondary(this.textLight))
+            .textAlign(TextAlign.Center)
+            .padding({ left: 32, right: 32 })
+          Text('切回「文字 Markdown」继续编辑')
+            .fontSize(12)
+            .fontColor(ThemeStore.accent(this.themeId))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .borderRadius(8)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.switchEditorMode('markdown');
+            })
+        }
+        .width(this.outerWidthAttr())
+        .height(this.bodyAreaHeightAttr())
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      }
+    }
+    .width(this.outerWidthAttr())
+    .height(this.outerHeightAttr())
+    .alignItems(HorizontalAlign.Start)
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      const w: number = Number(newArea.width);
+      const h: number = Number(newArea.height);
+      if (!isNaN(w) && w > 0 && Math.abs(w - this.measuredSelfW) >= 1) {
+        this.measuredSelfW = w;
+      }
+      if (!isNaN(h) && h > 0 && Math.abs(h - this.measuredSelfH) >= 1) {
+        this.measuredSelfH = h;
+      }
+    })
+    .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+    .backgroundEffect(ThemeStore.buildGlassEffect(
+      this.themeId,
+      this.glassStyle,
+      this.glassBlur,
+      this.glassOpacity,
+      this.wallpaperUri,
+      this.wallpaperLumaDark
+    ))
+  }
+}
+
+@Component
+export struct NotesPage {
+  @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
+  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+  @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
+  @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
+  @StorageLink(KEY_GLASS_OPACITY) private glassOpacity: string = DEFAULT_GLASS_OPACITY;
+  @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
+  @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
+  @StorageLink(KEY_NOTES_SYNC_ENABLED) private notesSyncRaw: string = '1';
+  @StorageLink(KEY_NOTES_STATE) @Watch('onStoreTick') private notesStateJson: string = '';
+  @StorageLink(KEY_NOTES_TICK) @Watch('onStoreTick') private notesTick: number = 0;
+  @StorageLink(KEY_NOTES_SSE_CONNECTED) private notesSseConnected: boolean = false;
+  @StorageLink('gnx_pending_note_id') @Watch('onPendingNoteId') private pendingNoteId: string = '';
+
+  @State private visibleNotes: LocalNoteItem[] = [];
+  @State private leftColumnNotes: LocalNoteItem[] = [];
+  @State private rightColumnNotes: LocalNoteItem[] = [];
+  @State private isWideLayout: boolean = true;
+  @State private paneWidth: number = 0;
+  @State private paneHeight: number = 0;
+  @State private searchQuery: string = '';
+  @State private filterKind: string = 'all'; // 'all' | 'markdown' | 'sketch' | 'board'
+  @State private isSyncing: boolean = false;
+  @State private hintMsg: string = '';
+  @State private showCapabilityBanner: boolean = false;
+
+  // 独立全屏编辑器入参（交由 NoteEditorSheet 隔离状态与布局）
+  @State private editorOpen: boolean = false;
+  @State private editorSessionKey: number = 0;
+  @State private editorInitId: string = '';
+  @State private editorInitMode: string = 'markdown';
+  @State private editorInitTitle: string = '';
+  @State private editorInitContent: string = '';
+  @State private editorInitTagsJson: string = '[]';
+  @State private editorInitColor: string = '';
+  @State private editorInitPinned: boolean = false;
+
+  aboutToAppear(): void {
+    this.reloadNotes();
+    if (ThemeStore.notesSyncEnabled()) {
+      NoteSyncEngine.syncNow().catch(() => {});
+    }
+    this.consumePendingNote();
+  }
+
+  private onStoreTick(): void {
+    this.reloadNotes();
+  }
+
+  private onPendingNoteId(): void {
+    this.consumePendingNote();
+  }
+
+  private consumePendingNote(): void {
+    if (this.pendingNoteId === '') {
+      return;
+    }
+    const targetId: string = this.pendingNoteId;
+    AppStorage.setOrCreate<string>('gnx_pending_note_id', '');
+    const found: LocalNoteItem | null = NoteSyncEngine.getNoteById(targetId);
+    if (found !== null) {
+      this.openEditorFor(found);
+    }
+  }
+
+  private reloadNotes(): void {
+    const items: LocalNoteItem[] = NoteSyncEngine.listVisibleNotes(
+      this.filterKind === 'all' ? '' : this.filterKind,
+      this.searchQuery
+    );
+    this.visibleNotes = items;
+    const left: LocalNoteItem[] = [];
+    const right: LocalNoteItem[] = [];
+    let leftWeight: number = 0;
+    let rightWeight: number = 0;
+
+    for (const item of items) {
+      const estLines: number = 2 + Math.min(6, Math.ceil(item.content.length / 26)) + (item.tags.length > 0 ? 1 : 0);
+      if (leftWeight <= rightWeight) {
+        left.push(item);
+        leftWeight += estLines;
+      } else {
+        right.push(item);
+        rightWeight += estLines;
+      }
+    }
+    this.leftColumnNotes = left;
+    this.rightColumnNotes = right;
+  }
+
+  private openNewNote(): void {
+    this.editorSessionKey += 1;
+    this.editorInitId = '';
+    this.editorInitMode = 'markdown';
+    this.editorInitTitle = '';
+    this.editorInitContent = '';
+    this.editorInitTagsJson = '[]';
+    this.editorInitColor = '';
+    this.editorInitPinned = false;
+    this.editorOpen = true;
+  }
+
+  private openEditorFor(note: LocalNoteItem): void {
+    this.editorSessionKey += 1;
+    this.editorInitId = NoteSyncEngine.resolveNoteId(note.id);
+    this.editorInitMode = note.kind === '' ? 'markdown' : note.kind;
+    this.editorInitTitle = note.title;
+    this.editorInitContent = note.content;
+    this.editorInitTagsJson = JSON.stringify(note.tags);
+    this.editorInitColor = note.color;
+    this.editorInitPinned = note.pinned;
+    this.editorOpen = true;
   }
 
   private triggerManualSync(): void {
@@ -597,331 +1104,6 @@ export struct NotesPage {
     }
   }
 
-  @Builder
-  modeChip(label: string, modeKey: string) {
-    Text(label)
-      .fontSize(11)
-      .fontWeight(this.editorMode === modeKey ? FontWeight.Medium : FontWeight.Regular)
-      .fontColor(this.editorMode === modeKey
-        ? ThemeStore.onAccent(this.themeId)
-        : ThemeStore.textSecondary(this.textLight))
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(9)
-      .backgroundColor(this.editorMode === modeKey
-        ? ThemeStore.accent(this.themeId)
-        : ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        if (this.editorMode !== modeKey) {
-          this.editorMode = modeKey;
-          if (this.editingId !== '' || this.hasMeaningfulDraft()) {
-            this.draftDirty = true;
-            this.editorHint = '';
-          }
-        }
-      })
-  }
-
-  @Builder
-  fullscreenEditorOverlay() {
-    Column({ space: 0 }) {
-      // 顶部全屏编辑工具栏
-      Row({ space: 8 }) {
-        MacFloat({ radius: 10 }) {
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(15)
-              .fontColor([ThemeStore.textPrimary(this.textLight)])
-            Text('返回')
-              .fontSize(13)
-              .fontColor(ThemeStore.textPrimary(this.textLight))
-          }
-          .height(34)
-          .padding({ left: 10, right: 12 })
-          .borderRadius(10)
-          .backgroundColor(ThemeStore.navBg(this.themeId))
-          .onClick(() => {
-            this.saveAndCloseEditor();
-          })
-        }
-
-        // 文字 / 手写画板(阶段2) / 无限画板(阶段3) 切换槽
-        Row({ space: 4 }) {
-          this.modeChip('文字 Markdown', 'markdown')
-          this.modeChip('手写画板', 'sketch')
-          this.modeChip('无限画板', 'board')
-        }
-        .layoutWeight(1)
-
-        // 置顶开关
-        Column() {
-          SymbolGlyph(this.draftPinned ? $r('sys.symbol.arrow_up_circle_fill') : $r('sys.symbol.arrow_up_circle'))
-            .fontSize(15)
-            .fontColor([this.draftPinned ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
-        }
-        .width(34)
-        .height(34)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(10)
-        .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => {
-          this.draftPinned = !this.draftPinned;
-          this.draftDirty = true;
-          this.editorHint = '';
-        })
-
-        // 导出复制到系统备忘录 / 剪贴板
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.doc_plaintext'))
-            .fontSize(14)
-            .fontColor([ThemeStore.accent(this.themeId)])
-          Text('导出')
-            .fontSize(12)
-            .fontColor(ThemeStore.accent(this.themeId))
-        }
-        .height(34)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(10)
-        .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => {
-          this.exportCurrentNote();
-        })
-
-        if (this.editingId !== '') {
-          if (this.confirmDelete) {
-            Text('确认删除')
-              .fontSize(12)
-              .fontColor('#FFFFFF')
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-              .borderRadius(10)
-              .backgroundColor($r('app.color.gnx_error'))
-              .onClick(() => {
-                this.deleteEditingNote();
-              })
-          } else {
-            Column() {
-              SymbolGlyph($r('sys.symbol.trash'))
-                .fontSize(15)
-                .fontColor([$r('app.color.gnx_error')])
-            }
-            .width(34)
-            .height(34)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.confirmDelete = true;
-            })
-          }
-        }
-
-        MacFloat({ radius: 10 }) {
-          Text('保存')
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeStore.onAccent(this.themeId))
-            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-            .borderRadius(10)
-            .backgroundColor(ThemeStore.accent(this.themeId))
-            .onClick(() => {
-              this.saveWithoutClosing();
-            })
-        }
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, top: 18, bottom: 10 })
-
-      // 卡片色条 + 标签区
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          Text('色标：')
-            .fontSize(11)
-            .fontColor(ThemeStore.textTertiary(this.textLight))
-          ForEach(NOTE_ACCENT_COLORS, (col: string) => {
-            Circle({ width: 16, height: 16 })
-              .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
-              .border(this.draftColor === col
-                ? { width: 2, color: ThemeStore.accent(this.themeId) }
-                : { width: 1, color: $r('app.color.gnx_glass_border') })
-              .onClick(() => {
-                if (this.draftColor !== col) {
-                  this.draftColor = col;
-                  this.draftDirty = true;
-                  this.editorHint = '';
-                }
-              })
-          }, (col: string) => 'col_' + col)
-
-          Blank()
-
-          if (this.editorHint !== '') {
-            Text(this.editorHint)
-              .fontSize(11)
-              .fontColor(ThemeStore.accent(this.themeId))
-          } else if (this.draftDirty) {
-            Text('未保存修改（返回将自动保存）')
-              .fontSize(11)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
-          }
-        }
-        .width('100%')
-
-        TextInput({ placeholder: '输入笔记标题...', text: this.draftTitle })
-          .id('notes_editor_title')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .placeholderFont({ size: 20 })
-          .fontColor(ThemeStore.textPrimary(this.textLight))
-          .placeholderColor(ThemeStore.textTertiary(this.textLight))
-          .backgroundColor(Color.Transparent)
-          .padding({ left: 0, right: 0, top: 4, bottom: 4 })
-          .width('100%')
-          .onChange((v: string) => {
-            if (v !== this.draftTitle) {
-              this.draftTitle = v;
-              this.draftDirty = true;
-              this.editorHint = '';
-            }
-          })
-
-        Row({ space: 6 }) {
-          ForEach(this.draftTags, (tag: string) => {
-            Row({ space: 4 }) {
-              Text('#' + tag)
-                .fontSize(11)
-                .fontColor(ThemeStore.accent(this.themeId))
-              Text('×')
-                .fontSize(11)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-            }
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-            .borderRadius(8)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.removeDraftTag(tag);
-            })
-          }, (tag: string) => tag)
-
-          TextInput({ placeholder: '+ 标签', text: this.draftTagInput })
-            .fontSize(11)
-            .placeholderFont({ size: 11 })
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-            .placeholderColor(ThemeStore.textTertiary(this.textLight))
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .borderRadius(8)
-            .width(88)
-            .height(26)
-            .padding({ left: 8, right: 8 })
-            .onChange((v: string) => {
-              this.draftTagInput = v;
-            })
-            .onSubmit(() => {
-              this.addDraftTag();
-            })
-
-          if (this.draftTagInput.trim() !== '') {
-            Text('添加')
-              .fontSize(11)
-              .fontColor(ThemeStore.accent(this.themeId))
-              .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-              .onClick(() => {
-                this.addDraftTag();
-              })
-          }
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding({ left: 24, right: 24, bottom: 10 })
-
-      Column() {
-        Divider()
-          .color($r('app.color.gnx_separator'))
-          .width('100%')
-      }
-      .width('100%')
-      .padding({ left: 24, right: 24 })
-
-      // 主编辑画布区域
-      if (this.editorMode === 'markdown') {
-        Column() {
-          TextArea({ placeholder: '开始记录灵感、会议纪要或使用 M-Pencil 手写输入（支持 Markdown）...', text: this.draftContent })
-            .id('notes_editor_body')
-            .fontSize(15)
-            .lineHeight(23)
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-            .placeholderColor(ThemeStore.textTertiary(this.textLight))
-            .placeholderFont({ size: 15 })
-            .backgroundColor(Color.Transparent)
-            .textAlign(TextAlign.Start)
-            .align(Alignment.TopStart)
-            .padding({ left: 0, right: 0, top: 0, bottom: 0 })
-            .width('100%')
-            .height('100%')
-            .constraintSize({ minWidth: '100%', minHeight: '100%' })
-            .onChange((v: string) => {
-              if (v !== this.draftContent) {
-                this.draftContent = v;
-                this.draftDirty = true;
-                this.editorHint = '';
-              }
-            })
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 24, right: 24, top: 14, bottom: 24 })
-      } else {
-        Column({ space: 12 }) {
-          SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
-            .fontSize(36)
-            .fontColor([ThemeStore.accent(this.themeId)])
-          Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
-            .fontSize(17)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-          Text(this.editorMode === 'sketch'
-            ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
-            : '节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
-            .fontSize(12)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-            .textAlign(TextAlign.Center)
-            .padding({ left: 32, right: 32 })
-          Text('切回「文字 Markdown」继续编辑')
-            .fontSize(12)
-            .fontColor(ThemeStore.accent(this.themeId))
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .borderRadius(8)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              if (this.editorMode !== 'markdown') {
-                this.editorMode = 'markdown';
-                if (this.editingId !== '' || this.hasMeaningfulDraft()) {
-                  this.draftDirty = true;
-                  this.editorHint = '';
-                }
-              }
-            })
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .alignItems(HorizontalAlign.Start)
-    .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
-    .backgroundEffect(ThemeStore.buildGlassEffect(
-      this.themeId,
-      this.glassStyle,
-      this.glassBlur,
-      this.glassOpacity,
-      this.wallpaperUri,
-      this.wallpaperLumaDark
-    ))
-  }
-
   build() {
     Stack() {
       Column({ space: 0 }) {
@@ -978,18 +1160,39 @@ export struct NotesPage {
       }
       .width('100%')
       .height('100%')
-      .onAreaChange((_oldArea: Area, newArea: Area) => {
-        const w: number = Number(newArea.width);
-        if (!isNaN(w) && w > 0) {
-          this.isWideLayout = w >= 560;
-        }
-      })
 
       if (this.editorOpen) {
-        this.fullscreenEditorOverlay()
+        NoteEditorSheet({
+          hostPaneWidth: this.paneWidth,
+          hostPaneHeight: this.paneHeight,
+          initialNoteId: this.editorInitId,
+          initialMode: this.editorInitMode,
+          initialTitle: this.editorInitTitle,
+          initialContent: this.editorInitContent,
+          initialTagsJson: this.editorInitTagsJson,
+          initialColor: this.editorInitColor,
+          initialPinned: this.editorInitPinned,
+          editorSessionKey: this.editorSessionKey,
+          onClose: (): void => {
+            this.editorOpen = false;
+          }
+        })
       }
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      const w: number = Number(newArea.width);
+      const h: number = Number(newArea.height);
+      if (!isNaN(w) && w > 0) {
+        this.isWideLayout = w >= 560;
+        if (Math.abs(w - this.paneWidth) >= 1) {
+          this.paneWidth = w;
+        }
+      }
+      if (!isNaN(h) && h > 0 && Math.abs(h - this.paneHeight) >= 1) {
+        this.paneHeight = h;
+      }
+    })
   }
 }
