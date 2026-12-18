@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "Gravity_Nexus.Natsuho.huawei",
+    "bundleName": "com.gravity.nexus",
     "vendor": "natsuho",
     "versionCode": 1000000,
     "versionName": "1.0.0",
