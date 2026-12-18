@@ -17,7 +17,7 @@ const path = require('path');
 
 const { NetworkConfigStore, generateStrongToken } = require('../lucky/config');
 const { splitDomainLabels, fallbackRootDomain } = require('../lucky/dnsProviders');
-const { runDdnsOnce } = require('../lucky/ddns');
+const { runDdnsOnce, extractPublicIp, isPublicIp } = require('../lucky/ddns');
 const { jwkThumbprint, signJws, inspectCertPem } = require('../lucky/acme');
 
 const SERVER_JS = path.join(__dirname, '..', 'server.js');
@@ -192,4 +192,154 @@ test('lucky runtime: serves non-443 HTTPS with imported PEM cert and enforces st
   const tlsClipboard = await httpsGetJson(TEST_HTTPS_PORT, '/clipboard', strongToken, certPem);
   assert.equal(tlsClipboard.status, 200);
   assert.equal(tlsClipboard.json.rev, 0);
+});
+
+test('lucky ddns: parses .com.cn suffixes, filters private IPs, caches unchanged IPs, and syncs extraDomains', async () => {
+  assert.deepEqual(fallbackRootDomain('gnx.example.com.cn'), {
+    rr: 'gnx',
+    zone: 'example.com.cn',
+    fqdn: 'gnx.example.com.cn',
+  });
+  assert.deepEqual(fallbackRootDomain('example.com.cn'), {
+    rr: '@',
+    zone: 'example.com.cn',
+    fqdn: 'example.com.cn',
+  });
+  assert.deepEqual(fallbackRootDomain('sub.home.co.uk'), {
+    rr: 'sub',
+    zone: 'home.co.uk',
+    fqdn: 'sub.home.co.uk',
+  });
+
+  assert.equal(isPublicIp('192.168.1.10', 4), false);
+  assert.equal(isPublicIp('10.0.0.5', 4), false);
+  assert.equal(isPublicIp('127.0.0.1', 4), false);
+  assert.equal(isPublicIp('fe80::1', 6), false);
+  assert.equal(isPublicIp('fd00::1', 6), false);
+  assert.equal(isPublicIp('114.114.114.114', 4), true);
+  assert.equal(isPublicIp('240e:390:1234::1', 6), true);
+  assert.equal(extractPublicIp('Current IP Address: 114.114.114.114\n', 4), '114.114.114.114');
+  assert.equal(extractPublicIp('local 192.168.1.1 ignored; wan=223.5.5.5', 4), '223.5.5.5');
+
+  const dir = path.join(TEST_DATA_DIR, 'ddns-cache-test');
+  const store = new NetworkConfigStore({ dataDir: dir });
+  store.update({
+    publicAccess: {
+      enabled: true,
+      domain: 'gnx.example.com.cn',
+      dnsProvider: 'webhook',
+      dnsToken: 'https://dns.invalid/update?d={domain}&ip={ip}',
+      ddns: {
+        enabled: true,
+        recordType: 'A',
+        extraDomains: ['nas.example.com.cn'],
+      },
+    },
+  });
+
+  const calls = [];
+  const fakeUpsert = async (_pa, fqdn, type, value) => {
+    calls.push({ fqdn, type, value });
+    return { provider: 'mock', unchanged: false };
+  };
+
+  // 1st run: updates both primary domain and extraDomains
+  const r1 = await runDdnsOnce(store, { mockIpv4: '114.114.114.114', upsertFn: fakeUpsert });
+  assert.equal(r1.skipped, false);
+  assert.equal(r1.unchangedLocal, false);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map((c) => c.fqdn), ['gnx.example.com.cn', 'nas.example.com.cn']);
+
+  // 2nd run with identical IP and !force: short-circuits locally without calling DNS provider API
+  const r2 = await runDdnsOnce(store, { mockIpv4: '114.114.114.114', upsertFn: fakeUpsert });
+  assert.equal(r2.unchangedLocal, true);
+  assert.equal(calls.length, 2);
+
+  // 3rd run when public IP changes: immediately writes new IP to DNS provider
+  const r3 = await runDdnsOnce(store, { mockIpv4: '223.5.5.5', upsertFn: fakeUpsert });
+  assert.equal(r3.unchangedLocal, false);
+  assert.equal(calls.length, 4);
+
+  // 4th run when target domain changes: cache invalidates even with same IP
+  store.update({ publicAccess: { domain: 'mac.example.com.cn' } });
+  const r4 = await runDdnsOnce(store, { mockIpv4: '223.5.5.5', upsertFn: fakeUpsert });
+  assert.equal(r4.unchangedLocal, false);
+  assert.equal(calls.length, 6);
+
+  // 5th run with force: true always verifies with DNS provider
+  const r5 = await runDdnsOnce(store, { force: true, mockIpv4: '223.5.5.5', upsertFn: fakeUpsert });
+  assert.equal(r5.unchangedLocal, false);
+  assert.equal(calls.length, 8);
+
+  // 6th: local mock HTTP endpoint for customIp4Url + webhook GET + /workspace/network/ddns-run {force:false}
+  const webhookHits = [];
+  const mockDnsHttp = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/myip') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('Current IP Address: 119.29.29.29\n');
+      return;
+    }
+    if (u.pathname === '/ddns') {
+      webhookHits.push({
+        domain: u.searchParams.get('domain'),
+        type: u.searchParams.get('type'),
+        ipv4: u.searchParams.get('ipv4'),
+      });
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => mockDnsHttp.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockDnsHttp.address().port;
+
+  try {
+    const httpStore = new NetworkConfigStore({ dataDir: path.join(TEST_DATA_DIR, 'ddns-webhook-http') });
+    httpStore.update({
+      publicAccess: {
+        enabled: true,
+        domain: 'home.example.com.cn',
+        dnsProvider: 'webhook',
+        dnsToken: `http://127.0.0.1:${mockPort}/ddns?domain={domain}&type={type}&ipv4={ipv4}`,
+        ddns: {
+          enabled: true,
+          recordType: 'A',
+          customIp4Url: `http://127.0.0.1:${mockPort}/myip`,
+        },
+      },
+    });
+    const hw1 = await runDdnsOnce(httpStore);
+    assert.equal(hw1.ipv4, '119.29.29.29');
+    assert.equal(webhookHits.length, 1);
+    assert.deepEqual(webhookHits[0], { domain: 'home.example.com.cn', type: 'A', ipv4: '119.29.29.29' });
+
+    const hw2 = await runDdnsOnce(httpStore);
+    assert.equal(hw2.unchangedLocal, true);
+    assert.equal(webhookHits.length, 1);
+
+    // 7th: BOTH dual-stack mode succeeds on IPv4 even if IPv6 endpoint is unreachable
+    const dualStore = new NetworkConfigStore({ dataDir: path.join(TEST_DATA_DIR, 'ddns-dual-fallback') });
+    dualStore.update({
+      publicAccess: {
+        enabled: true,
+        domain: 'dual.example.com.cn',
+        dnsProvider: 'webhook',
+        dnsToken: `http://127.0.0.1:${mockPort}/ddns?domain={domain}&type={type}&ipv4={ipv4}`,
+        ddns: {
+          enabled: true,
+          recordType: 'BOTH',
+          customIp4Url: `http://127.0.0.1:${mockPort}/myip`,
+          customIp6Url: `http://127.0.0.1:${mockPort}/404`,
+        },
+      },
+    });
+    const dualRes = await runDdnsOnce(dualStore);
+    assert.equal(dualRes.ipv4, '119.29.29.29');
+    assert.equal(dualRes.ipv6, '');
+    assert.ok(dualRes.status.includes('IPv6=无公网地址'));
+  } finally {
+    await new Promise((resolve) => mockDnsHttp.close(resolve));
+  }
 });

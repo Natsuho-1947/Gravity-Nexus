@@ -141,9 +141,16 @@ function handleNetworkRoutes(req, res, url, deps) {
     if (req.method !== 'POST') {
       return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use POST.');
     }
-    runDdnsOnce(configStore, { force: true })
-      .then((result) => send(res, 200, Object.assign({ ok: true }, result, buildStatusPayload(deps))))
-      .catch((err) => sendError(res, 400, 'DDNS_ERROR', err && err.message ? err.message : String(err)));
+    readJson(req, (err, body) => {
+      if (err) {
+        sendError(res, 400, 'BAD_REQUEST', err.message);
+        return;
+      }
+      const force = !(body && body.force === false);
+      runDdnsOnce(configStore, { force })
+        .then((result) => send(res, 200, Object.assign({ ok: true }, result, buildStatusPayload(deps))))
+        .catch((runErr) => sendError(res, 400, 'DDNS_ERROR', runErr && runErr.message ? runErr.message : String(runErr)));
+    });
     return true;
   }
 

@@ -75,6 +75,12 @@ function splitDomainLabels(fqdn, zoneName) {
   return null;
 }
 
+const SECOND_LEVEL_SUFFIXES = new Set([
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'co.uk', 'org.uk', 'me.uk', 'co.jp', 'ne.jp', 'or.jp',
+  'com.hk', 'com.tw', 'org.tw', 'com.au', 'net.au', 'org.au',
+]);
+
 function fallbackRootDomain(fqdn) {
   const parts = fqdn.replace(/\.$/, '').toLowerCase().split('.').filter(Boolean);
   if (parts.length < 2) {
@@ -83,9 +89,14 @@ function fallbackRootDomain(fqdn) {
   if (parts.length === 2) {
     return { rr: '@', zone: parts.join('.'), fqdn: parts.join('.') };
   }
+  const lastTwo = parts.slice(parts.length - 2).join('.');
+  const zoneLen = SECOND_LEVEL_SUFFIXES.has(lastTwo) && parts.length >= 3 ? 3 : 2;
+  if (parts.length === zoneLen) {
+    return { rr: '@', zone: parts.join('.'), fqdn: parts.join('.') };
+  }
   return {
-    rr: parts.slice(0, parts.length - 2).join('.'),
-    zone: parts.slice(parts.length - 2).join('.'),
+    rr: parts.slice(0, parts.length - zoneLen).join('.'),
+    zone: parts.slice(parts.length - zoneLen).join('.'),
     fqdn: parts.join('.'),
   };
 }
@@ -317,8 +328,26 @@ async function tencentCall(action, payloadObj, secretId, secretKey) {
   return res.json.Response;
 }
 
+async function tencentResolveParts(fqdn, secretId, secretKey) {
+  try {
+    const resp = await tencentCall('DescribeDomainList', { Limit: 100 }, secretId, secretKey);
+    const domains = resp && Array.isArray(resp.DomainList) ? resp.DomainList : [];
+    let best = null;
+    for (const d of domains) {
+      const split = splitDomainLabels(fqdn, d.Name || '');
+      if (split && (!best || split.zone.length > best.zone.length)) {
+        best = split;
+      }
+    }
+    if (best) return best;
+  } catch (e) {
+    // 账号无 DescribeDomainList 权限时回退公开后缀匹配
+  }
+  return fallbackRootDomain(fqdn);
+}
+
 async function tencentUpsertRecord(fqdn, type, value, secretId, secretKey) {
-  const { rr, zone } = fallbackRootDomain(fqdn);
+  const { rr, zone } = await tencentResolveParts(fqdn, secretId, secretKey);
   if (type === 'TXT') {
     const created = await tencentCall('CreateRecord', {
       Domain: zone,
@@ -350,7 +379,7 @@ async function tencentUpsertRecord(fqdn, type, value, secretId, secretKey) {
       Domain: zone,
       SubDomain: rr,
       RecordType: type,
-      RecordLine: '默认',
+      RecordLine: list[0].Line || '默认',
       Value: value,
       RecordId: list[0].RecordId,
     }, secretId, secretKey);
@@ -393,11 +422,15 @@ async function upsertDnsRecord(paConfig, fqdn, type, value) {
   }
   if (p === 'webhook') {
     if (!paConfig.dnsToken) throw new DnsProviderError('请先填写 DDNS Webhook URL');
+    const ipv4Val = type === 'A' ? value : '';
+    const ipv6Val = type === 'AAAA' ? value : '';
     const targetUrl = paConfig.dnsToken
       .replace(/\{domain\}/g, encodeURIComponent(fqdn))
       .replace(/\{type\}/g, encodeURIComponent(type))
       .replace(/\{value\}/g, encodeURIComponent(value))
-      .replace(/\{ip\}/g, encodeURIComponent(value));
+      .replace(/\{ip\}/g, encodeURIComponent(value))
+      .replace(/\{ipv4\}/g, encodeURIComponent(ipv4Val))
+      .replace(/\{ipv6\}/g, encodeURIComponent(ipv6Val));
     const res = await httpRequestJson(targetUrl, { method: 'GET' });
     if (res.status < 200 || res.status >= 300) {
       throw new DnsProviderError('Webhook 返回 HTTP ' + res.status);

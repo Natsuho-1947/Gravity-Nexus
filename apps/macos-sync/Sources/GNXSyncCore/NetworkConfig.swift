@@ -50,6 +50,11 @@ public struct PublicDdnsConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var recordType: DdnsRecordType
     public var intervalSec: Int
+    public var extraDomains: [String]?
+    public var customIp4Url: String?
+    public var customIp6Url: String?
+    public var lastSyncedTarget: String?
+    public var lastDnsSyncAt: String?
     public var lastPublicIpv4: String
     public var lastPublicIpv6: String
     public var lastUpdatedAt: String
@@ -59,6 +64,11 @@ public struct PublicDdnsConfig: Codable, Equatable, Sendable {
         enabled: Bool = false,
         recordType: DdnsRecordType = .ipv4,
         intervalSec: Int = 300,
+        extraDomains: [String]? = nil,
+        customIp4Url: String? = nil,
+        customIp6Url: String? = nil,
+        lastSyncedTarget: String? = nil,
+        lastDnsSyncAt: String? = nil,
         lastPublicIpv4: String = "",
         lastPublicIpv6: String = "",
         lastUpdatedAt: String = "",
@@ -67,6 +77,11 @@ public struct PublicDdnsConfig: Codable, Equatable, Sendable {
         self.enabled = enabled
         self.recordType = recordType
         self.intervalSec = max(60, min(86400, intervalSec))
+        self.extraDomains = extraDomains
+        self.customIp4Url = customIp4Url
+        self.customIp6Url = customIp6Url
+        self.lastSyncedTarget = lastSyncedTarget
+        self.lastDnsSyncAt = lastDnsSyncAt
         self.lastPublicIpv4 = lastPublicIpv4
         self.lastPublicIpv6 = lastPublicIpv6
         self.lastUpdatedAt = lastUpdatedAt
@@ -259,6 +274,10 @@ extension StorageClient {
         let url: String
     }
 
+    private struct DdnsRunRequest: Encodable {
+        let force: Bool
+    }
+
     public func fetchNetworkStatus() async throws -> NetworkRuntimeStatus {
         let resp = try await sendRaw(method: "GET", path: "/workspace/network", headers: [:], body: nil)
         guard resp.status == 200 else {
@@ -294,12 +313,13 @@ extension StorageClient {
         return try JSONDecoder().decode(GenerateTokenResponse.self, from: resp.body).token
     }
 
-    public func triggerDdnsNow() async throws -> NetworkActionResponse {
+    public func triggerDdnsNow(force: Bool = true) async throws -> NetworkActionResponse {
+        let body = try JSONEncoder().encode(DdnsRunRequest(force: force))
         let resp = try await sendRaw(
             method: "POST",
             path: "/workspace/network/ddns-run",
             headers: ["Content-Type": "application/json"],
-            body: Data("{}".utf8)
+            body: body
         )
         guard resp.status == 200 else {
             throw makeError(resp, fallback: "执行 DDNS 失败")
