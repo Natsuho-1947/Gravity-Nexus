@@ -29,8 +29,97 @@ Response `200`:
   "workspaceName": "Gravity Nexus",
   "version": "0.2.2-phase2",
   "phase": "phase2-prototype",
-  "serverTime": "2026-11-28T08:00:00.000Z"
+  "serverTime": "2026-11-28T08:00:00.000Z",
+  "workspaceId": "default",
+  "deploymentMode": "self_hosted",
+  "plan": "self_hosted",
+  "entitlements": {
+    "plan": "self_hosted",
+    "cloudRelay": false,
+    "hostedStorage": true,
+    "hostedAgent": false,
+    "byokAgent": true,
+    "openClaw": true,
+    "lanSync": true,
+    "wanLucky": true,
+    "storageQuotaBytes": 0,
+    "maxFileVersions": 10,
+    "clipboardMaxHistory": 20,
+    "maxDevices": 0,
+    "monthlyAgentTokens": 0
+  },
+  "usage": {
+    "workspaceId": "default",
+    "storageUsedBytes": 0,
+    "storageQuotaBytes": 0,
+    "fileCount": 0,
+    "versionCount": 0,
+    "deviceCount": 0,
+    "maxDevices": 0,
+    "agentMonth": "2026-12",
+    "agentTokensUsed": 0,
+    "agentTokensQuota": 0,
+    "agentRequests": 0
+  }
 }
+
+New clients ignore unknown fields safely; existing LAN deployments without `GNX_DEPLOYMENT_MODE` stay in `self_hosted` mode with `default` workspace and unlimited host storage/devices.
+
+---
+
+## `GET /workspace/entitlements` — entitlements, quota usage & devices / 订阅权益、配额用量与设备
+
+Requires `Authorization: Bearer <token>`. Supported tokens:
+
+1. Host owner token (`host_token`): maps to `workspaceId: "default"` (`self_hosted` unlimited defaults, or host config in cloud mode).
+2. Signed workspace license token (`gnx_sub_<base64urlPayload>.<hmacSha256>`): verifies HMAC-SHA256 against `GNX_LICENSE_SECRET` and isolates workspace storage (`DATA_DIR/workspaces/<wid>/files-root`), clipboard history, tasks, active devices, and monthly AI token ledger.
+
+Optional device telemetry headers tracked by `DeviceRegistry`:
+- `X-GNX-Device-Id`
+- `X-GNX-Device-Name`
+- `X-GNX-Client-Platform`
+
+Response `200`:
+```json
+{
+  "workspaceId": "ws_alice",
+  "deploymentMode": "cloud",
+  "plan": "pro",
+  "source": "signed_license",
+  "expiresAt": "2027-01-17T00:00:00.000Z",
+  "entitlements": {
+    "plan": "pro",
+    "cloudRelay": true,
+    "hostedStorage": true,
+    "hostedAgent": true,
+    "byokAgent": true,
+    "openClaw": true,
+    "storageQuotaBytes": 107374182400,
+    "maxFileVersions": 30,
+    "clipboardMaxHistory": 100,
+    "maxDevices": 0,
+    "monthlyAgentTokens": 5000000
+  },
+  "usage": { "...": "..." },
+  "devices": [
+    {
+      "deviceId": "fold-s-01",
+      "deviceName": "HUAWEI Fold S",
+      "platform": "harmonyos",
+      "firstSeenAt": "2026-12-18T00:00:00.000Z",
+      "lastSeenAt": "2026-12-18T00:10:00.000Z"
+    }
+  ]
+}
+```
+
+### Commercialization & Isolation Error Codes / 商业化与隔离错误码
+
+- `401 UNAUTHORIZED` — missing or invalid Bearer token / 缺少或无效令牌
+- `401 LICENSE_EXPIRED` — signed `gnx_sub_*` workspace token expired / 订阅令牌已过期
+- `402 QUOTA_EXCEEDED` — workspace storage quota (`storageQuotaBytes`) exceeded on upload or write / 存储空间配额已满
+- `403 DEVICE_LIMIT_REACHED` — active device limit (`maxDevices`) reached / 活跃设备数量超出档位上限
+- `403 HOST_ADMIN_ONLY` — host-only route (`/workspace/network*`, `/agent/config`) called by non-host workspace token / 仅宿主管理员可操作
 ```
 
 Field semantics / 字段语义:

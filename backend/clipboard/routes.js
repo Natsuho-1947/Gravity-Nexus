@@ -41,13 +41,16 @@ function cleanupSubscriber(sub) {
   sseSubscribers.delete(sub);
 }
 
-function broadcastClipboardEvent(eventName, snapshot) {
+function broadcastClipboardEvent(eventName, snapshot, workspaceId = 'default') {
   const frame = formatSseEvent(eventName, snapshot.rev, {
     rev: snapshot.rev,
     latest: snapshot.latest || null,
     history: Array.isArray(snapshot.history) ? snapshot.history : [],
   });
   for (const sub of Array.from(sseSubscribers)) {
+    if (sub.workspaceId !== workspaceId) {
+      continue;
+    }
     if (sub.closed || !sub.res || sub.res.destroyed || sub.res.writableEnded) {
       cleanupSubscriber(sub);
       continue;
@@ -74,7 +77,7 @@ function closeAllClipboardStreams() {
   }
 }
 
-function openClipboardEventsStream(req, res, store) {
+function openClipboardEventsStream(req, res, store, workspaceId = 'default') {
   if (sseSubscribers.size >= MAX_SSE_SUBSCRIBERS) {
     const oldest = sseSubscribers.values().next().value;
     if (oldest) {
@@ -117,7 +120,7 @@ function openClipboardEventsStream(req, res, store) {
   const snap = store.snapshot();
   res.write('retry: 3000\n\n' + formatSseEvent('snapshot', snap.rev, snap));
 
-  const sub = { res: res, pingTimer: null, closed: false };
+  const sub = { res: res, pingTimer: null, closed: false, workspaceId: workspaceId };
   sseSubscribers.add(sub);
 
   sub.pingTimer = setInterval(() => {
@@ -183,12 +186,13 @@ function readJsonBody(req, maxBytes, onDone) {
 
 function handleClipboardRoutes(req, res, url, deps) {
   const { store, send, sendError } = deps;
+  const workspaceId = deps.workspaceId || 'default';
 
   if (url.pathname === '/clipboard/events') {
     if (req.method !== 'GET') {
       return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.');
     }
-    return openClipboardEventsStream(req, res, store);
+    return openClipboardEventsStream(req, res, store, workspaceId);
   }
 
   if (url.pathname !== '/clipboard') {
@@ -209,7 +213,7 @@ function handleClipboardRoutes(req, res, url, deps) {
         const result = store.pushText(payload);
         send(res, 200, result);
         if (!result.deduplicated) {
-          broadcastClipboardEvent('clipboard', result);
+          broadcastClipboardEvent('clipboard', result, workspaceId);
         }
       } catch (pushErr) {
         if (pushErr instanceof ClipboardError) {
@@ -225,7 +229,7 @@ function handleClipboardRoutes(req, res, url, deps) {
   if (req.method === 'DELETE') {
     const cleared = store.clear();
     send(res, 200, cleared);
-    broadcastClipboardEvent('cleared', cleared);
+    broadcastClipboardEvent('cleared', cleared, workspaceId);
     return true;
   }
 

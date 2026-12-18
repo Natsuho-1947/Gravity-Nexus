@@ -58,6 +58,7 @@ class ClipboardStore {
     this.dataDir = opts.dataDir;
     this.filePath = path.join(this.dataDir, 'clipboard.json');
     this.maxTextBytes = opts.maxTextBytes > 0 ? opts.maxTextBytes : DEFAULT_MAX_TEXT_BYTES;
+    this.maxHistory = opts.maxHistory > 0 ? opts.maxHistory : MAX_HISTORY;
     this.rev = 0;
     this.entries = [];
     this.load();
@@ -150,7 +151,7 @@ class ClipboardStore {
     };
 
     const rest = this.entries.filter((item) => item.sha256 !== sha);
-    this.entries = [entry].concat(rest).slice(0, MAX_HISTORY);
+    this.entries = [entry].concat(rest).slice(0, this.maxHistory);
     this.persist();
 
     return {

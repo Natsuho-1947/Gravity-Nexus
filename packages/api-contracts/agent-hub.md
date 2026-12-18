@@ -12,14 +12,67 @@ All endpoints require Bearer auth (see [README.md](README.md)). All responses ar
 - **Session / 会话**: `{ sessionId, title, provider, createdAt }`. Owned by the hub; in-memory in the prototype.
   由 Hub 持有；原型阶段存内存。
 - **Message / 消息**: `{ id, role: "user" | "assistant", content, status: "complete" | "streaming" | "failed", createdAt }`.
-- **Provider adapter / Provider 适配器**: produces SSE events only; never touches transport, session storage, or delivery. Registered: `mock` (active), `openclaw` (stub until the backend reaches Mac mini).
+- **Provider adapter / Provider 适配器**: produces SSE events only; never touches transport, session storage, or delivery. Registered:
+  - `mock`: zero-dependency built-in stub (active by default when no Agent key/gateway is configured).
+  - `openclaw`: self-hosted OpenClaw gateway (`gatewayUrl` / `GNX_OPENCLAW_URL`, `gatewayToken` / `GNX_OPENCLAW_TOKEN`, `agentId`), always free (`entitlements.openClaw`), never consumes GNX token quota.
+  - `deepseek_byok`: lightweight API-only Agent using user's own DeepSeek or OpenAI-compatible API key (`byok` / `GNX_BYOK_API_KEY`, default `https://api.deepseek.com`, `deepseek-chat`), always free (`entitlements.byokAgent`), never consumes GNX token quota.
+  - `gnx_agent`: out-of-box hosted GNX Agent backed by managed DeepSeek API key (`hostedDeepSeek` / `GNX_DEEPSEEK_API_KEY`); requires `entitlements.hostedAgent === true` and meters usage against `monthlyAgentTokens`.
   只产出 SSE 事件，不接触传输、会话存储与分发。已注册：`mock`（启用中）、`openclaw`（占位，待后端迁移 Mac mini 后接入）。
 
 ## Endpoints / 接口
 
+### `GET /agent/providers` — provider availability & monthly AI quota / 查询 Agent 引擎与配额
+
+Response `200`:
+```json
+{
+  "defaultProvider": "mock",
+  "providers": [
+    {
+      "id": "mock",
+      "capabilities": ["chat", "streaming"],
+      "configured": true,
+      "allowedByPlan": true,
+      "requiresSubscription": false
+    },
+    {
+      "id": "openclaw",
+      "capabilities": ["chat", "streaming", "memory", "self_hosted"],
+      "configured": false,
+      "allowedByPlan": true,
+      "requiresSubscription": false
+    },
+    {
+      "id": "deepseek_byok",
+      "capabilities": ["chat", "streaming", "byok", "deepseek"],
+      "configured": false,
+      "allowedByPlan": true,
+      "requiresSubscription": false
+    },
+    {
+      "id": "gnx_agent",
+      "capabilities": ["chat", "streaming", "hosted", "deepseek", "metered"],
+      "configured": false,
+      "allowedByPlan": false,
+      "requiresSubscription": true
+    }
+  ],
+  "usage": {
+    "month": "2026-12",
+    "usedTokens": 0,
+    "monthlyQuota": 0,
+    "requests": 0
+  }
+}
+```
+
+### `GET /agent/config` & `POST /agent/config` — host Agent configuration / 宿主 Agent 配置
+
+Requires `host_token` (`403 HOST_ADMIN_ONLY` for non-host `signed_license` tokens). Secrets (`byok.apiKey`, `openclaw.gatewayToken`, `hostedDeepSeek.apiKey`) are stored locally (`agent_config.json`, `0600`) and always redacted in responses (`hasApiKey` / `hasToken` booleans). `POST` accepts partial updates for `defaultProvider`, `byok`, `openclaw`, `hostedDeepSeek`, and optional `keepExistingSecrets: true`.
+
 ### `POST /agent/sessions` — create session / 创建会话
 
-Request: `{}` (optional `title: string`). 响应 `201`:
+Request: `{}` (optional `title: string`, `provider?: "mock" | "openclaw" | "deepseek_byok" | "gnx_agent"`). Unsupported provider returns `400 INVALID_PROVIDER`. Precondition checks on `POST /agent/sessions/:id/messages` may return `402 SUBSCRIPTION_REQUIRED`, `402 AGENT_QUOTA_EXCEEDED`, or `503 AGENT_NOT_CONFIGURED`. 响应 `201`:
 ```json
 { "sessionId": "sess_xxx", "provider": "mock", "createdAt": "2026-11-28T09:00:00.000Z" }
 ```
