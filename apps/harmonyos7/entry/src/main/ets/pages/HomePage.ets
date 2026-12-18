@@ -101,6 +101,9 @@ export struct HomePage {
   @State clipBusy: boolean = false;
   @State clipActionHint: string = '';
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
+  private mapPressedRowKey: string = '';
+  private hoverCollapseTimer: number = -1;
+  private pressReleaseTimer: number = -1;
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
@@ -129,6 +132,41 @@ export struct HomePage {
   aboutToAppear(): void {
     this.refreshStatus();
     this.loadProjects();
+  }
+
+  aboutToDisappear(): void {
+    this.clearHoverTimer();
+    this.clearPressTimer();
+  }
+
+  private clearHoverTimer(): void {
+    if (this.hoverCollapseTimer !== -1) {
+      clearTimeout(this.hoverCollapseTimer);
+      this.hoverCollapseTimer = -1;
+    }
+  }
+
+  private clearPressTimer(): void {
+    if (this.pressReleaseTimer !== -1) {
+      clearTimeout(this.pressReleaseTimer);
+      this.pressReleaseTimer = -1;
+    }
+  }
+
+  private handleRowHover(rowKey: string, isHover: boolean): void {
+    if (isHover) {
+      this.clearHoverTimer();
+      this.hoverRowId = rowKey;
+      return;
+    }
+    this.clearHoverTimer();
+    // 延迟收起避免 M-Pencil 悬停转落笔瞬间的 onHover(false) 把已展开的地图按钮提前缩回
+    this.hoverCollapseTimer = setTimeout(() => {
+      this.hoverCollapseTimer = -1;
+      if (this.hoverRowId === rowKey && this.mapPressedRowKey !== rowKey) {
+        this.hoverRowId = '';
+      }
+    }, 220);
   }
 
   // 首页每次切入都会重建（条件渲染），此时重读最新项目数据保证同步
@@ -291,10 +329,10 @@ export struct HomePage {
     .borderRadius({ topLeft: 8, bottomLeft: 8 })
   }
 
-  // 右侧地图边条：默认窄条（仅图标），鼠标悬停或首点展开为「地图」
+  // 右侧地图边条：默认窄条（仅图标），鼠标/M-Pencil 悬停或首点展开为「地图」
+  // 贴齐外层 Row 右边缘且不使用 offset()，确保视觉区域与触控命中区 100% 重合（修复手写笔点偏误触行跳转）
   @Builder
   mapEdgeBar(p: Project, rowKey: string) {
-    // 右侧竖排边条：折叠仅 18vp（尽量不影响日期位置），悬停展开显示「地图」
     Column({ space: 2 }) {
       SymbolGlyph($r('sys.symbol.map'))
         .fontSize(12)
@@ -305,17 +343,39 @@ export struct HomePage {
           .fontColor(ThemeStore.accent(this.themeId))
       }
     }
-    .width(this.hoverRowId === rowKey ? 40 : 18)
-    .animation({ duration: 150, curve: Curve.EaseOut })
+    .width(this.hoverRowId === rowKey ? 44 : 24)
+    .animation({ duration: ThemeStore.isReduceMotion() ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .height(46)
     .justifyContent(FlexAlign.Center)
     .borderRadius({ topRight: 10, bottomRight: 10 })
-    .offset({ x: 11 })
     .backgroundColor(this.hoverRowId === rowKey ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
     .clip(true)
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.clearHoverTimer();
+        this.clearPressTimer();
+        this.mapPressedRowKey = rowKey;
+      } else if (ev.type === TouchType.Cancel) {
+        this.clearPressTimer();
+        if (this.mapPressedRowKey === rowKey) {
+          this.mapPressedRowKey = '';
+        }
+      } else if (ev.type === TouchType.Up) {
+        this.clearPressTimer();
+        this.pressReleaseTimer = setTimeout(() => {
+          this.pressReleaseTimer = -1;
+          if (this.mapPressedRowKey === rowKey) {
+            this.mapPressedRowKey = '';
+          }
+        }, 120);
+      }
+    })
     .onClick(() => {
-      // 鼠标：悬停整行已自动展开，点击即打开地图；
-      // 触屏：首次精准点击边条展开，展开后再次点击打开地图
+      this.clearHoverTimer();
+      this.clearPressTimer();
+      this.mapPressedRowKey = '';
+      // 鼠标/M-Pencil 悬停整行已展开，点击即打开地图；
+      // 纯触屏无悬停时：首次精准点击边条展开，展开后再次点击打开地图
       if (this.hoverRowId !== rowKey) {
         this.hoverRowId = rowKey;
         return;
@@ -325,7 +385,7 @@ export struct HomePage {
     })
   }
 
-  // 今日行程 / 待办任务共用条目行：左侧竖排边条 + 色点 + 名称 + 日期/状态 + 右侧地图边条
+  // 今日行程 / 待办任务共用条目行：左侧竖排边条 + 色点 + 名称 + 日期/状态 + 右侧贴边地图条
   @Builder
   taskRow(p: Project, rowKey: string, dateText: string, onRowTap: () => void) {
     MacFloat({ lift: -1, radius: 10 }) {
@@ -343,23 +403,24 @@ export struct HomePage {
           Text(dateText)
             .fontSize(12)
             .fontColor(ThemeStore.textTertiary(this.textLight))
-          if (p.location !== '') {
-            this.mapEdgeBar(p, rowKey)
-          }
         }
         .layoutWeight(1)
-        .padding({ left: 10, right: 4 })
+        .padding({ left: 10, right: p.location !== '' ? 8 : 12 })
         .alignItems(VerticalAlign.Center)
+
+        if (p.location !== '') {
+          this.mapEdgeBar(p, rowKey)
+        }
       }
       .width('100%')
       .constraintSize({ minHeight: 46 })
-      .padding({ left: 0, right: 8 })
+      .padding({ left: 0, right: 0 })
       .borderRadius(10)
+      .clip(true)
       .backgroundColor(ThemeStore.navBg(this.themeId))
       .border(ThemeStore.rowBorder(this.themeId, this.glassStyle, this.wallpaperUri, this.wallpaperLumaDark))
       .onHover((isHover: boolean) => {
-        // 鼠标移入整行即展开地图侧边条
-        this.hoverRowId = isHover ? rowKey : '';
+        this.handleRowHover(rowKey, isHover);
       })
       .onClick(onRowTap)
     }
