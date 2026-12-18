@@ -66,6 +66,7 @@ export struct NotesPage {
   @State private draftTagInput: string = '';
   @State private draftColor: string = '';
   @State private draftPinned: boolean = false;
+  @State private draftDirty: boolean = false;
   @State private confirmDelete: boolean = false;
   @State private editorHint: string = '';
 
@@ -78,6 +79,12 @@ export struct NotesPage {
   }
 
   private onStoreTick(): void {
+    if (this.editorOpen && this.editingId !== '') {
+      const resolvedId: string = NoteSyncEngine.resolveNoteId(this.editingId);
+      if (resolvedId !== '' && resolvedId !== this.editingId) {
+        this.editingId = resolvedId;
+      }
+    }
     this.reloadNotes();
   }
 
@@ -131,13 +138,14 @@ export struct NotesPage {
     this.draftTagInput = '';
     this.draftColor = '';
     this.draftPinned = false;
+    this.draftDirty = false;
     this.confirmDelete = false;
     this.editorHint = '';
     this.editorOpen = true;
   }
 
   private openEditorFor(note: LocalNoteItem): void {
-    this.editingId = note.id;
+    this.editingId = NoteSyncEngine.resolveNoteId(note.id);
     this.editorMode = note.kind === '' ? 'markdown' : note.kind;
     this.draftTitle = note.title;
     this.draftContent = note.content;
@@ -145,42 +153,61 @@ export struct NotesPage {
     this.draftTagInput = '';
     this.draftColor = note.color;
     this.draftPinned = note.pinned;
+    this.draftDirty = false;
     this.confirmDelete = false;
     this.editorHint = '';
     this.editorOpen = true;
   }
 
+  private hasMeaningfulDraft(): boolean {
+    return this.draftTitle.trim() !== ''
+      || this.draftContent.trim() !== ''
+      || this.draftTags.length > 0
+      || this.draftColor !== ''
+      || this.draftPinned;
+  }
+
   private saveAndCloseEditor(): void {
-    const hasBody: boolean = this.draftTitle.trim() !== '' || this.draftContent.trim() !== '';
-    if (hasBody || this.editingId !== '') {
-      NoteSyncEngine.saveLocalDraft(
-        this.editingId,
+    const canonicalId: string = NoteSyncEngine.resolveNoteId(this.editingId);
+    if (this.draftDirty && (this.hasMeaningfulDraft() || canonicalId !== '')) {
+      const saved: LocalNoteItem = NoteSyncEngine.saveLocalDraft(
+        canonicalId,
         this.draftTitle,
         this.draftContent,
         this.draftTags,
         this.draftColor,
         this.draftPinned,
-        'markdown'
+        this.editorMode
       );
+      this.editingId = saved.id;
     }
+    this.draftDirty = false;
+    this.confirmDelete = false;
     this.editorOpen = false;
   }
 
   private saveWithoutClosing(): void {
-    if (this.draftTitle.trim() === '' && this.draftContent.trim() === '' && this.editingId === '') {
+    const canonicalId: string = NoteSyncEngine.resolveNoteId(this.editingId);
+    if (!this.hasMeaningfulDraft() && canonicalId === '') {
       this.editorHint = '请先输入标题或正文';
       return;
     }
+    if (!this.draftDirty && canonicalId !== '') {
+      this.editingId = canonicalId;
+      this.editorHint = '已保存（无未保存修改）';
+      return;
+    }
     const saved: LocalNoteItem = NoteSyncEngine.saveLocalDraft(
-      this.editingId,
+      canonicalId,
       this.draftTitle,
       this.draftContent,
       this.draftTags,
       this.draftColor,
       this.draftPinned,
-      'markdown'
+      this.editorMode
     );
     this.editingId = saved.id;
+    this.draftDirty = false;
     this.editorHint = '已保存' + (ThemeStore.notesSyncEnabled() ? '并加入同步队列' : '（仅本地）');
   }
 
@@ -193,24 +220,35 @@ export struct NotesPage {
       const next: string[] = this.draftTags.slice();
       next.push(t);
       this.draftTags = next;
+      this.draftDirty = true;
+      this.editorHint = '';
     }
     this.draftTagInput = '';
   }
 
   private removeDraftTag(tag: string): void {
     const next: string[] = [];
+    let removed: boolean = false;
     for (const t of this.draftTags) {
       if (t !== tag) {
         next.push(t);
+      } else {
+        removed = true;
       }
     }
-    this.draftTags = next;
+    if (removed) {
+      this.draftTags = next;
+      this.draftDirty = true;
+      this.editorHint = '';
+    }
   }
 
   private deleteEditingNote(): void {
-    if (this.editingId !== '') {
-      NoteSyncEngine.deleteLocal(this.editingId);
+    const canonicalId: string = NoteSyncEngine.resolveNoteId(this.editingId);
+    if (canonicalId !== '') {
+      NoteSyncEngine.deleteLocal(canonicalId);
     }
+    this.draftDirty = false;
     this.confirmDelete = false;
     this.editorOpen = false;
   }
@@ -459,7 +497,7 @@ export struct NotesPage {
             }
             Text(note.title === '' ? '无标题笔记' : note.title)
               .fontSize(15)
-              .fontWeight(FontWeight.SemiBold)
+              .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -573,7 +611,13 @@ export struct NotesPage {
         ? ThemeStore.accent(this.themeId)
         : ThemeStore.navBg(this.themeId))
       .onClick(() => {
-        this.editorMode = modeKey;
+        if (this.editorMode !== modeKey) {
+          this.editorMode = modeKey;
+          if (this.editingId !== '' || this.hasMeaningfulDraft()) {
+            this.draftDirty = true;
+            this.editorHint = '';
+          }
+        }
       })
   }
 
@@ -621,6 +665,8 @@ export struct NotesPage {
         .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.draftPinned = !this.draftPinned;
+          this.draftDirty = true;
+          this.editorHint = '';
         })
 
         // 导出复制到系统备忘录 / 剪贴板
@@ -697,7 +743,11 @@ export struct NotesPage {
                 ? { width: 2, color: ThemeStore.accent(this.themeId) }
                 : { width: 1, color: $r('app.color.gnx_glass_border') })
               .onClick(() => {
-                this.draftColor = col;
+                if (this.draftColor !== col) {
+                  this.draftColor = col;
+                  this.draftDirty = true;
+                  this.editorHint = '';
+                }
               })
           }, (col: string) => 'col_' + col)
 
@@ -707,11 +757,16 @@ export struct NotesPage {
             Text(this.editorHint)
               .fontSize(11)
               .fontColor(ThemeStore.accent(this.themeId))
+          } else if (this.draftDirty) {
+            Text('未保存修改（返回将自动保存）')
+              .fontSize(11)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
           }
         }
         .width('100%')
 
         TextInput({ placeholder: '输入笔记标题...', text: this.draftTitle })
+          .id('notes_editor_title')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .placeholderFont({ size: 20 })
@@ -721,7 +776,11 @@ export struct NotesPage {
           .padding({ left: 0, right: 0, top: 4, bottom: 4 })
           .width('100%')
           .onChange((v: string) => {
-            this.draftTitle = v;
+            if (v !== this.draftTitle) {
+              this.draftTitle = v;
+              this.draftDirty = true;
+              this.editorHint = '';
+            }
           })
 
         Row({ space: 6 }) {
@@ -774,24 +833,43 @@ export struct NotesPage {
       .width('100%')
       .padding({ left: 24, right: 24, bottom: 10 })
 
-      Divider()
-        .color($r('app.color.gnx_separator'))
-        .margin({ left: 24, right: 24 })
+      Column() {
+        Divider()
+          .color($r('app.color.gnx_separator'))
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 24, right: 24 })
 
       // 主编辑画布区域
       if (this.editorMode === 'markdown') {
-        TextArea({ placeholder: '开始记录灵感、会议纪要或使用 M-Pencil 手写输入（支持 Markdown）...', text: this.draftContent })
-          .fontSize(15)
-          .lineHeight(23)
-          .fontColor(ThemeStore.textPrimary(this.textLight))
-          .placeholderColor(ThemeStore.textTertiary(this.textLight))
-          .backgroundColor(Color.Transparent)
-          .padding({ left: 24, right: 24, top: 14, bottom: 24 })
-          .width('100%')
-          .layoutWeight(1)
-          .onChange((v: string) => {
-            this.draftContent = v;
-          })
+        Column() {
+          TextArea({ placeholder: '开始记录灵感、会议纪要或使用 M-Pencil 手写输入（支持 Markdown）...', text: this.draftContent })
+            .id('notes_editor_body')
+            .fontSize(15)
+            .lineHeight(23)
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .placeholderColor(ThemeStore.textTertiary(this.textLight))
+            .placeholderFont({ size: 15 })
+            .backgroundColor(Color.Transparent)
+            .textAlign(TextAlign.Start)
+            .align(Alignment.TopStart)
+            .padding({ left: 0, right: 0, top: 0, bottom: 0 })
+            .width('100%')
+            .height('100%')
+            .constraintSize({ minWidth: '100%', minHeight: '100%' })
+            .onChange((v: string) => {
+              if (v !== this.draftContent) {
+                this.draftContent = v;
+                this.draftDirty = true;
+                this.editorHint = '';
+              }
+            })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 24, right: 24, top: 14, bottom: 24 })
       } else {
         Column({ space: 12 }) {
           SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
@@ -799,7 +877,7 @@ export struct NotesPage {
             .fontColor([ThemeStore.accent(this.themeId)])
           Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
             .fontSize(17)
-            .fontWeight(FontWeight.SemiBold)
+            .fontWeight(FontWeight.Medium)
             .fontColor(ThemeStore.textPrimary(this.textLight))
           Text(this.editorMode === 'sketch'
             ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
@@ -815,7 +893,13 @@ export struct NotesPage {
             .borderRadius(8)
             .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
-              this.editorMode = 'markdown';
+              if (this.editorMode !== 'markdown') {
+                this.editorMode = 'markdown';
+                if (this.editingId !== '' || this.hasMeaningfulDraft()) {
+                  this.draftDirty = true;
+                  this.editorHint = '';
+                }
+              }
             })
         }
         .width('100%')
@@ -826,6 +910,7 @@ export struct NotesPage {
     }
     .width('100%')
     .height('100%')
+    .alignItems(HorizontalAlign.Start)
     .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
     .backgroundEffect(ThemeStore.buildGlassEffect(
       this.themeId,
@@ -862,7 +947,7 @@ export struct NotesPage {
                   }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty))
                 }
                 .layoutWeight(1)
-                .alignItems(HorizontalAlign.Stretch)
+                .alignItems(HorizontalAlign.Start)
 
                 Column({ space: 12 }) {
                   ForEach(this.rightColumnNotes, (note: LocalNoteItem) => {
@@ -870,7 +955,7 @@ export struct NotesPage {
                   }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty))
                 }
                 .layoutWeight(1)
-                .alignItems(HorizontalAlign.Stretch)
+                .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
               .alignItems(VerticalAlign.Top)

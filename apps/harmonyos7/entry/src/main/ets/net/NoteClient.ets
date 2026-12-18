@@ -75,12 +75,14 @@ interface RawNoteMutationPayload {
   note?: NoteWireObject;
 }
 
+interface RawNoteErrorDetail {
+  code?: string;
+  message?: string;
+  currentRecord?: NoteWireObject;
+}
+
 interface RawNoteErrorBody {
-  error?: {
-    code?: string;
-    message?: string;
-    currentRecord?: NoteWireObject;
-  };
+  error?: RawNoteErrorDetail;
 }
 
 interface NoteUpsertWireBody {

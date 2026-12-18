@@ -52,6 +52,7 @@ export interface LocalNoteItem {
 export interface PersistedNotesState {
   registryRev: number;
   notes: LocalNoteItem[];
+  idAliases: Record<string, string>;
   lastSyncAt: string;
   statusMsg: string;
   statusIsError: boolean;
@@ -61,6 +62,7 @@ function defaultState(): PersistedNotesState {
   return {
     registryRev: 0,
     notes: [],
+    idAliases: {},
     lastSyncAt: '',
     statusMsg: '',
     statusIsError: false
@@ -151,6 +153,64 @@ function toRemoteRecord(n: LocalNoteItem): NoteRecord {
 export class NoteSyncEngine {
   private static syncInFlight: boolean = false;
   private static pendingResync: boolean = false;
+  private static localIdSeq: number = 0;
+
+  private static nextStableLocalNoteId(): string {
+    NoteSyncEngine.localIdSeq += 1;
+    return 'note_hm_' + Date.now().toString(36) + '_' + NoteSyncEngine.localIdSeq.toString(36) + '_' + Math.floor(Math.random() * 9999).toString(36);
+  }
+
+  private static cloneAliases(raw?: Record<string, string>): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (raw === undefined || raw === null || typeof raw !== 'object') {
+      return out;
+    }
+    const keys: string[] = Object.keys(raw);
+    for (const k of keys) {
+      const v: string = raw[k];
+      if (typeof v === 'string' && v !== '' && k !== '' && k !== v) {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  private static resolveIdInState(state: PersistedNotesState, rawId: string): string {
+    let cur: string = rawId.trim();
+    if (cur === '') {
+      return '';
+    }
+    for (let hop = 0; hop < 8; hop++) {
+      const next: string | undefined = state.idAliases[cur];
+      if (next === undefined || next === '' || next === cur) {
+        break;
+      }
+      cur = next;
+    }
+    return cur;
+  }
+
+  private static recordAliasInState(state: PersistedNotesState, fromId: string, toId: string): void {
+    if (fromId === '' || toId === '' || fromId === toId) {
+      return;
+    }
+    state.idAliases[fromId] = toId;
+  }
+
+  static resetForTest(): void {
+    NoteSyncEngine.syncInFlight = false;
+    NoteSyncEngine.pendingResync = false;
+    NoteSyncEngine.localIdSeq = 0;
+    NoteSyncEngine.saveState(defaultState());
+  }
+
+  static resolveNoteId(id: string): string {
+    if (id.trim() === '') {
+      return '';
+    }
+    const state: PersistedNotesState = NoteSyncEngine.loadState();
+    return NoteSyncEngine.resolveIdInState(state, id);
+  }
 
   static loadState(): PersistedNotesState {
     const raw: string | undefined = AppStorage.get<string>(KEY_NOTES_STATE);
@@ -170,6 +230,7 @@ export class NoteSyncEngine {
       return {
         registryRev: typeof parsed.registryRev === 'number' ? parsed.registryRev : 0,
         notes: list,
+        idAliases: NoteSyncEngine.cloneAliases(parsed.idAliases),
         lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : '',
         statusMsg: typeof parsed.statusMsg === 'string' ? parsed.statusMsg : '',
         statusIsError: parsed.statusIsError === true
@@ -217,8 +278,9 @@ export class NoteSyncEngine {
 
   static getNoteById(id: string): LocalNoteItem | null {
     const state: PersistedNotesState = NoteSyncEngine.loadState();
+    const resolvedId: string = NoteSyncEngine.resolveIdInState(state, id);
     for (const n of state.notes) {
-      if (n.id === id && !n.deleted && !n.pendingDelete) {
+      if ((n.id === resolvedId || n.id === id) && !n.deleted && !n.pendingDelete) {
         return cloneLocalNote(n);
       }
     }
@@ -235,7 +297,8 @@ export class NoteSyncEngine {
     kind: string = 'markdown'
   ): LocalNoteItem {
     const state: PersistedNotesState = NoteSyncEngine.loadState();
-    const nowIso: string = new Date().toISOString();
+    const resolvedId: string = NoteSyncEngine.resolveIdInState(state, existingId);
+    let nowMs: number = Date.now();
     const cleanTitle: string = title.trim() === '' ? '无标题笔记' : title.trim();
     const cleanTags: string[] = [];
     for (const t of tags) {
@@ -246,9 +309,9 @@ export class NoteSyncEngine {
     }
 
     let idx: number = -1;
-    if (existingId !== '') {
+    if (resolvedId !== '') {
       for (let i = 0; i < state.notes.length; i++) {
-        if (state.notes[i].id === existingId) {
+        if (state.notes[i].id === resolvedId || state.notes[i].id === existingId) {
           idx = i;
           break;
         }
@@ -258,6 +321,11 @@ export class NoteSyncEngine {
     let saved: LocalNoteItem;
     if (idx >= 0) {
       const prev: LocalNoteItem = state.notes[idx];
+      const prevMs: number = Date.parse(prev.updatedAt);
+      if (!isNaN(prevMs) && nowMs <= prevMs) {
+        nowMs = prevMs + 1;
+      }
+      const nowIso: string = new Date(nowMs).toISOString();
       saved = {
         id: prev.id,
         title: cleanTitle,
@@ -280,9 +348,13 @@ export class NoteSyncEngine {
       };
       state.notes[idx] = saved;
     } else {
-      const localId: string = 'local_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 9999);
+      const nowIso: string = new Date(nowMs).toISOString();
+      const stableId: string = NoteSyncEngine.nextStableLocalNoteId();
+      if (existingId.trim() !== '') {
+        NoteSyncEngine.recordAliasInState(state, existingId.trim(), stableId);
+      }
       saved = {
-        id: localId,
+        id: stableId,
         title: cleanTitle,
         kind: kind !== '' ? kind : 'markdown',
         content: content,
@@ -313,8 +385,9 @@ export class NoteSyncEngine {
 
   static togglePinLocal(id: string): void {
     const state: PersistedNotesState = NoteSyncEngine.loadState();
+    const resolvedId: string = NoteSyncEngine.resolveIdInState(state, id);
     for (let i = 0; i < state.notes.length; i++) {
-      if (state.notes[i].id === id && !state.notes[i].deleted) {
+      if ((state.notes[i].id === resolvedId || state.notes[i].id === id) && !state.notes[i].deleted) {
         state.notes[i].pinned = !state.notes[i].pinned;
         state.notes[i].updatedAt = new Date().toISOString();
         state.notes[i].localDirty = true;
@@ -329,11 +402,12 @@ export class NoteSyncEngine {
 
   static deleteLocal(id: string): void {
     const state: PersistedNotesState = NoteSyncEngine.loadState();
+    const resolvedId: string = NoteSyncEngine.resolveIdInState(state, id);
     const remaining: LocalNoteItem[] = [];
     for (const n of state.notes) {
-      if (n.id === id) {
-        if (n.id.startsWith('local_') && n.rev === 0) {
-          // 从未同步上云的纯本地草稿直接删除即可
+      if (n.id === resolvedId || n.id === id) {
+        if (n.rev === 0 && !NoteSyncEngine.syncInFlight) {
+          // 未同步且无在途上传的纯本地草稿直接删除即可
           continue;
         }
         n.pendingDelete = true;
@@ -441,12 +515,19 @@ export class NoteSyncEngine {
     const seenIds: Record<string, boolean> = {};
 
     for (const local of state.notes) {
+      if (seenIds[local.id] === true) {
+        continue;
+      }
       seenIds[local.id] = true;
+      const resolvedId: string = NoteSyncEngine.resolveIdInState(state, local.id);
+      if (resolvedId !== '' && resolvedId !== local.id) {
+        seenIds[resolvedId] = true;
+      }
       if (local.pendingDelete || local.localDirty) {
         next.push(local);
         continue;
       }
-      const rem: NoteRecord | undefined = remoteById[local.id];
+      const rem: NoteRecord | undefined = remoteById[resolvedId !== '' ? resolvedId : local.id];
       if (rem !== undefined && !rem.deleted) {
         next.push(fromRemoteRecord(rem));
       }
@@ -455,6 +536,7 @@ export class NoteSyncEngine {
 
     for (const r of remoteNotes) {
       if (!r.deleted && seenIds[r.id] !== true) {
+        seenIds[r.id] = true;
         next.push(fromRemoteRecord(r));
       }
     }
@@ -478,42 +560,89 @@ export class NoteSyncEngine {
     }
     NoteSyncEngine.syncInFlight = true;
     try {
-      await NoteSyncEngine.runSyncOnce();
+      let rounds: number = 0;
+      do {
+        NoteSyncEngine.pendingResync = false;
+        await NoteSyncEngine.runSyncOnce();
+        rounds += 1;
+      } while (NoteSyncEngine.pendingResync && ThemeStore.notesSyncEnabled() && rounds < 5);
     } finally {
       NoteSyncEngine.syncInFlight = false;
-      if (NoteSyncEngine.pendingResync) {
-        NoteSyncEngine.pendingResync = false;
-        NoteSyncEngine.syncNow().catch(() => {});
+      NoteSyncEngine.pendingResync = false;
+    }
+  }
+
+  private static findNoteIndex(notes: LocalNoteItem[], targetId: string): number {
+    for (let i = 0; i < notes.length; i++) {
+      if (notes[i].id === targetId) {
+        return i;
       }
     }
+    return -1;
+  }
+
+  private static removeDuplicateById(notes: LocalNoteItem[], keepIdx: number, targetId: string): number {
+    let adjustedIdx: number = keepIdx;
+    for (let i = notes.length - 1; i >= 0; i--) {
+      if (i !== adjustedIdx && notes[i].id === targetId) {
+        notes.splice(i, 1);
+        if (i < adjustedIdx) {
+          adjustedIdx -= 1;
+        }
+      }
+    }
+    return adjustedIdx;
   }
 
   private static async runSyncOnce(): Promise<void> {
     let state: PersistedNotesState = NoteSyncEngine.loadState();
-    const conflictCopies: LocalNoteItem[] = [];
+    const pendingSnapshot: LocalNoteItem[] = [];
+    for (const item of state.notes) {
+      if (item.pendingDelete || item.localDirty) {
+        pendingSnapshot.push(cloneLocalNote(item));
+      }
+    }
 
     try {
-      for (let i = 0; i < state.notes.length; i++) {
-        const item: LocalNoteItem = state.notes[i];
+      for (let i = 0; i < pendingSnapshot.length; i++) {
+        const item: LocalNoteItem = pendingSnapshot[i];
         if (item.pendingDelete) {
+          if (item.rev === 0) {
+            const freshLocalOnly: PersistedNotesState = NoteSyncEngine.loadState();
+            const lIdx: number = NoteSyncEngine.findNoteIndex(freshLocalOnly.notes, item.id);
+            if (lIdx >= 0 && freshLocalOnly.notes[lIdx].pendingDelete && freshLocalOnly.notes[lIdx].rev === 0) {
+              freshLocalOnly.notes.splice(lIdx, 1);
+              NoteSyncEngine.saveState(freshLocalOnly);
+            }
+            continue;
+          }
           const delRes: NoteMutationResult = await NoteClient.remove(item.id, item.rev > 0 ? item.rev : undefined);
+          const freshDel: PersistedNotesState = NoteSyncEngine.loadState();
+          const dIdx: number = NoteSyncEngine.findNoteIndex(freshDel.notes, item.id);
           if (delRes.conflict && delRes.currentRecord !== null && !delRes.currentRecord.deleted) {
             // 远端在本地删除期间更新了笔记：恢复远端版本避免误丢改动
-            state.notes[i] = fromRemoteRecord(delRes.currentRecord);
-          } else {
-            item.pendingDelete = false;
-            item.deleted = true;
+            if (dIdx >= 0) {
+              freshDel.notes[dIdx] = fromRemoteRecord(delRes.currentRecord);
+            } else {
+              freshDel.notes.unshift(fromRemoteRecord(delRes.currentRecord));
+            }
+          } else if (dIdx >= 0) {
+            freshDel.notes.splice(dIdx, 1);
           }
+          NoteSyncEngine.saveState(freshDel);
           continue;
         }
 
         if (item.localDirty) {
           const baseRev: number | undefined = (!item.id.startsWith('local_') && item.rev > 0) ? item.rev : undefined;
           const upRes: NoteMutationResult = await NoteClient.upsert(toRemoteRecord(item), baseRev);
+          const fresh: PersistedNotesState = NoteSyncEngine.loadState();
+          let idx: number = NoteSyncEngine.findNoteIndex(fresh.notes, item.id);
+
           if (upRes.conflict && upRes.currentRecord !== null) {
             // 保留冲突副本并采纳远端权威版本
-            const copyId: string = 'local_conflict_' + Date.now().toString(36) + '_' + i;
-            conflictCopies.push({
+            const copyId: string = NoteSyncEngine.nextStableLocalNoteId();
+            const conflictCopy: LocalNoteItem = {
               id: copyId,
               title: item.title + ' (冲突副本)',
               kind: item.kind,
@@ -532,39 +661,73 @@ export class NoteSyncEngine {
               sha256: '',
               localDirty: true,
               pendingDelete: false
-            });
-            state.notes[i] = fromRemoteRecord(upRes.currentRecord);
-          } else {
-            state.notes[i] = fromRemoteRecord(upRes.note);
-          }
-        }
-      }
-
-      if (conflictCopies.length > 0) {
-        for (const c of conflictCopies) {
-          state.notes.unshift(c);
-        }
-        NoteSyncEngine.saveState(state);
-        // 立刻把冲突副本也同步到云端
-        for (let i = 0; i < state.notes.length; i++) {
-          if (state.notes[i].localDirty && state.notes[i].id.startsWith('local_conflict_')) {
-            const cRes: NoteMutationResult = await NoteClient.upsert(toRemoteRecord(state.notes[i]));
-            if (!cRes.conflict) {
-              state.notes[i] = fromRemoteRecord(cRes.note);
+            };
+            NoteSyncEngine.recordAliasInState(fresh, item.id, upRes.currentRecord.id);
+            if (idx >= 0) {
+              idx = NoteSyncEngine.removeDuplicateById(fresh.notes, idx, upRes.currentRecord.id);
+              fresh.notes[idx] = fromRemoteRecord(upRes.currentRecord);
+            } else {
+              const dup: number = NoteSyncEngine.findNoteIndex(fresh.notes, upRes.currentRecord.id);
+              if (dup >= 0) {
+                fresh.notes[dup] = fromRemoteRecord(upRes.currentRecord);
+              } else {
+                fresh.notes.unshift(fromRemoteRecord(upRes.currentRecord));
+              }
             }
+            fresh.notes.unshift(conflictCopy);
+            NoteSyncEngine.saveState(fresh);
+
+            const copyRes: NoteMutationResult = await NoteClient.upsert(toRemoteRecord(conflictCopy));
+            if (!copyRes.conflict) {
+              const freshAfterCopy: PersistedNotesState = NoteSyncEngine.loadState();
+              NoteSyncEngine.recordAliasInState(freshAfterCopy, copyId, copyRes.note.id);
+              const cIdx: number = NoteSyncEngine.findNoteIndex(freshAfterCopy.notes, copyId);
+              if (cIdx >= 0) {
+                const cleanIdx: number = NoteSyncEngine.removeDuplicateById(freshAfterCopy.notes, cIdx, copyRes.note.id);
+                freshAfterCopy.notes[cleanIdx] = fromRemoteRecord(copyRes.note);
+              }
+              NoteSyncEngine.saveState(freshAfterCopy);
+            }
+          } else {
+            const synced: LocalNoteItem = fromRemoteRecord(upRes.note);
+            NoteSyncEngine.recordAliasInState(fresh, item.id, synced.id);
+            if (idx >= 0) {
+              idx = NoteSyncEngine.removeDuplicateById(fresh.notes, idx, synced.id);
+              const cur: LocalNoteItem = fresh.notes[idx];
+              if (cur.pendingDelete) {
+                cur.id = synced.id;
+                cur.rev = synced.rev;
+              } else if (cur.updatedAt !== item.updatedAt) {
+                // 请求在途期间本地又被用户再次编辑：保留本地新版内容并继承服务端 ID/rev，交由下次同步推送
+                cur.id = synced.id;
+                cur.rev = synced.rev;
+                cur.localDirty = true;
+              } else {
+                fresh.notes[idx] = synced;
+              }
+            } else {
+              const dup: number = NoteSyncEngine.findNoteIndex(fresh.notes, synced.id);
+              if (dup >= 0) {
+                fresh.notes[dup] = synced;
+              } else {
+                fresh.notes.unshift(synced);
+              }
+            }
+            NoteSyncEngine.saveState(fresh);
           }
         }
       }
 
-      // 清理已完成删除同步的本地墓碑
+      // 清理已完成删除同步的本地墓碑（保留未同步删除与较新未删除条目）
+      const preClean: PersistedNotesState = NoteSyncEngine.loadState();
       const activeOnly: LocalNoteItem[] = [];
-      for (const n of state.notes) {
+      for (const n of preClean.notes) {
         if (!n.deleted || n.pendingDelete) {
           activeOnly.push(n);
         }
       }
-      state.notes = activeOnly;
-      NoteSyncEngine.saveState(state);
+      preClean.notes = activeOnly;
+      NoteSyncEngine.saveState(preClean);
 
       // 全量校准最新远端列表
       const remoteSnap = await NoteClient.fetchList(0, false);
