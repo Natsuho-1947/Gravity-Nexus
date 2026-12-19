@@ -82,6 +82,7 @@ import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
 import { NoteSyncEngine } from '../model/NoteStore';
 import { KEY_NOTES_SSE_CONNECTED } from '../net/NoteSseClient';
+import { WindowCloseController } from '../model/WindowCloseController';
 
 @Component
 struct SettingsSidebarItem {
@@ -193,6 +194,7 @@ export struct SettingsPage {
   @State private pickingImage: boolean = false;
   @State private clipBusy: boolean = false;
   @State private clipLocalHint: string = '';
+  @State private confirmQuitApp: boolean = false;
   private detailScroller: Scroller = new Scroller();
   private scrollOffsets: Record<string, number> = {};
   private pendingScrollY: number = 0;
@@ -1755,6 +1757,62 @@ export struct SettingsPage {
             .maxLines(3)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
+
+        Column({ space: 6 }) {
+          Divider().color($r('app.color.gnx_separator'))
+
+          if (this.confirmQuitApp) {
+            Row({ space: 6 }) {
+              MacFloat({ radius: 9 }) {
+                Text('取消')
+                  .fontSize(12)
+                  .textAlign(TextAlign.Center)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                  .borderRadius(9)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    this.confirmQuitApp = false;
+                  })
+              }
+              MacFloat({ radius: 9 }) {
+                Text('确认退出')
+                  .fontSize(12)
+                  .textAlign(TextAlign.Center)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+                  .borderRadius(9)
+                  .backgroundColor($r('app.color.gnx_error'))
+                  .onClick(() => {
+                    this.confirmQuitApp = false;
+                    WindowCloseController.quitApplication().catch(() => {});
+                  })
+              }
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.SpaceBetween)
+          } else {
+            MacFloat({ radius: 10 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.xmark_circle'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.gnx_error')])
+                Text('彻底退出')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.gnx_error'))
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+              .borderRadius(10)
+              .onClick(() => {
+                this.confirmQuitApp = true;
+              })
+            }
+          }
+        }
+        .width('100%')
       }
       .width(176)
       .height('100%')

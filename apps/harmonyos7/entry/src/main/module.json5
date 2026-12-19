@@ -84,9 +84,10 @@
         "srcEntry": "./ets/extension/StatusBarAbility.ets",
         "type": "statusBarView",
         "extensionProcessMode": "runWithMainProcess",
+        "icon": "$media:layered_image",
         "label": "$string:StatusBarAbility_label",
         "description": "$string:StatusBarAbility_desc",
-        "exported": false
+        "exported": true
       }
     ]
   }
