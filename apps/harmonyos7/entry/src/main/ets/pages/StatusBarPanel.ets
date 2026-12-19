@@ -4,6 +4,7 @@
 import { common, Want } from '@kit.AbilityKit';
 import { MacFloat } from '../components/MacFloat';
 import { ClipboardSyncEngine, PersistedClipboardState } from '../model/ClipboardSync';
+import { WindowCloseController } from '../model/WindowCloseController';
 import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
 import {
@@ -95,22 +96,26 @@ struct StatusBarPanel {
       });
   }
 
-  private openGnxClipboardSettings(): void {
-    AppStorage.setOrCreate<number>('gnx_pending_tab_value', 15);
-    AppStorage.setOrCreate<string>('gnx_pending_settings_category', 'sync');
-    AppStorage.setOrCreate<string>('gnx_pending_settings_focus', 'clipboard');
-    AppStorage.setOrCreate<number>('gnx_pending_settings_tick', Date.now());
-    AppStorage.setOrCreate<number>('gnx_pending_tab_tick', Date.now());
+  private openMainWindow(): void {
     const ctx: common.UIExtensionContext = this.getUIContext().getHostContext() as common.UIExtensionContext;
-    if (ctx && ctx.extensionAbilityInfo) {
-      const want: Want = {
-        bundleName: ctx.extensionAbilityInfo.bundleName,
-        abilityName: 'EntryAbility'
-      };
-      ctx.startAbility(want, () => {
-        // 打开主窗口或使其置前
+    WindowCloseController.restoreToForeground()
+      .catch(() => {})
+      .finally(() => {
+        if (ctx && ctx.extensionAbilityInfo) {
+          const want: Want = {
+            bundleName: ctx.extensionAbilityInfo.bundleName,
+            abilityName: 'EntryAbility'
+          };
+          ctx.startAbility(want, () => {
+            // 打开或前置主窗口
+          });
+        }
       });
-    }
+  }
+
+  private quitApplication(): void {
+    this.hintMsg = '正在退出 Gravity Nexus…';
+    WindowCloseController.quitApplication().catch(() => {});
   }
 
   build() {
@@ -244,16 +249,30 @@ struct StatusBarPanel {
 
         Blank()
 
-        MacFloat({ radius: 8 }) {
-          Text('打开 GNX')
-            .fontSize(11)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-            .borderRadius(8)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.openGnxClipboardSettings();
-            })
+        Row({ space: 6 }) {
+          MacFloat({ radius: 8 }) {
+            Text('打开 GNX')
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.openMainWindow();
+              })
+          }
+
+          MacFloat({ radius: 8 }) {
+            Text('退出')
+              .fontSize(11)
+              .fontColor($r('app.color.gnx_error'))
+              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.quitApplication();
+              })
+          }
         }
       }
       .width('100%')

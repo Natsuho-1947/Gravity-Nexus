@@ -9,6 +9,7 @@ import folderSyncTest from './FolderSync.test'
 import themeStoreTest from './ThemeStore.test'
 import clipboardSyncTest from './ClipboardSync.test'
 import notesSyncTest from './NotesSync.test'
+import windowCloseTest from './WindowClose.test'
 
 export default function testsuite() {
   abilityTest()
@@ -22,4 +23,5 @@ export default function testsuite() {
   themeStoreTest()
   clipboardSyncTest()
   notesSyncTest()
+  windowCloseTest()
 }

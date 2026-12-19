@@ -9,6 +9,7 @@ import {
   DEFAULT_CLIPBOARD_RETENTION_MINUTES,
   DEFAULT_CLIPBOARD_STATE,
   DEFAULT_CLIPBOARD_SYNC_ENABLED,
+  DEFAULT_CLOSE_TO_BACKGROUND,
   DEFAULT_FOLLOW_SYSTEM_THEME,
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -37,6 +38,7 @@ import {
   KEY_CLIPBOARD_RETENTION_MINUTES,
   KEY_CLIPBOARD_STATE,
   KEY_CLIPBOARD_SYNC_ENABLED,
+  KEY_CLOSE_TO_BACKGROUND,
   KEY_FOLLOW_SYSTEM_THEME,
   KEY_GLASS_BLUR,
   KEY_GLASS_OPACITY,
@@ -82,6 +84,7 @@ import { ClipboardEntry } from '../net/ClipboardClient';
 import { KEY_CLIPBOARD_SSE_CONNECTED } from '../net/ClipboardSseClient';
 import { NoteSyncEngine } from '../model/NoteStore';
 import { KEY_NOTES_SSE_CONNECTED } from '../net/NoteSseClient';
+import { KEY_CLOSE_MODE_STATUS, WindowCloseController } from '../model/WindowCloseController';
 
 @Component
 struct SettingsSidebarItem {
@@ -177,6 +180,8 @@ export struct SettingsPage {
   @StorageLink(KEY_NOTIFY_ENABLED) private notifyEnabledRaw: string = DEFAULT_NOTIFY_ENABLED;
   @StorageLink(KEY_NOTIFY_PROPOSALS) private notifyProposalsRaw: string = DEFAULT_NOTIFY_PROPOSALS;
   @StorageLink(KEY_NOTIFY_LEAD_MINUTES) private notifyLeadRaw: string = DEFAULT_NOTIFY_LEAD_MINUTES;
+  @StorageLink(KEY_CLOSE_TO_BACKGROUND) private closeToBgRaw: string = DEFAULT_CLOSE_TO_BACKGROUND;
+  @StorageLink(KEY_CLOSE_MODE_STATUS) private closeModeStatus: string = '';
 
   @StorageLink('gnx_schedule_proposals') private proposalsJson: string = '';
   @StorageLink('gnx_pending_settings_tick') @Watch('onPendingNavTick') private pendingNavTick: number = 0;
@@ -193,6 +198,7 @@ export struct SettingsPage {
   @State private pickingImage: boolean = false;
   @State private clipBusy: boolean = false;
   @State private clipLocalHint: string = '';
+  @State private confirmQuitApp: boolean = false;
   private detailScroller: Scroller = new Scroller();
   private scrollOffsets: Record<string, number> = {};
   private pendingScrollY: number = 0;
@@ -1006,6 +1012,92 @@ export struct SettingsPage {
             }
             .width('100%')
           }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+
+      GlassCard() {
+        Column({ space: 12 }) {
+          this.sectionTitle('窗口关闭与桌面托盘', '2in1 关闭按钮（×）默认退到后台保留同步连接，可通过托盘菜单或下方按钮彻底退出')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('按关闭按钮 (×) 退到后台，不退出软件')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('优先隐藏主窗口至顶部状态栏托盘（Mode A）；若当前设备不支持隐藏，则自动退入系统后台或最小化（Mode B）')
+                .fontSize(11)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.closeToBgRaw !== '0' })
+              .selectedColor(this.palette().accent)
+              .onChange((isOn: boolean) => {
+                ThemeStore.setCloseToBackgroundEnabled(isOn);
+                this.statusMsg = isOn ? '已启用关闭窗口退到后台（Mode A 托盘优先）' : '已恢复关闭窗口直接退出';
+              })
+          }
+          .width('100%')
+
+          if (this.closeModeStatus !== '') {
+            Text('最近隐藏状态：' + this.closeModeStatus)
+              .fontSize(11)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
+              .width('100%')
+          }
+
+          Divider().color($r('app.color.gnx_separator'))
+
+          Row({ space: 8 }) {
+            Text('需要彻底停止后台连接与托盘图标时可使用手动退出')
+              .fontSize(11)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
+              .layoutWeight(1)
+
+            if (this.confirmQuitApp) {
+              MacFloat({ radius: 9 }) {
+                Text('取消')
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(9)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    this.confirmQuitApp = false;
+                  })
+              }
+              MacFloat({ radius: 9 }) {
+                Text('确认彻底退出')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .borderRadius(9)
+                  .backgroundColor($r('app.color.gnx_error'))
+                  .onClick(() => {
+                    this.confirmQuitApp = false;
+                    WindowCloseController.quitApplication().catch(() => {});
+                  })
+              }
+            } else {
+              MacFloat({ radius: 9 }) {
+                Text('彻底退出 GNX')
+                  .fontSize(12)
+                  .fontColor($r('app.color.gnx_error'))
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .borderRadius(9)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    this.confirmQuitApp = true;
+                  })
+              }
+            }
+          }
+          .width('100%')
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)

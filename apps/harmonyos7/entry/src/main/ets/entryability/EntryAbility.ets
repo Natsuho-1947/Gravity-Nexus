@@ -16,6 +16,7 @@ import { NoteSyncEngine } from '../model/NoteStore';
 import { ClipboardNotifier } from '../model/ClipboardNotifier';
 import { StatusBarController } from '../model/StatusBarController';
 import { BackgroundKeepAlive } from '../model/BackgroundKeepAlive';
+import { WindowCloseController } from '../model/WindowCloseController';
 
 const DOMAIN = 0x0000;
 
@@ -52,10 +53,15 @@ export default class EntryAbility extends UIAbility {
     };
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    WindowCloseController.markForeground();
     AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
     // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
     ClipboardNotifier.setContext(this.context);
+    WindowCloseController.setHostContext(this.context);
+    StatusBarController.setQuitHandler(() => {
+      WindowCloseController.quitApplication().catch(() => {});
+    });
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.onAppForeground();
     NoteSyncEngine.onAppForeground();
@@ -79,12 +85,17 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    WindowCloseController.detach();
     ClipboardSyncEngine.stopRealtimeSync();
     NoteSyncEngine.stopRealtimeSync();
     StatusBarController.unregister(this.context);
     ClipboardNotifier.setContext(undefined);
     BackgroundKeepAlive.stop(this.context).catch(() => {});
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
+  }
+
+  onNewWant(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    WindowCloseController.restoreToForeground().catch(() => {});
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -95,6 +106,7 @@ export default class EntryAbility extends UIAbility {
       if (event === window.WindowStageEventType.SHOWN
         || event === window.WindowStageEventType.ACTIVE
         || event === window.WindowStageEventType.RESUMED) {
+        WindowCloseController.markForeground();
         AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
         ClipboardSyncEngine.onWindowFocusGained();
       } else if (event === window.WindowStageEventType.HIDDEN) {
@@ -106,6 +118,7 @@ export default class EntryAbility extends UIAbility {
     } catch (e) {
       hilog.warn(DOMAIN, 'testTag', 'Failed to bind windowStageEvent: %{public}s', JSON.stringify(e));
     }
+    WindowCloseController.attach(this.context, windowStage);
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
@@ -123,6 +136,7 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
+    WindowCloseController.detach();
     if (this.mainWindowStage !== undefined && this.windowStageCallback !== undefined) {
       try {
         this.mainWindowStage.off('windowStageEvent', this.windowStageCallback);
@@ -146,10 +160,15 @@ export default class EntryAbility extends UIAbility {
     // PR #18：回前台补一轮系统日历单向同步（外部删除的事件在此重建）
     CalendarSync.triggerBackground(ScheduleStore.load());
     // Phase 4 Slice 3：若已开启同步文件夹，启动时静默排空离线队列并拉取远端变更（离线不报错阻塞）
+    WindowCloseController.markForeground();
     AppStorage.setOrCreate<boolean>('gnx_app_in_foreground', true);
     FolderSyncEngine.triggerBackground(this.context);
     // 跨端剪贴板：开启 SSE 低功耗实时通道、2in1 后台 TASK_KEEPING 保活、桌面状态栏托盘与通知 Context
     ClipboardNotifier.setContext(this.context);
+    WindowCloseController.setHostContext(this.context);
+    StatusBarController.setQuitHandler(() => {
+      WindowCloseController.quitApplication().catch(() => {});
+    });
     BackgroundKeepAlive.syncWithClipboardSetting(this.context).catch(() => {});
     ClipboardSyncEngine.onAppForeground();
     NoteSyncEngine.onAppForeground();
