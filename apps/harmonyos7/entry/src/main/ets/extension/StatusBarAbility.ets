@@ -3,13 +3,19 @@
  */
 import { StatusBarViewExtensionAbility } from '@kit.DeskTopExtensionKit';
 import { UIExtensionContentSession, Want } from '@kit.AbilityKit';
+import { WindowCloseController } from '../model/WindowCloseController';
 
 export default class StatusBarAbility extends StatusBarViewExtensionAbility {
   onSessionCreate(_want: Want, session: UIExtensionContentSession): void {
+    WindowCloseController.setExtensionSession(session);
     try {
       session.loadContent('pages/StatusBarPanel');
-    } catch (e) {
+    } catch (_e) {
       // session 已销毁时静默忽略
     }
+  }
+
+  onSessionDestroy(): void {
+    WindowCloseController.setExtensionSession(undefined);
   }
 }
