@@ -7,13 +7,18 @@ import { RainbowColorButton } from '../components/RainbowColorButton';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   clampRichFontSize,
+  countDoneTodos,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
+  embedTodosInCanvasJson,
   extractRichTextPayloadFromCanvasJson,
+  extractTodosFromCanvasJson,
   MAX_RICH_FONT_SIZE,
   MIN_RICH_FONT_SIZE,
+  newNoteTodoItem,
   normalizeBulletLines,
   normalizeHexColor,
+  NoteTodoItem,
   paragraphIndexAtOffset,
   ParagraphRangeInfo,
   plainTextFromSpans,
@@ -105,6 +110,7 @@ struct NoteEditorSheet {
   @State private showColorPicker: boolean = false;
   @State private colorPickerKey: number = 0;
   @State private showFontSizePicker: boolean = false;
+  @State private todoItems: NoteTodoItem[] = [];
 
   // 输入中实时文本不回绑为 @State，避免每次按键触发组件重绘导致布局重算/坍缩
   private draftTitle: string = '';
@@ -117,6 +123,8 @@ struct NoteEditorSheet {
   private suppressDirtyTimer: number = -1;
   private suppressDirtyFlag: boolean = false;
   private pendingBulletTimer: number = -1;
+  private pendingFocusTodoTimer: number = -1;
+  private todoTextMap: Map<string, string> = new Map<string, string>();
   private bulletLines: number[] = [];
   private bulletPixelMapCache: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();
   private lastSelectionStart: number = -1;
@@ -138,6 +146,10 @@ struct NoteEditorSheet {
     if (this.pendingBulletTimer >= 0) {
       clearTimeout(this.pendingBulletTimer);
       this.pendingBulletTimer = -1;
+    }
+    if (this.pendingFocusTodoTimer >= 0) {
+      clearTimeout(this.pendingFocusTodoTimer);
+      this.pendingFocusTodoTimer = -1;
     }
   }
 
@@ -171,10 +183,124 @@ struct NoteEditorSheet {
     this.lastSelectionStart = -1;
     this.lastSelectionEnd = -1;
     this.bulletLines = [];
+    this.loadTodosFromCanvasJson(this.initialCanvasJson);
     this.resetToolbarFormatState();
     if (this.editorMode === 'markdown' && this.richEditorReady) {
       this.populateRichEditorFromDraft();
     }
+  }
+
+  private loadTodosFromCanvasJson(canvasJson: string): void {
+    const loaded: NoteTodoItem[] = extractTodosFromCanvasJson(canvasJson);
+    this.todoTextMap.clear();
+    const list: NoteTodoItem[] = [];
+    for (const item of loaded) {
+      this.todoTextMap.set(item.id, item.text);
+      list.push({ id: item.id, text: item.text, done: item.done });
+    }
+    this.todoItems = list;
+  }
+
+  private flushTodoTextsIntoItems(): NoteTodoItem[] {
+    const out: NoteTodoItem[] = [];
+    for (const item of this.todoItems) {
+      const liveText: string | undefined = this.todoTextMap.get(item.id);
+      out.push({
+        id: item.id,
+        text: liveText !== undefined ? liveText : item.text,
+        done: item.done
+      });
+    }
+    return out;
+  }
+
+  private scheduleFocusTodo(todoId: string): void {
+    if (this.pendingFocusTodoTimer >= 0) {
+      clearTimeout(this.pendingFocusTodoTimer);
+    }
+    this.pendingFocusTodoTimer = setTimeout(() => {
+      this.pendingFocusTodoTimer = -1;
+      try {
+        focusControl.requestFocus('note_todo_input_' + todoId);
+      } catch (_e) {
+        // ignore if element unmounted
+      }
+    }, 56);
+  }
+
+  private addTodoItemAfter(afterId: string): void {
+    const current: NoteTodoItem[] = this.flushTodoTextsIntoItems();
+    const nextItem: NoteTodoItem = newNoteTodoItem('', false);
+    this.todoTextMap.set(nextItem.id, '');
+    let insertIdx: number = current.length;
+    if (afterId !== '') {
+      for (let i = 0; i < current.length; i++) {
+        if (current[i].id === afterId) {
+          insertIdx = i + 1;
+          break;
+        }
+      }
+    }
+    current.splice(insertIdx, 0, nextItem);
+    this.todoItems = current;
+    this.markDraftDirty();
+    this.scheduleFocusTodo(nextItem.id);
+  }
+
+  private toggleTodoItemDone(id: string): void {
+    const current: NoteTodoItem[] = this.flushTodoTextsIntoItems();
+    const next: NoteTodoItem[] = [];
+    for (const item of current) {
+      if (item.id === id) {
+        next.push({ id: item.id, text: item.text, done: !item.done });
+      } else {
+        next.push(item);
+      }
+    }
+    this.todoItems = next;
+    this.markDraftDirty();
+  }
+
+  private removeTodoItem(id: string): void {
+    const current: NoteTodoItem[] = this.flushTodoTextsIntoItems();
+    const next: NoteTodoItem[] = [];
+    for (const item of current) {
+      if (item.id !== id) {
+        next.push(item);
+      }
+    }
+    this.todoTextMap.delete(id);
+    this.todoItems = next;
+    this.markDraftDirty();
+  }
+
+  private clearCompletedTodos(): void {
+    const current: NoteTodoItem[] = this.flushTodoTextsIntoItems();
+    const next: NoteTodoItem[] = [];
+    for (const item of current) {
+      if (!item.done) {
+        next.push(item);
+      } else {
+        this.todoTextMap.delete(item.id);
+      }
+    }
+    this.todoItems = next;
+    this.markDraftDirty();
+  }
+
+  private hasNonEmptyTodo(): boolean {
+    for (const item of this.todoItems) {
+      const liveText: string | undefined = this.todoTextMap.get(item.id);
+      const t: string = liveText !== undefined ? liveText : item.text;
+      if (t.trim() !== '') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private doneTodoCount(): number {
+    return countDoneTodos(this.todoItems);
   }
 
   private resetToolbarFormatState(): void {
@@ -901,6 +1027,7 @@ struct NoteEditorSheet {
     } catch (_e) {
       // keep existing draftContent/draftCanvasJson if spans cannot be read
     }
+    this.draftCanvasJson = embedTodosInCanvasJson(this.draftCanvasJson, this.flushTodoTextsIntoItems());
   }
 
   private syncToolbarFromSelection(range: RichEditorRange): void {
@@ -1279,6 +1406,7 @@ struct NoteEditorSheet {
     return this.draftTitle.trim() !== ''
       || this.draftContent.trim() !== ''
       || this.draftCanvasJson !== ''
+      || this.hasNonEmptyTodo()
       || this.draftTags.length > 0
       || this.draftColor !== ''
       || this.draftPinned;
@@ -1468,6 +1596,8 @@ struct NoteEditorSheet {
       this.toggleStrike();
     } else if (actionKey === 'bullet') {
       this.toggleBulletList();
+    } else if (actionKey === 'todo') {
+      this.addTodoItemAfter('');
     } else if (actionKey === 'clear') {
       this.clearFormatting();
     }
@@ -1738,7 +1868,7 @@ struct NoteEditorSheet {
           .backgroundColor($r('app.color.gnx_separator'))
           .margin({ left: 2, right: 2 })
 
-        // 列表 / 清除格式（纯中文 + 矢量圆点，文字严格处于同一水平线；列表支持高亮态开关）
+        // 列表 / 待办 / 清除格式（纯中文 + 原生矢量图标，文字严格处于同一水平线）
         MacFloat({ radius: 8 }) {
           Row({ space: 5 }) {
             Circle({ width: 5, height: 5 })
@@ -1765,6 +1895,28 @@ struct NoteEditorSheet {
           })
         }
 
+        MacFloat({ radius: 8 }) {
+          Row({ space: 5 }) {
+            Circle({ width: 11, height: 11 })
+              .fill(Color.Transparent)
+              .stroke(ThemeStore.textPrimary(this.textLight))
+              .strokeWidth(1.4)
+            Text('待办')
+              .fontSize(12)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+          }
+          .height(28)
+          .padding({ left: 9, right: 9 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.handleFormatAction('todo');
+          })
+        }
+
         this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
       }
       .alignItems(VerticalAlign.Center)
@@ -1774,6 +1926,157 @@ struct NoteEditorSheet {
     .scrollBar(BarState.Off)
     .width('100%')
     .align(Alignment.Start)
+  }
+
+  @Builder
+  todoChecklistSection() {
+    Column({ space: 10 }) {
+      Divider()
+        .color($r('app.color.gnx_separator'))
+        .width('100%')
+
+      // 顶部状态行：待办进度 + 迷你进度条 + 添加 / 清理已完成
+      Row({ space: 8 }) {
+        Text('待办清单 ' + String(this.doneTodoCount()) + '/' + String(this.todoItems.length))
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeStore.textSecondary(this.textLight))
+
+        Stack({ alignContent: Alignment.Start }) {
+          Row()
+            .width(56)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+          Row()
+            .width(this.todoItems.length > 0
+              ? Math.round(56 * this.doneTodoCount() / this.todoItems.length)
+              : 0)
+            .height(4)
+            .borderRadius(2)
+            .backgroundColor(ThemeStore.accent(this.themeId))
+        }
+        .width(56)
+        .height(4)
+
+        Blank()
+
+        if (this.doneTodoCount() > 0) {
+          MacFloat({ radius: 8 }) {
+            Text('清理已完成')
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.clearCompletedTodos();
+              })
+          }
+        }
+
+        MacFloat({ radius: 8 }) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(12)
+              .fontColor([ThemeStore.accent(this.themeId)])
+            Text('添加')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.accent(this.themeId))
+          }
+          .padding({ left: 8, right: 9, top: 4, bottom: 4 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.addTodoItemAfter('');
+          })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      // 原生块级圆形勾选行
+      Column({ space: 6 }) {
+        ForEach(this.todoItems, (item: NoteTodoItem) => {
+          Row({ space: 10 }) {
+            MacFloat({ lift: -1, radius: 11, showShadow: false }) {
+              Stack({ alignContent: Alignment.Center }) {
+                if (item.done) {
+                  Circle({ width: 20, height: 20 })
+                    .fill(ThemeStore.accent(this.themeId))
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor([ThemeStore.onAccent(this.themeId)])
+                } else {
+                  Circle({ width: 20, height: 20 })
+                    .fill(Color.Transparent)
+                    .stroke(ThemeStore.textTertiary(this.textLight))
+                    .strokeWidth(1.5)
+                }
+              }
+              .width(24)
+              .height(24)
+              .borderRadius(12)
+              .onClick(() => {
+                this.toggleTodoItemDone(item.id);
+              })
+            }
+
+            TextInput({ placeholder: '输入待办事项（回车新建下一条）...', text: item.text })
+              .id('note_todo_input_' + item.id)
+              .fontSize(15)
+              .fontColor(item.done
+                ? ThemeStore.textTertiary(this.textLight)
+                : ThemeStore.textPrimary(this.textLight))
+              .placeholderColor(ThemeStore.textTertiary(this.textLight))
+              .placeholderFont({ size: 14 })
+              .decoration({
+                type: item.done ? TextDecorationType.LineThrough : TextDecorationType.None,
+                color: ThemeStore.textTertiary(this.textLight)
+              })
+              .backgroundColor(Color.Transparent)
+              .padding({ left: 0, right: 0, top: 6, bottom: 6 })
+              .layoutWeight(1)
+              .onChange((v: string) => {
+                const prev: string | undefined = this.todoTextMap.get(item.id);
+                if (prev !== v) {
+                  this.todoTextMap.set(item.id, v);
+                  this.markDraftDirty();
+                }
+              })
+              .onSubmit(() => {
+                this.addTodoItemAfter(item.id);
+              })
+
+            MacFloat({ lift: -1, radius: 8, showShadow: false }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(12)
+                  .fontColor([ThemeStore.textTertiary(this.textLight)])
+              }
+              .width(24)
+              .height(24)
+              .borderRadius(8)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .onClick(() => {
+                this.removeTodoItem(item.id);
+              })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+        }, (item: NoteTodoItem) => item.id + '_' + (item.done ? '1' : '0'))
+      }
+      .width('100%')
+    }
+    .width(this.contentWidthAttr())
+    .alignItems(HorizontalAlign.Start)
+    .padding({ top: 14, bottom: 8 })
   }
 
   build() {
@@ -2040,7 +2343,7 @@ struct NoteEditorSheet {
                 .width(this.contentWidthAttr())
                 .constraintSize({
                   minWidth: this.contentWidthAttr(),
-                  minHeight: this.textAreaMinHeightAttr()
+                  minHeight: this.todoItems.length > 0 ? 120 : this.textAreaMinHeightAttr()
                 })
                 .padding({ left: 0, right: 0, top: 0, bottom: 0 })
                 .backgroundColor(Color.Transparent)
@@ -2062,6 +2365,10 @@ struct NoteEditorSheet {
                     this.markDraftDirty();
                   }
                 })
+
+              if (this.todoItems.length > 0) {
+                this.todoChecklistSection()
+              }
             }
             .width(this.outerWidthAttr())
             .alignItems(HorizontalAlign.Start)
@@ -2489,8 +2796,17 @@ export struct NotesPage {
       })
   }
 
+  private todosOf(note: LocalNoteItem): NoteTodoItem[] {
+    return extractTodosFromCanvasJson(note.canvasJson);
+  }
+
   @Builder
   noteWaterfallCard(note: LocalNoteItem) {
+    this.noteWaterfallCardWithTodos(note, this.todosOf(note))
+  }
+
+  @Builder
+  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[]) {
     MacFloat({ lift: -1.5, radius: 16 }) {
       GlassCard({ interactive: true }) {
         Column({ space: 8 }) {
@@ -2516,6 +2832,16 @@ export struct NotesPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
 
+            if (todos.length > 0) {
+              Text(String(countDoneTodos(todos)) + '/' + String(todos.length))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.accent(this.themeId))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+
             if (note.localDirty) {
               Circle({ width: 6, height: 6 })
                 .fill('#FF9F0A')
@@ -2528,14 +2854,63 @@ export struct NotesPage {
               .fontSize(13)
               .lineHeight(19)
               .fontColor(ThemeStore.textSecondary(this.textLight))
-              .maxLines(7)
+              .maxLines(todos.length > 0 ? 4 : 7)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-          } else {
+          } else if (todos.length === 0) {
             Text('（' + this.kindLabel(note.kind) + '，点击打开编辑）')
               .fontSize(12)
               .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
+          }
+
+          if (todos.length > 0) {
+            Column({ space: 4 }) {
+              ForEach(todos.slice(0, 3), (td: NoteTodoItem) => {
+                Row({ space: 6 }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    if (td.done) {
+                      Circle({ width: 12, height: 12 })
+                        .fill(ThemeStore.accent(this.themeId))
+                      SymbolGlyph($r('sys.symbol.checkmark'))
+                        .fontSize(7)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor([ThemeStore.onAccent(this.themeId)])
+                    } else {
+                      Circle({ width: 12, height: 12 })
+                        .fill(Color.Transparent)
+                        .stroke(ThemeStore.textTertiary(this.textLight))
+                        .strokeWidth(1.2)
+                    }
+                  }
+                  .width(12)
+                  .height(12)
+
+                  Text(td.text)
+                    .fontSize(12)
+                    .fontColor(td.done
+                      ? ThemeStore.textTertiary(this.textLight)
+                      : ThemeStore.textSecondary(this.textLight))
+                    .decoration({
+                      type: td.done ? TextDecorationType.LineThrough : TextDecorationType.None,
+                      color: ThemeStore.textTertiary(this.textLight)
+                    })
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+              }, (td: NoteTodoItem) => td.id + '_' + (td.done ? '1' : '0') + '_' + td.text)
+
+              if (todos.length > 3) {
+                Text('+' + String(todos.length - 3) + ' 项待办')
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
           }
 
           if (note.tags.length > 0) {
