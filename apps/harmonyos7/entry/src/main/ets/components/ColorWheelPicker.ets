@@ -166,10 +166,11 @@ export struct ColorWheelPicker {
   }
 
   private handleWheelTouch(event: TouchEvent): void {
+    event.stopPropagation();
     if (event.touches.length === 0) {
       return;
     }
-    if (event.type !== TouchType.Down && event.type !== TouchType.Move) {
+    if (event.type !== TouchType.Down && event.type !== TouchType.Move && event.type !== TouchType.Up) {
       return;
     }
     const cx: number = WHEEL_SIZE_VP / 2;
@@ -191,10 +192,11 @@ export struct ColorWheelPicker {
   }
 
   private handleSliderTouch(event: TouchEvent): void {
+    event.stopPropagation();
     if (event.touches.length === 0) {
       return;
     }
-    if (event.type !== TouchType.Down && event.type !== TouchType.Move) {
+    if (event.type !== TouchType.Down && event.type !== TouchType.Move && event.type !== TouchType.Up) {
       return;
     }
     const ratio: number = Math.max(0.08, Math.min(1, event.touches[0].x / SLIDER_WIDTH_VP));
@@ -342,5 +344,11 @@ export struct ColorWheelPicker {
     .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
     .border({ width: 1, color: $r('app.color.gnx_glass_border') })
     .shadow({ radius: 18, color: 'rgba(0, 0, 0, 0.22)', offsetY: 6 })
+    .onClick(() => {
+      // 阻止点击色盘卡片内部冒泡至外层关闭逻辑
+    })
+    .onTouch((event: TouchEvent) => {
+      event.stopPropagation();
+    })
   }
 }

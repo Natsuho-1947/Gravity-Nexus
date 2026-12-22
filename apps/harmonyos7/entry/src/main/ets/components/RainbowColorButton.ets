@@ -1,7 +1,10 @@
 /**
  * 自定义色标圆形按钮：外观为一圈彩虹圆环（选中自定义色时圆心显示当前自定义色并高亮外圈），
  * 点击弹出内嵌 `ColorWheelPicker`（HSV 圆形色盘 + 明度滑杆）的轻量气泡。
- * 供笔记、日程、项目、日历色标行统一复用。
+ *
+ * 关键交互保护：
+ * - 拖动色轮期间仅更新组件内部 `draftColor`（实时预览），**不**逐帧回调父组件触发列表/ForEach 重建与写盘；
+ * - 点击「完成」或点击弹窗外部关闭时一次性提交最终色值，彻底避免拖动/点击瞬间组件重建导致弹窗自动关闭。
  */
 import {
   DEFAULT_TEXT_LIGHT,
@@ -31,13 +34,19 @@ export struct RainbowColorButton {
 
   @State private showPicker: boolean = false;
   @State private pickerKey: number = 0;
+  @State private draftColor: string = '';
 
+  private hasPendingPick: boolean = false;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private canvasReady: boolean = false;
 
+  private displayedColor(): string {
+    return this.showPicker ? this.draftColor : this.currentColor;
+  }
+
   private isUsingCustomColor(): boolean {
-    const norm: string = normalizeHexColor(this.currentColor);
+    const norm: string = normalizeHexColor(this.displayedColor());
     if (norm === '') {
       return false;
     }
@@ -47,6 +56,16 @@ export struct RainbowColorButton {
       }
     }
     return true;
+  }
+
+  private commitAndClose(): void {
+    const shouldCommit: boolean = this.hasPendingPick;
+    const picked: string = this.draftColor;
+    this.hasPendingPick = false;
+    this.showPicker = false;
+    if (shouldCommit && picked !== this.currentColor) {
+      this.onColorPicked(picked);
+    }
   }
 
   private drawRainbowRing(): void {
@@ -80,15 +99,16 @@ export struct RainbowColorButton {
   @Builder
   wheelPopupBuilder() {
     ColorWheelPicker({
-      initialColor: this.currentColor,
+      initialColor: this.draftColor,
       pickerKey: this.pickerKey,
       allowDefault: this.allowDefault,
       defaultLabel: this.defaultLabel,
       onColorChange: (hexColor: string): void => {
-        this.onColorPicked(hexColor);
+        this.draftColor = hexColor;
+        this.hasPendingPick = true;
       },
       onDone: (): void => {
-        this.showPicker = false;
+        this.commitAndClose();
       }
     })
   }
@@ -104,8 +124,11 @@ export struct RainbowColorButton {
         })
 
       if (this.isUsingCustomColor()) {
-        Circle({ width: Math.max(6, Math.round(this.dotSize * 0.48)), height: Math.max(6, Math.round(this.dotSize * 0.48)) })
-          .fill(normalizeHexColor(this.currentColor))
+        Circle({
+          width: Math.max(6, Math.round(this.dotSize * 0.48)),
+          height: Math.max(6, Math.round(this.dotSize * 0.48))
+        })
+          .fill(normalizeHexColor(this.displayedColor()))
 
         Circle({ width: this.dotSize, height: this.dotSize })
           .stroke(this.allowDefault
@@ -118,10 +141,14 @@ export struct RainbowColorButton {
     .width(this.hitSize)
     .height(this.hitSize)
     .onClick(() => {
-      if (!this.showPicker) {
+      if (this.showPicker) {
+        this.commitAndClose();
+      } else {
+        this.draftColor = this.currentColor;
+        this.hasPendingPick = false;
         this.pickerKey += 1;
+        this.showPicker = true;
       }
-      this.showPicker = !this.showPicker;
     })
     .bindPopup(this.showPicker, {
       builder: () => {
@@ -134,8 +161,8 @@ export struct RainbowColorButton {
       radius: 16,
       showInSubWindow: false,
       onStateChange: (e) => {
-        if (!e.isVisible) {
-          this.showPicker = false;
+        if (!e.isVisible && this.showPicker) {
+          this.commitAndClose();
         }
       }
     })
