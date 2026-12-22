@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
+import { RainbowColorButton } from '../components/RainbowColorButton';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   clampRichFontSize,
@@ -1876,6 +1877,22 @@ struct NoteEditorSheet {
                     }
                   })
               }, (col: string) => 'col_' + col)
+
+              RainbowColorButton({
+                currentColor: this.draftColor,
+                presetColors: NOTE_ACCENT_COLORS,
+                dotSize: 16,
+                hitSize: 22,
+                allowDefault: true,
+                defaultLabel: '无色标',
+                onColorPicked: (hexColor: string): void => {
+                  if (this.draftColor !== hexColor) {
+                    this.draftColor = hexColor;
+                    this.draftDirty = true;
+                    this.editorHint = '';
+                  }
+                }
+              })
 
               Blank()
 

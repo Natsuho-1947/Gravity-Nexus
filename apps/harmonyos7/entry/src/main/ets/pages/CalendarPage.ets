@@ -4,6 +4,7 @@ import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkD
 import { common } from '@kit.AbilityKit';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { MacFloat } from '../components/MacFloat';
+import { RainbowColorButton } from '../components/RainbowColorButton';
 import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -1060,8 +1061,22 @@ export struct CalendarPage {
             .height(18)
             .onClick(() => this.changeProjectColor(p.id, c))
           }, (c: string) => c + '-' + (p.color === c))
+          RainbowColorButton({
+            currentColor: p.color,
+            presetColors: PRESET_COLORS,
+            dotSize: 14,
+            hitSize: 18,
+            allowDefault: false,
+            defaultLabel: '默认色',
+            onColorPicked: (hexColor: string): void => {
+              if (hexColor !== '') {
+                this.changeProjectColor(p.id, hexColor);
+              }
+            }
+          })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         TextInput({ text: p.name, placeholder: '任务名称' })
           .fontSize(11)

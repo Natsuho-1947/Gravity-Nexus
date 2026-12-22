@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { RainbowColorButton } from '../components/RainbowColorButton';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
@@ -1552,8 +1553,24 @@ export struct SchedulePage {
             t.color = col;
           }))
         }, (col: string) => col + '-' + (s.color === col))
+        RainbowColorButton({
+          currentColor: s.color,
+          presetColors: PRESET_COLORS,
+          dotSize: 18,
+          hitSize: 24,
+          allowDefault: false,
+          defaultLabel: '默认色',
+          onColorPicked: (hexColor: string): void => {
+            if (hexColor !== '') {
+              this.mutateSchedule(s.id, (t: Schedule) => {
+                t.color = hexColor;
+              });
+            }
+          }
+        })
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       TextInput({ text: s.name, placeholder: '日程名称' })
         .fontSize(13)
@@ -2756,8 +2773,22 @@ export struct SchedulePage {
               this.newColor = col;
             })
           }, (col: string) => col + '-' + (this.newColor === col))
+          RainbowColorButton({
+            currentColor: this.newColor,
+            presetColors: PRESET_COLORS,
+            dotSize: 22,
+            hitSize: 26,
+            allowDefault: false,
+            defaultLabel: '默认色',
+            onColorPicked: (hexColor: string): void => {
+              if (hexColor !== '') {
+                this.newColor = hexColor;
+              }
+            }
+          })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         Row({ space: 10 }) {
           Text('日期')

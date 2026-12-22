@@ -31,6 +31,9 @@ const SLIDER_WIDTH_VP: number = 212;
 export struct ColorWheelPicker {
   @Prop initialColor: string = '';
   @Prop @Watch('onInitialColorChanged') pickerKey: number = 0;
+  @Prop allowDefault: boolean = true;
+  @Prop defaultLabel: string = '默认文字色';
+  @Prop presetColors: string[] = RICH_TEXT_PRESET_COLORS;
   onColorChange: (hexColor: string) => void = (_c: string) => {
   };
   onDone: () => void = () => {
@@ -76,6 +79,19 @@ export struct ColorWheelPicker {
       this.val = 0.92;
     }
     this.redrawWheel();
+  }
+
+  private visiblePresetColors(): string[] {
+    if (this.allowDefault) {
+      return this.presetColors;
+    }
+    const out: string[] = [];
+    for (const c of this.presetColors) {
+      if (c !== '') {
+        out.push(c);
+      }
+    }
+    return out;
   }
 
   private redrawWheel(): void {
@@ -219,23 +235,25 @@ export struct ColorWheelPicker {
           .fill(this.selectedHex === '' ? ThemeStore.textPrimary(this.textLight) : this.selectedHex)
           .border({ width: 1.5, color: $r('app.color.gnx_glass_border') })
 
-        Text(this.selectedHex === '' ? '默认文字色' : this.selectedHex)
+        Text(this.selectedHex === '' ? this.defaultLabel : this.selectedHex)
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeStore.textPrimary(this.textLight))
           .layoutWeight(1)
 
-        Text('默认')
-          .fontSize(11)
-          .fontColor(this.selectedHex === ''
-            ? ThemeStore.accent(this.themeId)
-            : ThemeStore.textSecondary(this.textLight))
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .borderRadius(8)
-          .backgroundColor(ThemeStore.navBg(this.themeId))
-          .onClick(() => {
-            this.pickPreset('');
-          })
+        if (this.allowDefault) {
+          Text('默认')
+            .fontSize(11)
+            .fontColor(this.selectedHex === ''
+              ? ThemeStore.accent(this.themeId)
+              : ThemeStore.textSecondary(this.textLight))
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .borderRadius(8)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.pickPreset('');
+            })
+        }
       }
       .width('100%')
 
@@ -290,7 +308,7 @@ export struct ColorWheelPicker {
 
       // 常用色圆点快捷行
       Row({ space: 6 }) {
-        ForEach(RICH_TEXT_PRESET_COLORS, (col: string) => {
+        ForEach(this.visiblePresetColors(), (col: string) => {
           Circle({ width: 18, height: 18 })
             .fill(col === '' ? ThemeStore.textPrimary(this.textLight) : col)
             .border(this.selectedHex === col
