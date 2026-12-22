@@ -236,7 +236,8 @@ export struct ColorWheelPicker {
       Row({ space: 8 }) {
         Circle({ width: 20, height: 20 })
           .fill(this.selectedHex === '' ? ThemeStore.textPrimary(this.textLight) : this.selectedHex)
-          .border({ width: 1.5, color: $r('app.color.gnx_glass_border') })
+          .stroke($r('app.color.gnx_glass_border'))
+          .strokeWidth(1.5)
 
         Text(this.selectedHex === '' ? this.defaultLabel : this.selectedHex)
           .fontSize(12)
@@ -300,8 +301,8 @@ export struct ColorWheelPicker {
 
           Circle({ width: SLIDER_HEIGHT_VP, height: SLIDER_HEIGHT_VP })
             .fill(this.selectedHex === '' ? this.pureHueHex() : this.selectedHex)
-            .border({ width: 2, color: '#FFFFFF' })
-            .shadow({ radius: 3, color: 'rgba(0,0,0,0.28)', offsetY: 1 })
+            .stroke('#FFFFFF')
+            .strokeWidth(2)
             .margin({ left: this.sliderThumbX() })
         }
         .width(SLIDER_WIDTH_VP)
@@ -312,17 +313,26 @@ export struct ColorWheelPicker {
       }
 
       // 常用色圆点快捷行
-      Row({ space: 6 }) {
+      Row({ space: 2 }) {
         ForEach(this.visiblePresetColors(), (col: string) => {
-          MacFloat({ lift: -1, radius: 9, showShadow: false }) {
-            Circle({ width: 18, height: 18 })
-              .fill(col === '' ? ThemeStore.textPrimary(this.textLight) : col)
-              .border(this.selectedHex === col
-                ? { width: 2, color: ThemeStore.accent(this.themeId) }
-                : { width: 1, color: $r('app.color.gnx_glass_border') })
-              .onClick(() => {
-                this.pickPreset(col);
-              })
+          MacFloat({ lift: -1, radius: 11, showShadow: false }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Circle({ width: 18, height: 18 })
+                .fill(col === '' ? ThemeStore.textPrimary(this.textLight) : col)
+                .stroke(this.selectedHex === col
+                  ? ThemeStore.accent(this.themeId)
+                  : $r('app.color.gnx_glass_border'))
+                .strokeWidth(this.selectedHex === col ? 2 : 1)
+            }
+            .width(22)
+            .height(22)
+            .borderRadius(11)
+            .backgroundColor(Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+            .onClick(() => {
+              this.pickPreset(col);
+            })
           }
         }, (col: string) => 'rt_preset_' + col)
       }

@@ -5,13 +5,18 @@ import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
 import {
   clampRichFontSize,
   compactRichSpans,
+  countDoneTodos,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
+  embedTodosInCanvasJson,
   extractRichTextPayloadFromCanvasJson,
+  extractTodosFromCanvasJson,
+  formatTodosAsMarkdown,
   hexToHsv,
   HsvColor,
   hsvToHex,
   normalizeHexColor,
+  NoteTodoItem,
   paragraphIndexAtOffset,
   plainTextFromSpans,
   RichTextPayload,
@@ -20,6 +25,7 @@ import {
   shiftBulletLinesOnMergeParagraphs,
   splitParagraphRanges,
   stripZeroWidth,
+  todoSearchText,
   ZERO_WIDTH_PLACEHOLDER
 } from '../../../main/ets/model/NoteRichText';
 import { LocalNoteItem, NoteSyncEngine } from '../../../main/ets/model/NoteStore';
@@ -141,6 +147,30 @@ export default function notesRichTextTest() {
       expect(clampRichFontSize(23.4)).assertEqual(23);
       expect(clampRichFontSize(99)).assertEqual(40);
       expect(clampRichFontSize(0)).assertEqual(DEFAULT_RICH_FONT_SIZE);
+    });
+
+    it('embeds and extracts native todos while preserving richText and formatting markdown', 0, () => {
+      const baseRich: string = embedRichTextInCanvasJson('', [{ t: '说明', b: true }], [0]);
+      const sampleTodos: NoteTodoItem[] = [
+        { id: 't1', text: '买牛奶', done: false },
+        { id: 't2', text: '发周报', done: true },
+        { id: 't3', text: '   ', done: false }
+      ];
+      const merged: string = embedTodosInCanvasJson(baseRich, sampleTodos);
+      expect(merged.indexOf('"richText"')).assertLarger(-1);
+      expect(merged.indexOf('"todos"')).assertLarger(-1);
+
+      const loaded: NoteTodoItem[] = extractTodosFromCanvasJson(merged);
+      expect(loaded.length).assertEqual(2);
+      expect(countDoneTodos(loaded)).assertEqual(1);
+      expect(loaded[0].text).assertEqual('买牛奶');
+      expect(loaded[1].done).assertTrue();
+      expect(formatTodosAsMarkdown(loaded)).assertEqual('- [ ] 买牛奶\n- [x] 发周报');
+      expect(todoSearchText(merged).indexOf('发周报')).assertLarger(-1);
+
+      // 重新保存 richText 时应保留既有 todos
+      const reSaved: string = embedRichTextInCanvasJson(merged, [{ t: '说明', b: true }], [0]);
+      expect(extractTodosFromCanvasJson(reSaved).length).assertEqual(2);
     });
   });
 }

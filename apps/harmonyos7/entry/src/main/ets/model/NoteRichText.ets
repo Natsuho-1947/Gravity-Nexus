@@ -150,8 +150,15 @@ export function shiftBulletLinesOnMergeParagraphs(lines: number[], removedParaIn
   return normalizeBulletLines(next);
 }
 
+export interface NoteTodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
 export interface CanvasDataContainer {
   richText?: RichTextPayload;
+  todos?: NoteTodoItem[];
   strokes?: Object[];
   nodes?: Object[];
   edges?: Object[];
@@ -465,6 +472,12 @@ export function embedRichTextInCanvasJson(
   const compacted: RichTextSpanData[] = compactRichSpans(rawSpans);
   const bullets: number[] = normalizeBulletLines(rawBulletLines);
   const next: CanvasDataContainer = {};
+  if (container.todos !== undefined) {
+    const cleanTodos: NoteTodoItem[] = normalizeNoteTodos(container.todos);
+    if (cleanTodos.length > 0) {
+      next.todos = cleanTodos;
+    }
+  }
   if (container.strokes !== undefined) {
     next.strokes = container.strokes;
   }
@@ -490,10 +503,128 @@ export function embedRichTextInCanvasJson(
     }
     next.richText = payload;
   }
-  if (next.richText === undefined && !hasExtraCanvasFields(next)) {
+  if (next.richText === undefined && next.todos === undefined && !hasExtraCanvasFields(next)) {
     return '';
   }
   return JSON.stringify(next);
+}
+
+let todoSeqCounter: number = 0;
+
+export function newNoteTodoItem(text: string = '', done: boolean = false): NoteTodoItem {
+  todoSeqCounter += 1;
+  return {
+    id: 'td_' + Date.now().toString(36) + '_' + todoSeqCounter.toString(36),
+    text: text,
+    done: done
+  };
+}
+
+export function normalizeNoteTodos(raw: NoteTodoItem[] | undefined): NoteTodoItem[] {
+  if (raw === undefined || !(raw instanceof Array)) {
+    return [];
+  }
+  const out: NoteTodoItem[] = [];
+  for (const item of raw) {
+    if (item === undefined || item === null) {
+      continue;
+    }
+    const idStr: string = typeof item.id === 'string' && item.id.trim() !== ''
+      ? item.id.trim()
+      : newNoteTodoItem('', false).id;
+    const textStr: string = typeof item.text === 'string' ? item.text : '';
+    const isDone: boolean = item.done === true;
+    out.push({
+      id: idStr,
+      text: textStr,
+      done: isDone
+    });
+  }
+  return out;
+}
+
+export function countDoneTodos(todos: NoteTodoItem[]): number {
+  let doneCount: number = 0;
+  for (const item of todos) {
+    if (item.done) {
+      doneCount += 1;
+    }
+  }
+  return doneCount;
+}
+
+export function embedTodosInCanvasJson(existingCanvasJson: string, rawTodos: NoteTodoItem[]): string {
+  const container: CanvasDataContainer = parseCanvasContainer(existingCanvasJson);
+  const next: CanvasDataContainer = {};
+  if (container.richText !== undefined) {
+    next.richText = container.richText;
+  }
+  if (container.strokes !== undefined) {
+    next.strokes = container.strokes;
+  }
+  if (container.nodes !== undefined) {
+    next.nodes = container.nodes;
+  }
+  if (container.edges !== undefined) {
+    next.edges = container.edges;
+  }
+  if (container.viewport !== undefined) {
+    next.viewport = container.viewport;
+  }
+  if (container.version !== undefined) {
+    next.version = container.version;
+  }
+  // 持久化前过滤纯空白草稿行（全空的待办行不写进云端数据）
+  const cleaned: NoteTodoItem[] = [];
+  for (const t of normalizeNoteTodos(rawTodos)) {
+    if (t.text.trim() !== '') {
+      cleaned.push({
+        id: t.id,
+        text: t.text,
+        done: t.done
+      });
+    }
+  }
+  if (cleaned.length > 0) {
+    next.todos = cleaned;
+  }
+  if (next.richText === undefined && next.todos === undefined && !hasExtraCanvasFields(next)) {
+    return '';
+  }
+  return JSON.stringify(next);
+}
+
+export function extractTodosFromCanvasJson(canvasJson: string): NoteTodoItem[] {
+  if (canvasJson.trim() === '') {
+    return [];
+  }
+  const container: CanvasDataContainer = parseCanvasContainer(canvasJson);
+  return normalizeNoteTodos(container.todos);
+}
+
+export function formatTodosAsMarkdown(todos: NoteTodoItem[]): string {
+  const lines: string[] = [];
+  for (const t of todos) {
+    if (t.text.trim() === '') {
+      continue;
+    }
+    lines.push((t.done ? '- [x] ' : '- [ ] ') + t.text.trim());
+  }
+  return lines.join('\n');
+}
+
+export function todoSearchText(canvasJson: string): string {
+  const todos: NoteTodoItem[] = extractTodosFromCanvasJson(canvasJson);
+  if (todos.length === 0) {
+    return '';
+  }
+  const parts: string[] = [];
+  for (const t of todos) {
+    if (t.text.trim() !== '') {
+      parts.push(t.text);
+    }
+  }
+  return parts.join('\n');
 }
 
 /**

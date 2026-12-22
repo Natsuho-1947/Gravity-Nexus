@@ -1044,7 +1044,7 @@ export struct ProjectsPage {
 
       Row({ space: 8 }) {
         ForEach(PRESET_COLORS, (c: string) => {
-          MacFloat({ lift: -1, radius: 12, showShadow: false }) {
+          MacFloat({ lift: -1, radius: 13, showShadow: false }) {
             Stack() {
               Circle({ width: 18, height: 18 })
                 .fill(c)
@@ -1055,9 +1055,12 @@ export struct ProjectsPage {
                   .fill(Color.Transparent)
               }
             }
-            .width(24)
-            .height(24)
-            .borderRadius(12)
+            .width(26)
+            .height(26)
+            .borderRadius(13)
+            .backgroundColor(Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
             .onClick(() => this.changeProjectColor(p.id, c))
           }
         }, (c: string) => c + '-' + (p.color === c))
@@ -1065,7 +1068,7 @@ export struct ProjectsPage {
           currentColor: p.color,
           presetColors: PRESET_COLORS,
           dotSize: 18,
-          hitSize: 24,
+          hitSize: 26,
           allowDefault: false,
           defaultLabel: '默认色',
           onColorPicked: (hexColor: string): void => {
@@ -1540,7 +1543,7 @@ export struct ProjectsPage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            MacFloat({ lift: -1, radius: 13, showShadow: false }) {
+            MacFloat({ lift: -1, radius: 14, showShadow: false }) {
               Stack() {
                 Circle({ width: 22, height: 22 })
                   .fill(c)
@@ -1551,9 +1554,12 @@ export struct ProjectsPage {
                     .fill(Color.Transparent)
                 }
               }
-              .width(26)
-              .height(26)
-              .borderRadius(13)
+              .width(28)
+              .height(28)
+              .borderRadius(14)
+              .backgroundColor(Color.Transparent)
+              .hoverEffect(HoverEffect.None)
+              .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
               .onClick(() => {
                 this.newColor = c;
               })
@@ -1563,7 +1569,7 @@ export struct ProjectsPage {
             currentColor: this.newColor,
             presetColors: PRESET_COLORS,
             dotSize: 22,
-            hitSize: 26,
+            hitSize: 28,
             allowDefault: false,
             defaultLabel: '默认色',
             onColorPicked: (hexColor: string): void => {

@@ -729,29 +729,21 @@ struct Index {
             [ThemeStore.presetById(this.wallpaperUri)!.bottomColor, 1]
           ]
         })
-      Column() {
+      // ArkUI 规则：同一组件同时设置 position 与 offset 时 offset 会被忽略！
+      // 必须改用 markAnchor 按圆心定位，配合全屏单次大半径高斯模糊，才能均匀铺开且无裁切缝/无色阶环
+      Stack({ alignContent: Alignment.TopStart }) {
         Circle({ width: 420, height: 420 })
           .fill(ThemeStore.presetById(this.wallpaperUri)!.glowA)
-      }
-      .width(720)
-      .height(720)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(90)
-      .position({ x: '52%', y: -150 })
-      .offset({ x: -360, y: 0 })
-
-      Column() {
+          .position({ x: '52%', y: 210 })
+          .markAnchor({ x: 210, y: 210 })
         Circle({ width: 340, height: 340 })
           .fill(ThemeStore.presetById(this.wallpaperUri)!.glowB)
+          .position({ x: '66%', y: 440 })
+          .markAnchor({ x: 170, y: 170 })
       }
-      .width(640)
-      .height(640)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(80)
-      .position({ x: '66%', y: 120 })
-      .offset({ x: -320, y: 0 })
+      .width('100%')
+      .height('100%')
+      .blur(130)
 
       Column()
         .width('100%')
@@ -765,29 +757,19 @@ struct Index {
           angle: 180,
           colors: [[this.activePalette().bgTop, 0], [this.activePalette().bgBottom, 1]]
         })
-      Column() {
+      Stack({ alignContent: Alignment.TopStart }) {
         Circle({ width: 360, height: 360 })
           .fill(this.activePalette().blobPrimary)
-      }
-      .width(720)
-      .height(720)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(80)
-      .position({ x: '56%', y: -140 })
-      .offset({ x: -360, y: 0 })
-
-      Column() {
+          .position({ x: '56%', y: 220 })
+          .markAnchor({ x: 180, y: 180 })
         Circle({ width: 320, height: 320 })
           .fill(this.activePalette().blobSecondary)
+          .position({ x: '62%', y: 400 })
+          .markAnchor({ x: 160, y: 160 })
       }
-      .width(640)
-      .height(640)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(70)
-      .position({ x: '62%', y: 80 })
-      .offset({ x: -320, y: 0 })
+      .width('100%')
+      .height('100%')
+      .blur(120)
     }
   }
 

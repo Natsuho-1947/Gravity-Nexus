@@ -148,6 +148,10 @@ export struct RainbowColorButton {
     }
     .width(this.hitSize)
     .height(this.hitSize)
+    .borderRadius(Math.round(this.hitSize / 2))
+    .backgroundColor(Color.Transparent)
+    .hoverEffect(HoverEffect.None)
+    .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
     .onClick(() => {
       if (this.showPicker) {
         this.commitAndClose();
