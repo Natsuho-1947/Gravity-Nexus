@@ -1889,18 +1889,20 @@ struct NoteEditorSheet {
                 .fontSize(11)
                 .fontColor(ThemeStore.textTertiary(this.textLight))
               ForEach(NOTE_ACCENT_COLORS, (col: string) => {
-                Circle({ width: 16, height: 16 })
-                  .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
-                  .border(this.draftColor === col
-                    ? { width: 2, color: ThemeStore.accent(this.themeId) }
-                    : { width: 1, color: $r('app.color.gnx_glass_border') })
-                  .onClick(() => {
-                    if (this.draftColor !== col) {
-                      this.draftColor = col;
-                      this.draftDirty = true;
-                      this.editorHint = '';
-                    }
-                  })
+                MacFloat({ lift: -1, radius: 8 }) {
+                  Circle({ width: 16, height: 16 })
+                    .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
+                    .border(this.draftColor === col
+                      ? { width: 2, color: ThemeStore.accent(this.themeId) }
+                      : { width: 1, color: $r('app.color.gnx_glass_border') })
+                    .onClick(() => {
+                      if (this.draftColor !== col) {
+                        this.draftColor = col;
+                        this.draftDirty = true;
+                        this.editorHint = '';
+                      }
+                    })
+                }
               }, (col: string) => 'col_' + col)
 
               RainbowColorButton({

@@ -1044,19 +1044,22 @@ export struct ProjectsPage {
 
       Row({ space: 8 }) {
         ForEach(PRESET_COLORS, (c: string) => {
-          Stack() {
-            Circle({ width: 18, height: 18 })
-              .fill(c)
-            if (p.color === c) {
+          MacFloat({ lift: -1, radius: 12 }) {
+            Stack() {
               Circle({ width: 18, height: 18 })
-                .stroke(ThemeStore.textPrimary(this.textLight))
-                .strokeWidth(1.5)
-                .fill(Color.Transparent)
+                .fill(c)
+              if (p.color === c) {
+                Circle({ width: 18, height: 18 })
+                  .stroke(ThemeStore.textPrimary(this.textLight))
+                  .strokeWidth(1.5)
+                  .fill(Color.Transparent)
+              }
             }
+            .width(24)
+            .height(24)
+            .borderRadius(12)
+            .onClick(() => this.changeProjectColor(p.id, c))
           }
-          .width(24)
-          .height(24)
-          .onClick(() => this.changeProjectColor(p.id, c))
         }, (c: string) => c + '-' + (p.color === c))
         RainbowColorButton({
           currentColor: p.color,
@@ -1537,21 +1540,24 @@ export struct ProjectsPage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            Stack() {
-              Circle({ width: 22, height: 22 })
-                .fill(c)
-              if (this.newColor === c) {
+            MacFloat({ lift: -1, radius: 13 }) {
+              Stack() {
                 Circle({ width: 22, height: 22 })
-                  .stroke(ThemeStore.textPrimary(this.textLight))
-                  .strokeWidth(1.5)
-                  .fill(Color.Transparent)
+                  .fill(c)
+                if (this.newColor === c) {
+                  Circle({ width: 22, height: 22 })
+                    .stroke(ThemeStore.textPrimary(this.textLight))
+                    .strokeWidth(1.5)
+                    .fill(Color.Transparent)
+                }
               }
+              .width(26)
+              .height(26)
+              .borderRadius(13)
+              .onClick(() => {
+                this.newColor = c;
+              })
             }
-            .width(26)
-            .height(26)
-            .onClick(() => {
-              this.newColor = c;
-            })
           }, (c: string) => c + '-' + (this.newColor === c))
           RainbowColorButton({
             currentColor: this.newColor,
