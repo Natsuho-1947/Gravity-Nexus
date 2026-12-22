@@ -3,15 +3,28 @@ import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
+  clampRichFontSize,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
   extractRichTextFromCanvasJson,
+  isTodoBoxGlyph,
+  MAX_RICH_FONT_SIZE,
+  MIN_RICH_FONT_SIZE,
   normalizeHexColor,
   plainTextFromSpans,
-  RICH_FONT_SIZE_SUBTITLE,
-  RICH_FONT_SIZE_TITLE,
-  RichTextSpanData
+  RICH_FONT_SIZE_PRESETS,
+  RichTextSpanData,
+  splitRichSpansForTodoBoxes,
+  TODO_CHECKED,
+  TODO_UNCHECKED
 } from '../model/NoteRichText';
+
+interface TodoBoxMatch {
+  start: number;
+  end: number;
+  checked: boolean;
+  fontSize: number;
+}
 import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -89,6 +102,7 @@ struct NoteEditorSheet {
   @State private activeTextColor: string = ''; // '' 表示跟随当前主题默认文字色
   @State private showColorPicker: boolean = false;
   @State private colorPickerKey: number = 0;
+  @State private showFontSizePicker: boolean = false;
 
   // 输入中实时文本不回绑为 @State，避免每次按键触发组件重绘导致布局重算/坍缩
   private draftTitle: string = '';
@@ -100,10 +114,13 @@ struct NoteEditorSheet {
   private richEditorReady: boolean = false;
   private suppressDirtyTimer: number = -1;
   private suppressDirtyFlag: boolean = false;
+  private todoToggleLock: boolean = false;
   private lastSelectionStart: number = -1;
   private lastSelectionEnd: number = -1;
   private colorTargetStart: number = -1;
   private colorTargetEnd: number = -1;
+  private sizeTargetStart: number = -1;
+  private sizeTargetEnd: number = -1;
 
   aboutToAppear(): void {
     this.syncFromInitialProps();
@@ -138,8 +155,11 @@ struct NoteEditorSheet {
     this.confirmDelete = false;
     this.editorHint = '';
     this.showColorPicker = false;
+    this.showFontSizePicker = false;
     this.colorTargetStart = -1;
     this.colorTargetEnd = -1;
+    this.sizeTargetStart = -1;
+    this.sizeTargetEnd = -1;
     this.lastSelectionStart = -1;
     this.lastSelectionEnd = -1;
     this.resetToolbarFormatState();
@@ -275,6 +295,196 @@ struct NoteEditorSheet {
     }, 64);
   }
 
+  private todoGlyphStyle(checked: boolean, fontSize: number): RichEditorTextStyle {
+    const color: ResourceColor = checked
+      ? ThemeStore.accent(this.themeId)
+      : ThemeStore.textPrimary(this.textLight);
+    return {
+      fontSize: clampRichFontSize(fontSize),
+      fontWeight: checked ? FontWeight.Bold : FontWeight.Normal,
+      fontStyle: FontStyle.Normal,
+      fontColor: color,
+      decoration: {
+        type: TextDecorationType.None,
+        color: color
+      }
+    };
+  }
+
+  private makeTodoGesture(fallbackOrdinal: number): RichEditorGesture {
+    return {
+      onClick: () => {
+        setTimeout(() => {
+          this.toggleTodoBox(fallbackOrdinal);
+        }, 16);
+      }
+    };
+  }
+
+  private collectTodoBoxes(): TodoBoxMatch[] {
+    const out: TodoBoxMatch[] = [];
+    if (!this.richEditorReady) {
+      return out;
+    }
+    try {
+      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
+      let cursor: number = 0;
+      for (const item of rawList) {
+        if (!this.isTextSpanResult(item)) {
+          cursor += 1;
+          continue;
+        }
+        const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+        const val: string = ts.value;
+        const sz: number = ts.textStyle !== undefined && typeof ts.textStyle.fontSize === 'number'
+          ? clampRichFontSize(ts.textStyle.fontSize)
+          : DEFAULT_RICH_FONT_SIZE;
+        for (let i = 0; i < val.length; i++) {
+          const ch: string = val.charAt(i);
+          if (isTodoBoxGlyph(ch)) {
+            out.push({
+              start: cursor + i,
+              end: cursor + i + 1,
+              checked: ch === TODO_CHECKED,
+              fontSize: sz
+            });
+          }
+        }
+        cursor += val.length;
+      }
+    } catch (_e) {
+      // ignore read failure
+    }
+    return out;
+  }
+
+  private findTodoLineEnd(lineTextStart: number): number {
+    try {
+      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
+      let fullText: string = '';
+      for (const item of rawList) {
+        if (this.isTextSpanResult(item)) {
+          const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+          fullText += ts.value;
+        } else {
+          fullText += ' ';
+        }
+      }
+      if (lineTextStart >= fullText.length) {
+        return fullText.length;
+      }
+      const nlIdx: number = fullText.indexOf('\n', lineTextStart);
+      return nlIdx >= 0 ? nlIdx : fullText.length;
+    } catch (_e) {
+      return lineTextStart;
+    }
+  }
+
+  private charAtOffset(offset: number): string {
+    try {
+      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
+      let cursor: number = 0;
+      for (const item of rawList) {
+        if (this.isTextSpanResult(item)) {
+          const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+          if (offset >= cursor && offset < cursor + ts.value.length) {
+            return ts.value.charAt(offset - cursor);
+          }
+          cursor += ts.value.length;
+        } else {
+          cursor += 1;
+        }
+      }
+    } catch (_e) {
+      // ignore
+    }
+    return '';
+  }
+
+  private toggleTodoBox(fallbackOrdinal: number): void {
+    if (!this.richEditorReady || this.todoToggleLock) {
+      return;
+    }
+    this.todoToggleLock = true;
+    try {
+      const boxes: TodoBoxMatch[] = this.collectTodoBoxes();
+      if (boxes.length === 0) {
+        return;
+      }
+      let targetIdx: number = -1;
+      let caret: number = -1;
+      try {
+        caret = this.bodyController.getCaretOffset();
+      } catch (_e) {
+        caret = -1;
+      }
+      if (caret >= 0) {
+        for (let i = 0; i < boxes.length; i++) {
+          if (caret >= boxes[i].start && caret <= boxes[i].end) {
+            targetIdx = i;
+            break;
+          }
+        }
+      }
+      if (targetIdx < 0) {
+        if (fallbackOrdinal >= 0 && fallbackOrdinal < boxes.length) {
+          targetIdx = fallbackOrdinal;
+        } else {
+          return;
+        }
+      }
+      const target: TodoBoxMatch = boxes[targetIdx];
+      const nextChecked: boolean = !target.checked;
+      const nextGlyph: string = nextChecked ? TODO_CHECKED : TODO_UNCHECKED;
+
+      // 计算该行待办正文范围（跳过方框后的单个空格）
+      const afterBoxChar: string = this.charAtOffset(target.end);
+      const lineTextStart: number = afterBoxChar === ' ' ? (target.end + 1) : target.end;
+      const lineEnd: number = this.findTodoLineEnd(lineTextStart);
+
+      // 替换方框字符并保留点击手势
+      this.bodyController.deleteSpans({ start: target.start, end: target.end });
+      this.bodyController.addTextSpan(nextGlyph, {
+        offset: target.start,
+        style: this.todoGlyphStyle(nextChecked, target.fontSize),
+        gesture: this.makeTodoGesture(targetIdx)
+      });
+
+      // 联动待办行正文删除线与灰显/恢复
+      if (lineEnd > lineTextStart) {
+        const textColor: ResourceColor = nextChecked
+          ? ThemeStore.textTertiary(this.textLight)
+          : ThemeStore.textPrimary(this.textLight);
+        const decoType: TextDecorationType = nextChecked
+          ? TextDecorationType.LineThrough
+          : TextDecorationType.None;
+        const lineOpts: RichEditorUpdateTextSpanStyleOptions = {
+          start: lineTextStart,
+          end: lineEnd,
+          textStyle: {
+            fontColor: textColor,
+            decoration: {
+              type: decoType,
+              color: textColor
+            }
+          }
+        };
+        this.bodyController.updateSpanStyle(lineOpts);
+      }
+
+      try {
+        this.bodyController.setCaretOffset(Math.min(lineEnd, lineTextStart));
+      } catch (_e) {
+        // ignore caret reset error
+      }
+      this.markDraftDirty();
+    } catch (_e) {
+      // ignore toggle failure
+    } finally {
+      this.todoToggleLock = false;
+    }
+  }
+
   private populateRichEditorFromDraft(): void {
     if (!this.richEditorReady) {
       return;
@@ -286,19 +496,28 @@ struct NoteEditorSheet {
       // ignore when empty
     }
     const richSpans: RichTextSpanData[] | null = extractRichTextFromCanvasJson(this.draftCanvasJson, this.draftContent);
-    if (richSpans !== null && richSpans.length > 0) {
-      for (const sp of richSpans) {
-        if (sp.t !== '') {
-          try {
-            this.bodyController.addTextSpan(sp.t, { style: this.toRichTextStyle(sp) });
-          } catch (_e) {
-            // ignore span insertion failure
-          }
-        }
+    const sourceSpans: RichTextSpanData[] = richSpans !== null && richSpans.length > 0
+      ? splitRichSpansForTodoBoxes(richSpans)
+      : (this.draftContent !== '' ? splitRichSpansForTodoBoxes([{ t: this.draftContent }]) : []);
+
+    let todoOrdinal: number = 0;
+    for (const sp of sourceSpans) {
+      if (sp.t === '') {
+        continue;
       }
-    } else if (this.draftContent !== '') {
       try {
-        this.bodyController.addTextSpan(this.draftContent, { style: this.defaultRichTextStyle() });
+        if (sp.t.length === 1 && isTodoBoxGlyph(sp.t)) {
+          const isChecked: boolean = sp.t === TODO_CHECKED;
+          const sz: number = sp.sz !== undefined && sp.sz > 0 ? clampRichFontSize(sp.sz) : DEFAULT_RICH_FONT_SIZE;
+          const ordinalForClosure: number = todoOrdinal;
+          todoOrdinal += 1;
+          this.bodyController.addTextSpan(sp.t, {
+            style: this.todoGlyphStyle(isChecked, sz),
+            gesture: this.makeTodoGesture(ordinalForClosure)
+          });
+        } else {
+          this.bodyController.addTextSpan(sp.t, { style: this.toRichTextStyle(sp) });
+        }
       } catch (_e) {
         // ignore span insertion failure
       }
@@ -395,7 +614,7 @@ struct NoteEditorSheet {
   }
 
   private syncToolbarFromSelection(range: RichEditorRange): void {
-    if (this.showColorPicker || !this.richEditorReady) {
+    if (this.showColorPicker || this.showFontSizePicker || !this.richEditorReady) {
       return;
     }
     const start: number = range.start !== undefined ? range.start : -1;
@@ -442,14 +661,7 @@ struct NoteEditorSheet {
     const nextStrike: boolean = st.decoration !== undefined && st.decoration.type === TextDecorationType.LineThrough;
     let nextSize: number = DEFAULT_RICH_FONT_SIZE;
     if (typeof st.fontSize === 'number' && !isNaN(st.fontSize)) {
-      const rounded: number = Math.round(st.fontSize);
-      if (rounded >= 20) {
-        nextSize = RICH_FONT_SIZE_TITLE;
-      } else if (rounded >= 17) {
-        nextSize = RICH_FONT_SIZE_SUBTITLE;
-      } else {
-        nextSize = DEFAULT_RICH_FONT_SIZE;
-      }
+      nextSize = clampRichFontSize(st.fontSize);
     }
     const nextColor: string = this.extractCustomColorFromResult(st.fontColor);
 
@@ -560,10 +772,59 @@ struct NoteEditorSheet {
   }
 
   private applyFontSize(sizeFp: number): void {
-    this.activeFontSize = sizeFp;
+    const clamped: number = clampRichFontSize(sizeFp);
+    this.activeFontSize = clamped;
     this.applyStyleToSelection({
-      fontSize: sizeFp
+      fontSize: clamped
     });
+  }
+
+  private stepFontSize(delta: number): void {
+    this.applyFontSize(this.activeFontSize + delta);
+  }
+
+  private toggleFontSizePickerPopover(): void {
+    if (this.showFontSizePicker) {
+      this.showFontSizePicker = false;
+      this.sizeTargetStart = -1;
+      this.sizeTargetEnd = -1;
+      return;
+    }
+    this.showColorPicker = false;
+    this.colorTargetStart = -1;
+    this.colorTargetEnd = -1;
+    const range: RichEditorRange = this.getCurrentSelectionRange();
+    const start: number = range.start !== undefined ? range.start : -1;
+    const end: number = range.end !== undefined ? range.end : -1;
+    if (start >= 0 && end > start) {
+      this.sizeTargetStart = start;
+      this.sizeTargetEnd = end;
+    } else {
+      this.sizeTargetStart = -1;
+      this.sizeTargetEnd = -1;
+    }
+    this.showFontSizePicker = true;
+  }
+
+  private handlePickedFontSize(sizeFp: number): void {
+    const clamped: number = clampRichFontSize(sizeFp);
+    this.activeFontSize = clamped;
+    if (this.richEditorReady && this.sizeTargetStart >= 0 && this.sizeTargetEnd > this.sizeTargetStart) {
+      try {
+        const opts: RichEditorUpdateTextSpanStyleOptions = {
+          start: this.sizeTargetStart,
+          end: this.sizeTargetEnd,
+          textStyle: {
+            fontSize: clamped
+          }
+        };
+        this.bodyController.updateSpanStyle(opts);
+        this.markDraftDirty();
+      } catch (_e) {
+        // ignore invalid range
+      }
+    }
+    this.applyTypingStyle();
   }
 
   private clearFormatting(): void {
@@ -589,6 +850,37 @@ struct NoteEditorSheet {
     }
   }
 
+  private insertTodoAtCaret(): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    try {
+      const caret: number = this.bodyController.getCaretOffset();
+      const offset: number = caret >= 0 ? caret : 0;
+      const existingBoxes: TodoBoxMatch[] = this.collectTodoBoxes();
+      let ordinalBefore: number = 0;
+      for (const box of existingBoxes) {
+        if (box.start < offset) {
+          ordinalBefore += 1;
+        }
+      }
+      // 先插可点击待办方框独立 span，再插一个普通空格方便直接键入待办内容
+      this.bodyController.addTextSpan(TODO_UNCHECKED, {
+        offset: offset,
+        style: this.todoGlyphStyle(false, this.activeFontSize),
+        gesture: this.makeTodoGesture(ordinalBefore)
+      });
+      this.bodyController.addTextSpan(' ', {
+        offset: offset + 1,
+        style: this.currentTypingTextStyle()
+      });
+      this.bodyController.setCaretOffset(offset + 2);
+      this.markDraftDirty();
+    } catch (_e) {
+      // ignore todo insertion failure
+    }
+  }
+
   private toggleColorPickerPopover(): void {
     if (this.showColorPicker) {
       this.showColorPicker = false;
@@ -596,6 +888,9 @@ struct NoteEditorSheet {
       this.colorTargetEnd = -1;
       return;
     }
+    this.showFontSizePicker = false;
+    this.sizeTargetStart = -1;
+    this.sizeTargetEnd = -1;
     const range: RichEditorRange = this.getCurrentSelectionRange();
     const start: number = range.start !== undefined ? range.start : -1;
     const end: number = range.end !== undefined ? range.end : -1;
@@ -711,6 +1006,7 @@ struct NoteEditorSheet {
 
   private saveAndCloseEditor(): void {
     this.showColorPicker = false;
+    this.showFontSizePicker = false;
     this.captureEditorSnapshot();
     const canonicalId: string = NoteSyncEngine.resolveNoteId(this.editingId);
     if (this.draftDirty && (this.hasMeaningfulDraft() || canonicalId !== '')) {
@@ -798,6 +1094,7 @@ struct NoteEditorSheet {
     this.draftDirty = false;
     this.confirmDelete = false;
     this.showColorPicker = false;
+    this.showFontSizePicker = false;
     this.onClose();
   }
 
@@ -840,6 +1137,7 @@ struct NoteEditorSheet {
       this.captureEditorSnapshot();
       this.richEditorReady = false;
       this.showColorPicker = false;
+      this.showFontSizePicker = false;
     }
     this.titleSeed = this.draftTitle;
     this.editorMode = modeKey;
@@ -868,13 +1166,7 @@ struct NoteEditorSheet {
   }
 
   private handleFormatAction(actionKey: string): void {
-    if (actionKey === 's15') {
-      this.applyFontSize(DEFAULT_RICH_FONT_SIZE);
-    } else if (actionKey === 's18') {
-      this.applyFontSize(RICH_FONT_SIZE_SUBTITLE);
-    } else if (actionKey === 's22') {
-      this.applyFontSize(RICH_FONT_SIZE_TITLE);
-    } else if (actionKey === 'bold') {
+    if (actionKey === 'bold') {
       this.toggleBold();
     } else if (actionKey === 'italic') {
       this.toggleItalic();
@@ -885,7 +1177,7 @@ struct NoteEditorSheet {
     } else if (actionKey === 'bullet') {
       this.insertPrefixAtCaret('• ');
     } else if (actionKey === 'todo') {
-      this.insertPrefixAtCaret('☐ ');
+      this.insertTodoAtCaret();
     } else if (actionKey === 'clear') {
       this.clearFormatting();
     }
@@ -900,31 +1192,192 @@ struct NoteEditorSheet {
     deco: TextDecorationType,
     actionKey: string
   ) {
-    Text(label)
-      .fontSize(12)
-      .fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
-      .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
-      .decoration({ type: deco, color: active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight) })
-      .fontColor(active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
-      .height(28)
-      .constraintSize({ minWidth: 28 })
-      .textAlign(TextAlign.Center)
-      .padding({ left: 8, right: 8 })
-      .borderRadius(8)
-      .backgroundColor(active ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.handleFormatAction(actionKey);
-      })
+    Row() {
+      Text(label)
+        .fontSize(12)
+        .lineHeight(14)
+        .fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .decoration({ type: deco, color: active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight) })
+        .fontColor(active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
+    }
+    .height(28)
+    .constraintSize({ minWidth: 28 })
+    .padding({ left: 9, right: 9 })
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(8)
+    .backgroundColor(active ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+    .onClick(() => {
+      this.handleFormatAction(actionKey);
+    })
+  }
+
+  @Builder
+  fontSizePickerPopover() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text('字号大小')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeStore.textPrimary(this.textLight))
+          .layoutWeight(1)
+
+        Text(String(this.activeFontSize) + ' fp')
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeStore.accent(this.themeId))
+
+        Text('默认')
+          .fontSize(11)
+          .fontColor(this.activeFontSize === DEFAULT_RICH_FONT_SIZE
+            ? ThemeStore.accent(this.themeId)
+            : ThemeStore.textSecondary(this.textLight))
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .borderRadius(8)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.handlePickedFontSize(DEFAULT_RICH_FONT_SIZE);
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 8 }) {
+        Text(String(MIN_RICH_FONT_SIZE))
+          .fontSize(10)
+          .fontColor(ThemeStore.textTertiary(this.textLight))
+        Slider({
+          value: this.activeFontSize,
+          min: MIN_RICH_FONT_SIZE,
+          max: MAX_RICH_FONT_SIZE,
+          step: 1,
+          style: SliderStyle.OutSet
+        })
+          .layoutWeight(1)
+          .selectedColor(ThemeStore.accent(this.themeId))
+          .onChange((val: number, _mode: SliderChangeMode) => {
+            this.handlePickedFontSize(val);
+          })
+        Text(String(MAX_RICH_FONT_SIZE))
+          .fontSize(10)
+          .fontColor(ThemeStore.textTertiary(this.textLight))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        ForEach(RICH_FONT_SIZE_PRESETS, (sz: number) => {
+          Text(String(sz))
+            .fontSize(12)
+            .lineHeight(14)
+            .fontWeight(this.activeFontSize === sz ? FontWeight.Bold : FontWeight.Regular)
+            .fontColor(this.activeFontSize === sz
+              ? ThemeStore.onAccent(this.themeId)
+              : ThemeStore.textPrimary(this.textLight))
+            .textAlign(TextAlign.Center)
+            .width(38)
+            .height(28)
+            .borderRadius(8)
+            .backgroundColor(this.activeFontSize === sz
+              ? ThemeStore.accent(this.themeId)
+              : ThemeStore.navBg(this.themeId))
+            .margin({ right: 6, bottom: 6 })
+            .onClick(() => {
+              this.handlePickedFontSize(sz);
+            })
+        }, (sz: number) => 'fs_' + String(sz))
+      }
+      .width('100%')
+
+      Text('完成')
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeStore.onAccent(this.themeId))
+        .textAlign(TextAlign.Center)
+        .width('100%')
+        .padding({ top: 7, bottom: 7 })
+        .borderRadius(9)
+        .backgroundColor(ThemeStore.accent(this.themeId))
+        .onClick(() => {
+          this.showFontSizePicker = false;
+          this.sizeTargetStart = -1;
+          this.sizeTargetEnd = -1;
+        })
+    }
+    .width(244)
+    .padding(14)
+    .borderRadius(16)
+    .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+    .border({ width: 1, color: $r('app.color.gnx_glass_border') })
+    .shadow({ radius: 18, color: 'rgba(0, 0, 0, 0.22)', offsetY: 6 })
   }
 
   @Builder
   richFormatToolbar() {
     Scroll() {
       Row({ space: 6 }) {
-        // 字号预设：正文 / 小标 / 大标
-        this.formatChip('正文', this.activeFontSize === DEFAULT_RICH_FONT_SIZE, false, false, TextDecorationType.None, 's15')
-        this.formatChip('小标', this.activeFontSize === RICH_FONT_SIZE_SUBTITLE, true, false, TextDecorationType.None, 's18')
-        this.formatChip('大标', this.activeFontSize === RICH_FONT_SIZE_TITLE, true, false, TextDecorationType.None, 's22')
+        // 自由字号步进器（- / 当前字号弹窗 / +，范围 10~40 fp）
+        Row({ space: 0 }) {
+          Row() {
+            Text('-')
+              .fontSize(14)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.activeFontSize <= MIN_RICH_FONT_SIZE
+                ? ThemeStore.textTertiary(this.textLight)
+                : ThemeStore.textPrimary(this.textLight))
+          }
+          .width(26)
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.stepFontSize(-1);
+          })
+
+          Row() {
+            Text(String(this.activeFontSize))
+              .fontSize(12)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.showFontSizePicker
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textPrimary(this.textLight))
+          }
+          .constraintSize({ minWidth: 32 })
+          .height(28)
+          .padding({ left: 4, right: 4 })
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.toggleFontSizePickerPopover();
+          })
+
+          Row() {
+            Text('+')
+              .fontSize(14)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.activeFontSize >= MAX_RICH_FONT_SIZE
+                ? ThemeStore.textTertiary(this.textLight)
+                : ThemeStore.textPrimary(this.textLight))
+          }
+          .width(26)
+          .height(28)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.stepFontSize(1);
+          })
+        }
+        .height(28)
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(8)
+        .border(this.showFontSizePicker
+          ? { width: 1.5, color: ThemeStore.accent(this.themeId) }
+          : { width: 0, color: Color.Transparent })
+        .backgroundColor(ThemeStore.navBg(this.themeId))
 
         Row()
           .width(1)
@@ -942,6 +1395,7 @@ struct NoteEditorSheet {
         Column({ space: 1 }) {
           Text('A')
             .fontSize(12)
+            .lineHeight(13)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.activeTextColor !== ''
               ? this.activeTextColor
@@ -957,6 +1411,7 @@ struct NoteEditorSheet {
         .height(28)
         .padding({ left: 9, right: 9 })
         .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
         .borderRadius(8)
         .border(this.showColorPicker
           ? { width: 1.5, color: ThemeStore.accent(this.themeId) }
@@ -972,11 +1427,49 @@ struct NoteEditorSheet {
           .backgroundColor($r('app.color.gnx_separator'))
           .margin({ left: 2, right: 2 })
 
-        // 快捷列表 / 待办 / 清除格式
-        this.formatChip('• 列表', false, false, false, TextDecorationType.None, 'bullet')
-        this.formatChip('☐ 待办', false, false, false, TextDecorationType.None, 'todo')
+        // 列表 / 待办 / 清除格式（纯中文 + 矢量图标，确保三者文字严格处于同一水平线）
+        Row({ space: 5 }) {
+          Circle({ width: 5, height: 5 })
+            .fill(ThemeStore.textPrimary(this.textLight))
+          Text('列表')
+            .fontSize(12)
+            .lineHeight(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+        }
+        .height(28)
+        .padding({ left: 9, right: 9 })
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(8)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.handleFormatAction('bullet');
+        })
+
+        Row({ space: 5 }) {
+          Column()
+            .width(11)
+            .height(11)
+            .borderRadius(3)
+            .border({ width: 1.3, color: ThemeStore.textPrimary(this.textLight) })
+          Text('待办')
+            .fontSize(12)
+            .lineHeight(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+        }
+        .height(28)
+        .padding({ left: 9, right: 9 })
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(8)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.handleFormatAction('todo');
+        })
+
         this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
       }
+      .alignItems(VerticalAlign.Center)
       .padding({ left: 24, right: 24, top: 2, bottom: 8 })
     }
     .scrollable(ScrollDirection.Horizontal)
@@ -1293,36 +1786,49 @@ struct NoteEditorSheet {
       .height(this.outerHeightAttr())
       .alignItems(HorizontalAlign.Start)
 
-      // 圆形色盘浮层（打开时点击空白处关闭，拖动时不丢失已锁定选区）
-      if (this.showColorPicker) {
+      // 字号滑杆与圆形色盘浮层（打开时点击空白处关闭，拖动时不丢失已锁定选区）
+      if (this.showColorPicker || this.showFontSizePicker) {
         Column()
           .width(this.outerWidthAttr())
           .height(this.outerHeightAttr())
           .backgroundColor('rgba(0, 0, 0, 0.04)')
           .onClick(() => {
             this.showColorPicker = false;
+            this.showFontSizePicker = false;
             this.colorTargetStart = -1;
             this.colorTargetEnd = -1;
+            this.sizeTargetStart = -1;
+            this.sizeTargetEnd = -1;
           })
 
-        Column() {
-          ColorWheelPicker({
-            initialColor: this.activeTextColor,
-            pickerKey: this.colorPickerKey,
-            onColorChange: (hex: string): void => {
-              this.handlePickedTextColor(hex);
-            },
-            onDone: (): void => {
-              this.showColorPicker = false;
-              this.colorTargetStart = -1;
-              this.colorTargetEnd = -1;
-            }
+        if (this.showColorPicker) {
+          Column() {
+            ColorWheelPicker({
+              initialColor: this.activeTextColor,
+              pickerKey: this.colorPickerKey,
+              onColorChange: (hex: string): void => {
+                this.handlePickedTextColor(hex);
+              },
+              onDone: (): void => {
+                this.showColorPicker = false;
+                this.colorTargetStart = -1;
+                this.colorTargetEnd = -1;
+              }
+            })
+          }
+          .margin({
+            top: Math.max(88, (this.headerHeightVp > 0 ? this.headerHeightVp : 206) + 4),
+            right: 24
+          })
+        } else if (this.showFontSizePicker) {
+          Column() {
+            this.fontSizePickerPopover()
+          }
+          .margin({
+            top: Math.max(88, (this.headerHeightVp > 0 ? this.headerHeightVp : 206) + 4),
+            right: 24
           })
         }
-        .margin({
-          top: Math.max(88, (this.headerHeightVp > 0 ? this.headerHeightVp : 206) + 4),
-          right: 24
-        })
       }
     }
     .width(this.outerWidthAttr())

@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
 import {
+  clampRichFontSize,
   compactRichSpans,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
@@ -10,9 +11,13 @@ import {
   hexToHsv,
   HsvColor,
   hsvToHex,
+  isTodoBoxGlyph,
   normalizeHexColor,
   plainTextFromSpans,
-  RichTextSpanData
+  RichTextSpanData,
+  splitRichSpansForTodoBoxes,
+  TODO_CHECKED,
+  TODO_UNCHECKED
 } from '../../../main/ets/model/NoteRichText';
 import { LocalNoteItem, NoteSyncEngine } from '../../../main/ets/model/NoteStore';
 import { ThemeStore } from '../../../main/ets/model/ThemeStore';
@@ -117,6 +122,29 @@ export default function notesRichTextTest() {
         'markdown'
       );
       expect(updated.canvasJson).assertEqual(canvasJson);
+    });
+
+    it('clamps custom font sizes and splits todo boxes into standalone spans', 0, () => {
+      expect(clampRichFontSize(6)).assertEqual(10);
+      expect(clampRichFontSize(23.4)).assertEqual(23);
+      expect(clampRichFontSize(99)).assertEqual(40);
+      expect(clampRichFontSize(0)).assertEqual(DEFAULT_RICH_FONT_SIZE);
+
+      expect(isTodoBoxGlyph(TODO_UNCHECKED)).assertTrue();
+      expect(isTodoBoxGlyph(TODO_CHECKED)).assertTrue();
+      expect(isTodoBoxGlyph('•')).assertFalse();
+
+      const split: RichTextSpanData[] = splitRichSpansForTodoBoxes([
+        { t: '清单\n' + TODO_UNCHECKED + ' 买牛奶\n' + TODO_CHECKED + ' 写周报', sz: 19 }
+      ]);
+      expect(split.length).assertEqual(5);
+      expect(split[0].t).assertEqual('清单\n');
+      expect(split[1].t).assertEqual(TODO_UNCHECKED);
+      expect(split[1].sz).assertEqual(19);
+      expect(split[2].t).assertEqual(' 买牛奶\n');
+      expect(split[3].t).assertEqual(TODO_CHECKED);
+      expect(split[4].t).assertEqual(' 写周报');
+      expect(plainTextFromSpans(split)).assertEqual('清单\n' + TODO_UNCHECKED + ' 买牛奶\n' + TODO_CHECKED + ' 写周报');
     });
   });
 }
