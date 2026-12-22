@@ -11,6 +11,7 @@ export struct MacFloat {
   @BuilderParam content: () => void;
   lift: number = -1;
   radius: number = 8;
+  showShadow: boolean = true;
   @State private hovered: boolean = false;
   @State private pressed: boolean = false;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
@@ -19,16 +20,16 @@ export struct MacFloat {
     Column() {
       this.content()
     }
+    .borderRadius(this.radius)
     .translate({
       y: this.reduceMotion === '1'
         ? 0
         : (this.pressed ? 0.5 : (this.hovered ? this.lift : 0))
     })
-    .shadow(this.hovered && !this.pressed && this.reduceMotion !== '1'
+    .shadow(this.showShadow && this.hovered && !this.pressed && this.reduceMotion !== '1'
       ? { radius: 8, color: $r('app.color.gnx_shadow'), offsetY: 2 }
       : { radius: 0, color: Color.Transparent, offsetY: 0 })
     .animation({ duration: this.reduceMotion === '1' ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .borderRadius(this.radius)
     .onHover((isHover: boolean) => {
       this.hovered = isHover;
     })

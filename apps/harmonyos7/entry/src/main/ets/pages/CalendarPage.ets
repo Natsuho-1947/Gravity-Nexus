@@ -1047,7 +1047,7 @@ export struct CalendarPage {
 
         Row({ space: 6 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            MacFloat({ lift: -1, radius: 9 }) {
+            MacFloat({ lift: -1, radius: 9, showShadow: false }) {
               Stack() {
                 Circle({ width: 14, height: 14 })
                   .fill(c)

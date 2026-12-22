@@ -1889,7 +1889,7 @@ struct NoteEditorSheet {
                 .fontSize(11)
                 .fontColor(ThemeStore.textTertiary(this.textLight))
               ForEach(NOTE_ACCENT_COLORS, (col: string) => {
-                MacFloat({ lift: -1, radius: 8 }) {
+                MacFloat({ lift: -1, radius: 8, showShadow: false }) {
                   Circle({ width: 16, height: 16 })
                     .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
                     .border(this.draftColor === col

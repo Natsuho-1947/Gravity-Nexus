@@ -314,7 +314,7 @@ export struct ColorWheelPicker {
       // 常用色圆点快捷行
       Row({ space: 6 }) {
         ForEach(this.visiblePresetColors(), (col: string) => {
-          MacFloat({ lift: -1, radius: 9 }) {
+          MacFloat({ lift: -1, radius: 9, showShadow: false }) {
             Circle({ width: 18, height: 18 })
               .fill(col === '' ? ThemeStore.textPrimary(this.textLight) : col)
               .border(this.selectedHex === col

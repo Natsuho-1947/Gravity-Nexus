@@ -1044,7 +1044,7 @@ export struct ProjectsPage {
 
       Row({ space: 8 }) {
         ForEach(PRESET_COLORS, (c: string) => {
-          MacFloat({ lift: -1, radius: 12 }) {
+          MacFloat({ lift: -1, radius: 12, showShadow: false }) {
             Stack() {
               Circle({ width: 18, height: 18 })
                 .fill(c)
@@ -1540,7 +1540,7 @@ export struct ProjectsPage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            MacFloat({ lift: -1, radius: 13 }) {
+            MacFloat({ lift: -1, radius: 13, showShadow: false }) {
               Stack() {
                 Circle({ width: 22, height: 22 })
                   .fill(c)

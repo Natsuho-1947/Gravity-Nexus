@@ -116,7 +116,7 @@ export struct RainbowColorButton {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      MacFloat({ lift: -1, radius: Math.round(this.hitSize / 2) }) {
+      MacFloat({ lift: -1, radius: Math.round(this.hitSize / 2), showShadow: false }) {
         Stack({ alignContent: Alignment.Center }) {
           Canvas(this.canvasCtx)
             .width(this.dotSize)
