@@ -705,6 +705,26 @@ struct Index {
     }
   }
 
+  private hexWithAlpha(rgb6: string, alpha: number): string {
+    const byte: number = Math.max(0, Math.min(255, Math.round(alpha)));
+    const hex: string = byte.toString(16).toUpperCase();
+    return '#' + (hex.length < 2 ? '0' + hex : hex) + rgb6;
+  }
+
+  private softGlowStops(hexColor: string): [ResourceColor, number][] {
+    const clean: string = hexColor.startsWith('#') ? hexColor.substring(1) : hexColor;
+    const baseAlpha: number = clean.length === 8 ? parseInt(clean.substring(0, 2), 16) : 255;
+    const rgb6: string = clean.length === 8 ? clean.substring(2) : clean;
+    const safeAlpha: number = isNaN(baseAlpha) ? 255 : baseAlpha;
+    return [
+      [this.hexWithAlpha(rgb6, safeAlpha), 0],
+      [this.hexWithAlpha(rgb6, safeAlpha * 0.85), 0.35],
+      [this.hexWithAlpha(rgb6, safeAlpha * 0.42), 0.62],
+      [this.hexWithAlpha(rgb6, safeAlpha * 0.12), 0.84],
+      ['#00' + rgb6, 1]
+    ];
+  }
+
   @Builder
   backgroundBackdrop() {
     if (this.wallpaperUri.startsWith('file://')) {
@@ -729,29 +749,25 @@ struct Index {
             [ThemeStore.presetById(this.wallpaperUri)!.bottomColor, 1]
           ]
         })
-      Column() {
-        Circle({ width: 420, height: 420 })
-          .fill(ThemeStore.presetById(this.wallpaperUri)!.glowA)
-      }
-      .width(720)
-      .height(720)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(90)
-      .position({ x: '52%', y: -150 })
-      .offset({ x: -360, y: 0 })
+      // 使用全屏 radialGradient 替代有限尺寸 Column + Circle.blur()，
+      // 消除离屏模糊层边界（如 y=80 / y=120）在深色主题下形成的横向淡淡分界线
+      Column()
+        .width('100%')
+        .height('100%')
+        .radialGradient({
+          center: ['52%', 210],
+          radius: 400,
+          colors: this.softGlowStops(ThemeStore.presetById(this.wallpaperUri)!.glowA)
+        })
 
-      Column() {
-        Circle({ width: 340, height: 340 })
-          .fill(ThemeStore.presetById(this.wallpaperUri)!.glowB)
-      }
-      .width(640)
-      .height(640)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(80)
-      .position({ x: '66%', y: 120 })
-      .offset({ x: -320, y: 0 })
+      Column()
+        .width('100%')
+        .height('100%')
+        .radialGradient({
+          center: ['66%', 440],
+          radius: 340,
+          colors: this.softGlowStops(ThemeStore.presetById(this.wallpaperUri)!.glowB)
+        })
 
       Column()
         .width('100%')
@@ -765,29 +781,23 @@ struct Index {
           angle: 180,
           colors: [[this.activePalette().bgTop, 0], [this.activePalette().bgBottom, 1]]
         })
-      Column() {
-        Circle({ width: 360, height: 360 })
-          .fill(this.activePalette().blobPrimary)
-      }
-      .width(720)
-      .height(720)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(80)
-      .position({ x: '56%', y: -140 })
-      .offset({ x: -360, y: 0 })
+      Column()
+        .width('100%')
+        .height('100%')
+        .radialGradient({
+          center: ['56%', 220],
+          radius: 360,
+          colors: this.softGlowStops(this.activePalette().blobPrimary)
+        })
 
-      Column() {
-        Circle({ width: 320, height: 320 })
-          .fill(this.activePalette().blobSecondary)
-      }
-      .width(640)
-      .height(640)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .blur(70)
-      .position({ x: '62%', y: 80 })
-      .offset({ x: -320, y: 0 })
+      Column()
+        .width('100%')
+        .height('100%')
+        .radialGradient({
+          center: ['62%', 400],
+          radius: 320,
+          colors: this.softGlowStops(this.activePalette().blobSecondary)
+        })
     }
   }
 

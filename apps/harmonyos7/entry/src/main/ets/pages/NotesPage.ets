@@ -2796,7 +2796,7 @@ export struct NotesPage {
       .width('100%')
     }
     .width('100%')
-    .padding({ left: 24, right: 24, top: 24, bottom: 10 })
+    .padding({ left: 24, right: 24, top: 24, bottom: 4 })
   }
 
   @Builder
@@ -3054,7 +3054,7 @@ export struct NotesPage {
             }
           }
           .width('100%')
-          .padding({ left: 24, right: 24, top: 4, bottom: 28 })
+          .padding({ left: 24, right: 24, top: 12, bottom: 28 })
         }
         .layoutWeight(1)
         .width('100%')
