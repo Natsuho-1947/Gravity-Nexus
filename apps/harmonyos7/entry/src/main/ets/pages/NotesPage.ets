@@ -2020,14 +2020,16 @@ struct NoteEditorSheet {
               .width(24)
               .height(24)
               .borderRadius(12)
+              .margin({ top: 2 })
               .onClick(() => {
                 this.toggleTodoItemDone(item.id);
               })
             }
 
-            TextInput({ placeholder: '输入待办事项（回车新建下一条）...', text: item.text })
+            TextArea({ placeholder: '输入待办事项（回车新建下一条）...', text: item.text })
               .id('note_todo_input_' + item.id)
               .fontSize(15)
+              .lineHeight(21)
               .fontColor(item.done
                 ? ThemeStore.textTertiary(this.textLight)
                 : ThemeStore.textPrimary(this.textLight))
@@ -2038,9 +2040,18 @@ struct NoteEditorSheet {
                 color: ThemeStore.textTertiary(this.textLight)
               })
               .backgroundColor(Color.Transparent)
-              .padding({ left: 0, right: 0, top: 6, bottom: 6 })
+              .barState(BarState.Off)
+              .enterKeyType(EnterKeyType.Next)
+              .padding({ left: 0, right: 0, top: 4, bottom: 4 })
+              .constraintSize({ minHeight: 29 })
               .layoutWeight(1)
               .onChange((v: string) => {
+                if (v.indexOf('\n') >= 0) {
+                  const clean: string = v.replace(/\r?\n/g, '');
+                  this.todoTextMap.set(item.id, clean);
+                  this.addTodoItemAfter(item.id);
+                  return;
+                }
                 const prev: string | undefined = this.todoTextMap.get(item.id);
                 if (prev !== v) {
                   this.todoTextMap.set(item.id, v);
@@ -2060,6 +2071,7 @@ struct NoteEditorSheet {
               .width(24)
               .height(24)
               .borderRadius(8)
+              .margin({ top: 2 })
               .justifyContent(FlexAlign.Center)
               .alignItems(HorizontalAlign.Center)
               .onClick(() => {
@@ -2068,7 +2080,7 @@ struct NoteEditorSheet {
             }
           }
           .width('100%')
-          .alignItems(VerticalAlign.Center)
+          .alignItems(VerticalAlign.Top)
           .padding({ left: 4, right: 4, top: 2, bottom: 2 })
         }, (item: NoteTodoItem) => item.id + '_' + (item.done ? '1' : '0'))
       }
