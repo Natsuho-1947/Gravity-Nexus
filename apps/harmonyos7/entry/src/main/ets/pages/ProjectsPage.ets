@@ -1,5 +1,6 @@
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { RainbowColorButton } from '../components/RainbowColorButton';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
@@ -1043,22 +1044,39 @@ export struct ProjectsPage {
 
       Row({ space: 8 }) {
         ForEach(PRESET_COLORS, (c: string) => {
-          Stack() {
-            Circle({ width: 18, height: 18 })
-              .fill(c)
-            if (p.color === c) {
+          MacFloat({ lift: -1, radius: 12, showShadow: false }) {
+            Stack() {
               Circle({ width: 18, height: 18 })
-                .stroke(ThemeStore.textPrimary(this.textLight))
-                .strokeWidth(1.5)
-                .fill(Color.Transparent)
+                .fill(c)
+              if (p.color === c) {
+                Circle({ width: 18, height: 18 })
+                  .stroke(ThemeStore.textPrimary(this.textLight))
+                  .strokeWidth(1.5)
+                  .fill(Color.Transparent)
+              }
+            }
+            .width(24)
+            .height(24)
+            .borderRadius(12)
+            .onClick(() => this.changeProjectColor(p.id, c))
+          }
+        }, (c: string) => c + '-' + (p.color === c))
+        RainbowColorButton({
+          currentColor: p.color,
+          presetColors: PRESET_COLORS,
+          dotSize: 18,
+          hitSize: 24,
+          allowDefault: false,
+          defaultLabel: '默认色',
+          onColorPicked: (hexColor: string): void => {
+            if (hexColor !== '') {
+              this.changeProjectColor(p.id, hexColor);
             }
           }
-          .width(24)
-          .height(24)
-          .onClick(() => this.changeProjectColor(p.id, c))
-        }, (c: string) => c + '-' + (p.color === c))
+        })
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       TextInput({ text: p.name, placeholder: '项目名称' })
         .fontSize(13)
@@ -1522,24 +1540,41 @@ export struct ProjectsPage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            Stack() {
-              Circle({ width: 22, height: 22 })
-                .fill(c)
-              if (this.newColor === c) {
+            MacFloat({ lift: -1, radius: 13, showShadow: false }) {
+              Stack() {
                 Circle({ width: 22, height: 22 })
-                  .stroke(ThemeStore.textPrimary(this.textLight))
-                  .strokeWidth(1.5)
-                  .fill(Color.Transparent)
+                  .fill(c)
+                if (this.newColor === c) {
+                  Circle({ width: 22, height: 22 })
+                    .stroke(ThemeStore.textPrimary(this.textLight))
+                    .strokeWidth(1.5)
+                    .fill(Color.Transparent)
+                }
+              }
+              .width(26)
+              .height(26)
+              .borderRadius(13)
+              .onClick(() => {
+                this.newColor = c;
+              })
+            }
+          }, (c: string) => c + '-' + (this.newColor === c))
+          RainbowColorButton({
+            currentColor: this.newColor,
+            presetColors: PRESET_COLORS,
+            dotSize: 22,
+            hitSize: 26,
+            allowDefault: false,
+            defaultLabel: '默认色',
+            onColorPicked: (hexColor: string): void => {
+              if (hexColor !== '') {
+                this.newColor = hexColor;
               }
             }
-            .width(26)
-            .height(26)
-            .onClick(() => {
-              this.newColor = c;
-            })
-          }, (c: string) => c + '-' + (this.newColor === c))
+          })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         Row({ space: 10 }) {
           Text('日期')

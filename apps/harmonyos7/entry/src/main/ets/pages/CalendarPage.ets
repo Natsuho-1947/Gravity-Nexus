@@ -4,6 +4,7 @@ import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkD
 import { common } from '@kit.AbilityKit';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { MacFloat } from '../components/MacFloat';
+import { RainbowColorButton } from '../components/RainbowColorButton';
 import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -1046,22 +1047,39 @@ export struct CalendarPage {
 
         Row({ space: 6 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            Stack() {
-              Circle({ width: 14, height: 14 })
-                .fill(c)
-              if (p.color === c) {
+            MacFloat({ lift: -1, radius: 9, showShadow: false }) {
+              Stack() {
                 Circle({ width: 14, height: 14 })
-                  .stroke(ThemeStore.textPrimary(this.textLight))
-                  .strokeWidth(1.5)
-                  .fill(Color.Transparent)
+                  .fill(c)
+                if (p.color === c) {
+                  Circle({ width: 14, height: 14 })
+                    .stroke(ThemeStore.textPrimary(this.textLight))
+                    .strokeWidth(1.5)
+                    .fill(Color.Transparent)
+                }
+              }
+              .width(18)
+              .height(18)
+              .borderRadius(9)
+              .onClick(() => this.changeProjectColor(p.id, c))
+            }
+          }, (c: string) => c + '-' + (p.color === c))
+          RainbowColorButton({
+            currentColor: p.color,
+            presetColors: PRESET_COLORS,
+            dotSize: 14,
+            hitSize: 18,
+            allowDefault: false,
+            defaultLabel: '默认色',
+            onColorPicked: (hexColor: string): void => {
+              if (hexColor !== '') {
+                this.changeProjectColor(p.id, hexColor);
               }
             }
-            .width(18)
-            .height(18)
-            .onClick(() => this.changeProjectColor(p.id, c))
-          }, (c: string) => c + '-' + (p.color === c))
+          })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         TextInput({ text: p.name, placeholder: '任务名称' })
           .fontSize(11)

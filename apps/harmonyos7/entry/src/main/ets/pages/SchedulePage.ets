@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { RainbowColorButton } from '../components/RainbowColorButton';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
 import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
@@ -1536,24 +1537,43 @@ export struct SchedulePage {
 
       Row({ space: 8 }) {
         ForEach(PRESET_COLORS, (col: string) => {
-          Stack() {
-            Circle({ width: 18, height: 18 })
-              .fill(col)
-            if (s.color === col) {
+          MacFloat({ lift: -1, radius: 12, showShadow: false }) {
+            Stack() {
               Circle({ width: 18, height: 18 })
-                .stroke(ThemeStore.textPrimary(this.textLight))
-                .strokeWidth(1.5)
-                .fill(Color.Transparent)
+                .fill(col)
+              if (s.color === col) {
+                Circle({ width: 18, height: 18 })
+                  .stroke(ThemeStore.textPrimary(this.textLight))
+                  .strokeWidth(1.5)
+                  .fill(Color.Transparent)
+              }
+            }
+            .width(24)
+            .height(24)
+            .borderRadius(12)
+            .onClick(() => this.mutateSchedule(s.id, (t: Schedule) => {
+              t.color = col;
+            }))
+          }
+        }, (col: string) => col + '-' + (s.color === col))
+        RainbowColorButton({
+          currentColor: s.color,
+          presetColors: PRESET_COLORS,
+          dotSize: 18,
+          hitSize: 24,
+          allowDefault: false,
+          defaultLabel: '默认色',
+          onColorPicked: (hexColor: string): void => {
+            if (hexColor !== '') {
+              this.mutateSchedule(s.id, (t: Schedule) => {
+                t.color = hexColor;
+              });
             }
           }
-          .width(24)
-          .height(24)
-          .onClick(() => this.mutateSchedule(s.id, (t: Schedule) => {
-            t.color = col;
-          }))
-        }, (col: string) => col + '-' + (s.color === col))
+        })
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       TextInput({ text: s.name, placeholder: '日程名称' })
         .fontSize(13)
@@ -2740,24 +2760,41 @@ export struct SchedulePage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (col: string) => {
-            Stack() {
-              Circle({ width: 22, height: 22 })
-                .fill(col)
-              if (this.newColor === col) {
+            MacFloat({ lift: -1, radius: 13, showShadow: false }) {
+              Stack() {
                 Circle({ width: 22, height: 22 })
-                  .stroke(ThemeStore.textPrimary(this.textLight))
-                  .strokeWidth(1.5)
-                  .fill(Color.Transparent)
+                  .fill(col)
+                if (this.newColor === col) {
+                  Circle({ width: 22, height: 22 })
+                    .stroke(ThemeStore.textPrimary(this.textLight))
+                    .strokeWidth(1.5)
+                    .fill(Color.Transparent)
+                }
+              }
+              .width(26)
+              .height(26)
+              .borderRadius(13)
+              .onClick(() => {
+                this.newColor = col;
+              })
+            }
+          }, (col: string) => col + '-' + (this.newColor === col))
+          RainbowColorButton({
+            currentColor: this.newColor,
+            presetColors: PRESET_COLORS,
+            dotSize: 22,
+            hitSize: 26,
+            allowDefault: false,
+            defaultLabel: '默认色',
+            onColorPicked: (hexColor: string): void => {
+              if (hexColor !== '') {
+                this.newColor = hexColor;
               }
             }
-            .width(26)
-            .height(26)
-            .onClick(() => {
-              this.newColor = col;
-            })
-          }, (col: string) => col + '-' + (this.newColor === col))
+          })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         Row({ space: 10 }) {
           Text('日期')
