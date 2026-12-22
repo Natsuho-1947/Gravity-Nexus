@@ -1537,7 +1537,7 @@ export struct SchedulePage {
 
       Row({ space: 8 }) {
         ForEach(PRESET_COLORS, (col: string) => {
-          MacFloat({ lift: -1, radius: 12, showShadow: false }) {
+          MacFloat({ lift: -1, radius: 13, showShadow: false }) {
             Stack() {
               Circle({ width: 18, height: 18 })
                 .fill(col)
@@ -1548,9 +1548,12 @@ export struct SchedulePage {
                   .fill(Color.Transparent)
               }
             }
-            .width(24)
-            .height(24)
-            .borderRadius(12)
+            .width(26)
+            .height(26)
+            .borderRadius(13)
+            .backgroundColor(Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
             .onClick(() => this.mutateSchedule(s.id, (t: Schedule) => {
               t.color = col;
             }))
@@ -1560,7 +1563,7 @@ export struct SchedulePage {
           currentColor: s.color,
           presetColors: PRESET_COLORS,
           dotSize: 18,
-          hitSize: 24,
+          hitSize: 26,
           allowDefault: false,
           defaultLabel: '默认色',
           onColorPicked: (hexColor: string): void => {
@@ -2760,7 +2763,7 @@ export struct SchedulePage {
           .width('100%')
         Row({ space: 10 }) {
           ForEach(PRESET_COLORS, (col: string) => {
-            MacFloat({ lift: -1, radius: 13, showShadow: false }) {
+            MacFloat({ lift: -1, radius: 14, showShadow: false }) {
               Stack() {
                 Circle({ width: 22, height: 22 })
                   .fill(col)
@@ -2771,9 +2774,12 @@ export struct SchedulePage {
                     .fill(Color.Transparent)
                 }
               }
-              .width(26)
-              .height(26)
-              .borderRadius(13)
+              .width(28)
+              .height(28)
+              .borderRadius(14)
+              .backgroundColor(Color.Transparent)
+              .hoverEffect(HoverEffect.None)
+              .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
               .onClick(() => {
                 this.newColor = col;
               })
@@ -2783,7 +2789,7 @@ export struct SchedulePage {
             currentColor: this.newColor,
             presetColors: PRESET_COLORS,
             dotSize: 22,
-            hitSize: 26,
+            hitSize: 28,
             allowDefault: false,
             defaultLabel: '默认色',
             onColorPicked: (hexColor: string): void => {

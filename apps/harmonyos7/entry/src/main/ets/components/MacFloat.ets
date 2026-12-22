@@ -21,6 +21,7 @@ export struct MacFloat {
       this.content()
     }
     .borderRadius(this.radius)
+    .hoverEffect(HoverEffect.None)
     .translate({
       y: this.reduceMotion === '1'
         ? 0

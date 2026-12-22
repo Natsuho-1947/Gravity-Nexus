@@ -2199,24 +2199,34 @@ struct NoteEditorSheet {
           .padding({ left: 20, right: 20, top: 18, bottom: 10 })
 
           Column({ space: 8 }) {
-            Row({ space: 8 }) {
+            Row({ space: 2 }) {
               Text('色标：')
                 .fontSize(11)
                 .fontColor(ThemeStore.textTertiary(this.textLight))
+                .margin({ right: 2 })
               ForEach(NOTE_ACCENT_COLORS, (col: string) => {
-                MacFloat({ lift: -1, radius: 8, showShadow: false }) {
-                  Circle({ width: 16, height: 16 })
-                    .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
-                    .border(this.draftColor === col
-                      ? { width: 2, color: ThemeStore.accent(this.themeId) }
-                      : { width: 1, color: $r('app.color.gnx_glass_border') })
-                    .onClick(() => {
-                      if (this.draftColor !== col) {
-                        this.draftColor = col;
-                        this.draftDirty = true;
-                        this.editorHint = '';
-                      }
-                    })
+                MacFloat({ lift: -1, radius: 13, showShadow: false }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    Circle({ width: 16, height: 16 })
+                      .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
+                      .stroke(this.draftColor === col
+                        ? ThemeStore.accent(this.themeId)
+                        : $r('app.color.gnx_glass_border'))
+                      .strokeWidth(this.draftColor === col ? 2 : 1)
+                  }
+                  .width(26)
+                  .height(26)
+                  .borderRadius(13)
+                  .backgroundColor(Color.Transparent)
+                  .hoverEffect(HoverEffect.None)
+                  .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+                  .onClick(() => {
+                    if (this.draftColor !== col) {
+                      this.draftColor = col;
+                      this.draftDirty = true;
+                      this.editorHint = '';
+                    }
+                  })
                 }
               }, (col: string) => 'col_' + col)
 
@@ -2224,7 +2234,7 @@ struct NoteEditorSheet {
                 currentColor: this.draftColor,
                 presetColors: NOTE_ACCENT_COLORS,
                 dotSize: 16,
-                hitSize: 22,
+                hitSize: 26,
                 allowDefault: true,
                 defaultLabel: '无色标',
                 onColorPicked: (hexColor: string): void => {

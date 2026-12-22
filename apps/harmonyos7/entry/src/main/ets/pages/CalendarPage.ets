@@ -1047,7 +1047,7 @@ export struct CalendarPage {
 
         Row({ space: 6 }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            MacFloat({ lift: -1, radius: 9, showShadow: false }) {
+            MacFloat({ lift: -1, radius: 11, showShadow: false }) {
               Stack() {
                 Circle({ width: 14, height: 14 })
                   .fill(c)
@@ -1058,9 +1058,12 @@ export struct CalendarPage {
                     .fill(Color.Transparent)
                 }
               }
-              .width(18)
-              .height(18)
-              .borderRadius(9)
+              .width(22)
+              .height(22)
+              .borderRadius(11)
+              .backgroundColor(Color.Transparent)
+              .hoverEffect(HoverEffect.None)
+              .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
               .onClick(() => this.changeProjectColor(p.id, c))
             }
           }, (c: string) => c + '-' + (p.color === c))
@@ -1068,7 +1071,7 @@ export struct CalendarPage {
             currentColor: p.color,
             presetColors: PRESET_COLORS,
             dotSize: 14,
-            hitSize: 18,
+            hitSize: 22,
             allowDefault: false,
             defaultLabel: '默认色',
             onColorPicked: (hexColor: string): void => {
