@@ -68,10 +68,7 @@ export default function notesRichTextTest() {
     });
 
     it('embeds and extracts richText while preserving other canvasData fields', 0, () => {
-      const existingCanvas: string = JSON.stringify({
-        version: 2,
-        strokes: [{ id: 's1' }]
-      });
+      const existingCanvas: string = '{"version":2,"strokes":[{"id":"s1"}]}';
       const spans: RichTextSpanData[] = [
         { t: '重要', b: true, c: '#E03E3E' },
         { t: '事项', s: true }

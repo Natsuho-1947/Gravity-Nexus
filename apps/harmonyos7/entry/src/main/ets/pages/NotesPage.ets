@@ -1,4 +1,5 @@
 import { image } from '@kit.ImageKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
@@ -305,23 +306,61 @@ struct NoteEditorSheet {
   }
 
   private ensureBulletPixelMap(): image.PixelMap | undefined {
-    const colorHex: string = this.textLight !== '0' ? '#E5E5EA' : '#3A3A3C';
-    if (this.bulletPixelMap !== undefined && this.bulletPixelMapLightKey === colorHex) {
+    const isLightText: boolean = this.textLight !== '0';
+    const colorKey: string = isLightText ? 'light' : 'dark';
+    if (this.bulletPixelMap !== undefined && this.bulletPixelMapLightKey === colorKey) {
       return this.bulletPixelMap;
     }
     try {
-      const offCanvas: OffscreenCanvas = new OffscreenCanvas(64, 64);
-      const ctx: OffscreenCanvasRenderingContext2D = offCanvas.getContext('2d');
-      ctx.clearRect(0, 0, 64, 64);
-      ctx.fillStyle = colorHex;
-      ctx.beginPath();
-      ctx.arc(26, 32, 8.5, 0, Math.PI * 2);
-      ctx.closePath();
-      ctx.fill();
-      this.bulletPixelMap = offCanvas.getPixelMap(0, 0, 64, 64);
-      this.bulletPixelMapLightKey = colorHex;
-    } catch (_e) {
+      const size: number = 48;
+      const byteLen: number = size * size * 4;
+      const buf: ArrayBuffer = new ArrayBuffer(byteLen);
+      const px: Uint8Array = new Uint8Array(buf);
+      const baseR: number = isLightText ? 229 : 58;
+      const baseG: number = isLightText ? 229 : 58;
+      const baseB: number = isLightText ? 234 : 60;
+      const cx: number = 18.0;
+      const cy: number = 25.0;
+      const radius: number = 7.5;
+      const feather: number = 1.0;
+
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const dx: number = (x + 0.5) - cx;
+          const dy: number = (y + 0.5) - cy;
+          const dist: number = Math.sqrt(dx * dx + dy * dy);
+          let alphaF: number = 0;
+          if (dist <= radius - feather) {
+            alphaF = 1;
+          } else if (dist < radius + feather) {
+            alphaF = (radius + feather - dist) / (2 * feather);
+          }
+          if (alphaF > 0) {
+            const idx: number = (y * size + x) * 4;
+            const alphaByte: number = Math.max(0, Math.min(255, Math.round(alphaF * 255)));
+            // AlphaType.PREMUL 预乘 RGB，避免抗锯齿边缘发黑
+            px[idx] = Math.round(baseR * alphaF);
+            px[idx + 1] = Math.round(baseG * alphaF);
+            px[idx + 2] = Math.round(baseB * alphaF);
+            px[idx + 3] = alphaByte;
+          }
+        }
+      }
+
+      const opts: image.InitializationOptions = {
+        size: { width: size, height: size },
+        pixelFormat: image.PixelMapFormat.RGBA_8888,
+        srcPixelFormat: image.PixelMapFormat.RGBA_8888,
+        alphaType: image.AlphaType.PREMUL,
+        editable: true
+      };
+      this.bulletPixelMap = image.createPixelMapSync(buf, opts);
+      this.bulletPixelMapLightKey = colorKey;
+      hilog.info(0x0011, 'GNXNotes', 'Created bullet PixelMap %{public}dx%{public}d key=%{public}s',
+        size, size, colorKey);
+    } catch (err) {
       this.bulletPixelMap = undefined;
+      hilog.warn(0x0011, 'GNXNotes', 'Failed to create bullet PixelMap: %{public}s', String(err));
     }
     return this.bulletPixelMap;
   }
@@ -386,18 +425,23 @@ struct NoteEditorSheet {
             start: safeStart,
             end: safeEnd,
             style: {
+              textAlign: TextAlign.Start,
               leadingMargin: {
                 pixelMap: pm,
-                size: [18, 18] as [Dimension, Dimension]
+                size: ['20vp', '20vp'] as [Dimension, Dimension]
               }
             }
           });
+          hilog.info(0x0011, 'GNXNotes', 'Applied bullet margin [%{public}d, %{public}d]', safeStart, safeEnd);
         } else {
+          hilog.warn(0x0011, 'GNXNotes', 'Bullet PixelMap unavailable, fallback indent [%{public}d, %{public}d]',
+            safeStart, safeEnd);
           this.bodyController.updateParagraphStyle({
             start: safeStart,
             end: safeEnd,
             style: {
-              leadingMargin: 18
+              textAlign: TextAlign.Start,
+              leadingMargin: 20
             }
           });
         }
@@ -406,12 +450,15 @@ struct NoteEditorSheet {
           start: safeStart,
           end: safeEnd,
           style: {
+            textAlign: TextAlign.Start,
             leadingMargin: 0
           }
         });
+        hilog.info(0x0011, 'GNXNotes', 'Cleared bullet margin [%{public}d, %{public}d]', safeStart, safeEnd);
       }
-    } catch (_e) {
-      // ignore if paragraph range unavailable
+    } catch (err) {
+      hilog.warn(0x0011, 'GNXNotes', 'updateParagraphStyle failed [%{public}d, %{public}d]: %{public}s',
+        safeStart, safeEnd, String(err));
     }
   }
 
