@@ -117,8 +117,7 @@ struct NoteEditorSheet {
   private suppressDirtyFlag: boolean = false;
   private pendingBulletTimer: number = -1;
   private bulletLines: number[] = [];
-  private bulletPixelMap: image.PixelMap | undefined = undefined;
-  private bulletPixelMapLightKey: string = '';
+  private bulletPixelMapCache: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();
   private lastSelectionStart: number = -1;
   private lastSelectionEnd: number = -1;
   private colorTargetStart: number = -1;
@@ -305,27 +304,71 @@ struct NoteEditorSheet {
     }, 64);
   }
 
-  private ensureBulletPixelMap(): image.PixelMap | undefined {
+  private getParagraphMaxFontSize(paraStart: number, paraEnd: number): number {
+    if (!this.richEditorReady) {
+      return clampRichFontSize(this.activeFontSize);
+    }
+    let maxSz: number = 0;
+    try {
+      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
+      let cursor: number = 0;
+      for (const item of rawList) {
+        if (!this.isTextSpanResult(item)) {
+          cursor += 1;
+          continue;
+        }
+        const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+        const spanStart: number = cursor;
+        const spanEnd: number = cursor + ts.value.length;
+        cursor = spanEnd;
+        const overlaps: boolean = paraEnd > paraStart
+          ? (spanEnd > paraStart && spanStart < paraEnd)
+          : (spanEnd >= paraStart && spanStart <= paraStart);
+        if (overlaps && ts.textStyle !== undefined && typeof ts.textStyle.fontSize === 'number' && !isNaN(ts.textStyle.fontSize)) {
+          const sz: number = clampRichFontSize(ts.textStyle.fontSize);
+          if (sz > maxSz) {
+            maxSz = sz;
+          }
+        }
+      }
+    } catch (_e) {
+      maxSz = 0;
+    }
+    return maxSz > 0 ? maxSz : clampRichFontSize(this.activeFontSize);
+  }
+
+  private bulletHeightVpForFontSize(fontSizeFp: number): number {
+    const clamped: number = clampRichFontSize(fontSizeFp);
+    return Math.max(14, Math.round(clamped * 1.28));
+  }
+
+  private ensureBulletPixelMap(fontSizeFp: number): image.PixelMap | undefined {
     const isLightText: boolean = this.textLight !== '0';
-    const colorKey: string = isLightText ? 'light' : 'dark';
-    if (this.bulletPixelMap !== undefined && this.bulletPixelMapLightKey === colorKey) {
-      return this.bulletPixelMap;
+    const clampedSz: number = clampRichFontSize(fontSizeFp);
+    const wVp: number = 20;
+    const hVp: number = this.bulletHeightVpForFontSize(clampedSz);
+    const cacheKey: string = (isLightText ? 'L_' : 'D_') + String(hVp) + '_' + String(clampedSz);
+    const cached: image.PixelMap | undefined = this.bulletPixelMapCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
     }
     try {
-      const size: number = 48;
-      const byteLen: number = size * size * 4;
+      // 保持 PixelMap 宽高比与 LeadingMarginPlaceholder 完全一致（2:1），确保任意字号下圆点均为正圆且严格垂直居中
+      const pxW: number = wVp * 2;
+      const pxH: number = hVp * 2;
+      const byteLen: number = pxW * pxH * 4;
       const buf: ArrayBuffer = new ArrayBuffer(byteLen);
       const px: Uint8Array = new Uint8Array(buf);
       const baseR: number = isLightText ? 229 : 58;
       const baseG: number = isLightText ? 229 : 58;
       const baseB: number = isLightText ? 234 : 60;
-      const cx: number = 18.0;
-      const cy: number = 25.0;
-      const radius: number = 7.5;
+      const cx: number = 15.0;
+      const cy: number = pxH / 2.0;
+      const radius: number = Math.max(5.0, Math.min(9.0, 4.8 + clampedSz * 0.08));
       const feather: number = 1.0;
 
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
+      for (let y = 0; y < pxH; y++) {
+        for (let x = 0; x < pxW; x++) {
           const dx: number = (x + 0.5) - cx;
           const dy: number = (y + 0.5) - cy;
           const dist: number = Math.sqrt(dx * dx + dy * dy);
@@ -336,9 +379,8 @@ struct NoteEditorSheet {
             alphaF = (radius + feather - dist) / (2 * feather);
           }
           if (alphaF > 0) {
-            const idx: number = (y * size + x) * 4;
+            const idx: number = (y * pxW + x) * 4;
             const alphaByte: number = Math.max(0, Math.min(255, Math.round(alphaF * 255)));
-            // AlphaType.PREMUL 预乘 RGB，避免抗锯齿边缘发黑
             px[idx] = Math.round(baseR * alphaF);
             px[idx + 1] = Math.round(baseG * alphaF);
             px[idx + 2] = Math.round(baseB * alphaF);
@@ -348,21 +390,21 @@ struct NoteEditorSheet {
       }
 
       const opts: image.InitializationOptions = {
-        size: { width: size, height: size },
+        size: { width: pxW, height: pxH },
         pixelFormat: image.PixelMapFormat.RGBA_8888,
         srcPixelFormat: image.PixelMapFormat.RGBA_8888,
         alphaType: image.AlphaType.PREMUL,
         editable: true
       };
-      this.bulletPixelMap = image.createPixelMapSync(buf, opts);
-      this.bulletPixelMapLightKey = colorKey;
+      const pm: image.PixelMap = image.createPixelMapSync(buf, opts);
+      this.bulletPixelMapCache.set(cacheKey, pm);
       hilog.info(0x0011, 'GNXNotes', 'Created bullet PixelMap %{public}dx%{public}d key=%{public}s',
-        size, size, colorKey);
+        pxW, pxH, cacheKey);
+      return pm;
     } catch (err) {
-      this.bulletPixelMap = undefined;
       hilog.warn(0x0011, 'GNXNotes', 'Failed to create bullet PixelMap: %{public}s', String(err));
+      return undefined;
     }
-    return this.bulletPixelMap;
   }
 
   private readCurrentRawText(): string {
@@ -411,7 +453,7 @@ struct NoteEditorSheet {
     this.bulletLines = normalizeBulletLines(next);
   }
 
-  private applyBulletParagraphMargin(start: number, end: number, enabled: boolean): void {
+  private applyBulletParagraphMargin(start: number, end: number, enabled: boolean, hintFontSize?: number): void {
     if (!this.richEditorReady) {
       return;
     }
@@ -419,7 +461,11 @@ struct NoteEditorSheet {
     const safeEnd: number = Math.max(safeStart, end);
     try {
       if (enabled) {
-        const pm: image.PixelMap | undefined = this.ensureBulletPixelMap();
+        const fontSizeFp: number = hintFontSize !== undefined && hintFontSize > 0
+          ? clampRichFontSize(hintFontSize)
+          : this.getParagraphMaxFontSize(safeStart, safeEnd);
+        const hVp: number = this.bulletHeightVpForFontSize(fontSizeFp);
+        const pm: image.PixelMap | undefined = this.ensureBulletPixelMap(fontSizeFp);
         if (pm !== undefined) {
           this.bodyController.updateParagraphStyle({
             start: safeStart,
@@ -428,11 +474,12 @@ struct NoteEditorSheet {
               textAlign: TextAlign.Start,
               leadingMargin: {
                 pixelMap: pm,
-                size: ['20vp', '20vp'] as [Dimension, Dimension]
+                size: ['20vp', String(hVp) + 'vp'] as [Dimension, Dimension]
               }
             }
           });
-          hilog.info(0x0011, 'GNXNotes', 'Applied bullet margin [%{public}d, %{public}d]', safeStart, safeEnd);
+          hilog.info(0x0011, 'GNXNotes', 'Applied bullet margin [%{public}d, %{public}d] font=%{public}d hVp=%{public}d',
+            safeStart, safeEnd, fontSizeFp, hVp);
         } else {
           hilog.warn(0x0011, 'GNXNotes', 'Bullet PixelMap unavailable, fallback indent [%{public}d, %{public}d]',
             safeStart, safeEnd);
@@ -459,6 +506,24 @@ struct NoteEditorSheet {
     } catch (err) {
       hilog.warn(0x0011, 'GNXNotes', 'updateParagraphStyle failed [%{public}d, %{public}d]: %{public}s',
         safeStart, safeEnd, String(err));
+    }
+  }
+
+  private refreshBulletMarginsForRange(start: number, end: number): void {
+    if (!this.richEditorReady || this.bulletLines.length === 0) {
+      return;
+    }
+    const fullText: string = this.readCurrentRawText();
+    const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+    const safeStart: number = Math.max(0, start);
+    const safeEnd: number = Math.max(safeStart, end);
+    const firstIdx: number = paragraphIndexAtOffset(fullText, safeStart);
+    const lastIdx: number = paragraphIndexAtOffset(fullText, safeEnd);
+    for (let i = firstIdx; i <= lastIdx && i < ranges.length; i++) {
+      if (this.isBulletParagraphIndex(i)) {
+        const p: ParagraphRangeInfo = ranges[i];
+        this.applyBulletParagraphMargin(p.start, p.end, true);
+      }
     }
   }
 
@@ -1008,9 +1073,15 @@ struct NoteEditorSheet {
   private applyFontSize(sizeFp: number): void {
     const clamped: number = clampRichFontSize(sizeFp);
     this.activeFontSize = clamped;
+    const range: RichEditorRange = this.getCurrentSelectionRange();
+    const start: number = range.start !== undefined ? range.start : -1;
+    const end: number = range.end !== undefined ? range.end : -1;
     this.applyStyleToSelection({
       fontSize: clamped
     });
+    if (start >= 0 && end >= start) {
+      this.refreshBulletMarginsForRange(start, end);
+    }
   }
 
   private stepFontSize(delta: number): void {
@@ -1053,9 +1124,23 @@ struct NoteEditorSheet {
           }
         };
         this.bodyController.updateSpanStyle(opts);
+        this.refreshBulletMarginsForRange(this.sizeTargetStart, this.sizeTargetEnd);
         this.markDraftDirty();
       } catch (_e) {
         // ignore invalid range
+      }
+    } else if (this.richEditorReady) {
+      const range: RichEditorRange = this.getCurrentSelectionRange();
+      const start: number = range.start !== undefined ? range.start : -1;
+      if (start >= 0) {
+        const fullText: string = this.readCurrentRawText();
+        const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+        const paraIdx: number = paragraphIndexAtOffset(fullText, start);
+        if (this.isBulletParagraphIndex(paraIdx) && paraIdx < ranges.length) {
+          const p: ParagraphRangeInfo = ranges[paraIdx];
+          const maxSz: number = Math.max(clamped, this.getParagraphMaxFontSize(p.start, p.end));
+          this.applyBulletParagraphMargin(p.start, p.end, true, maxSz);
+        }
       }
     }
     this.applyTypingStyle();
