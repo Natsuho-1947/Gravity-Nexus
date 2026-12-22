@@ -12,78 +12,11 @@ export const MIN_RICH_FONT_SIZE: number = 10;
 export const MAX_RICH_FONT_SIZE: number = 40;
 export const RICH_FONT_SIZE_PRESETS: number[] = [12, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36];
 
-export const TODO_UNCHECKED: string = '☐';
-export const TODO_CHECKED: string = '☑';
-
 export function clampRichFontSize(rawSize: number): number {
   if (isNaN(rawSize) || rawSize <= 0) {
     return DEFAULT_RICH_FONT_SIZE;
   }
   return Math.max(MIN_RICH_FONT_SIZE, Math.min(MAX_RICH_FONT_SIZE, Math.round(rawSize)));
-}
-
-export function isTodoBoxGlyph(ch: string): boolean {
-  return ch === TODO_UNCHECKED || ch === TODO_CHECKED;
-}
-
-/**
- * 将包含 `☐` / `☑` 的富文本 span 拆分为独立单字符待办 span 与普通文本 span，
- * 以便编辑器回填时给每个待办方框单独绑定点击勾选手势。
- */
-export function splitRichSpansForTodoBoxes(rawSpans: RichTextSpanData[]): RichTextSpanData[] {
-  const out: RichTextSpanData[] = [];
-  for (const sp of rawSpans) {
-    const text: string = sp.t;
-    if (text === '') {
-      continue;
-    }
-    let buf: string = '';
-    for (let i = 0; i < text.length; i++) {
-      const ch: string = text.charAt(i);
-      if (isTodoBoxGlyph(ch)) {
-        if (buf !== '') {
-          out.push(cloneSpanWithText(sp, buf));
-          buf = '';
-        }
-        out.push(cloneSpanWithText(sp, ch));
-      } else {
-        buf += ch;
-      }
-    }
-    if (buf !== '') {
-      out.push(cloneSpanWithText(sp, buf));
-    }
-  }
-  return out;
-}
-
-function cloneSpanWithText(base: RichTextSpanData, text: string): RichTextSpanData {
-  const copy: RichTextSpanData = { t: text };
-  if (base.b === true) {
-    copy.b = true;
-  }
-  if (base.i === true) {
-    copy.i = true;
-  }
-  if (base.u === true) {
-    copy.u = true;
-  }
-  if (base.s === true) {
-    copy.s = true;
-  }
-  if (base.sz !== undefined && !isNaN(base.sz) && base.sz > 0) {
-    const clamped: number = clampRichFontSize(base.sz);
-    if (clamped !== DEFAULT_RICH_FONT_SIZE) {
-      copy.sz = clamped;
-    }
-  }
-  if (base.c !== undefined && base.c !== '') {
-    const norm: string = normalizeHexColor(base.c);
-    if (norm !== '') {
-      copy.c = norm;
-    }
-  }
-  return copy;
 }
 
 export const RICH_TEXT_PRESET_COLORS: string[] = [

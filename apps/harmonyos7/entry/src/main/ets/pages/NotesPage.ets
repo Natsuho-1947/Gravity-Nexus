@@ -7,24 +7,13 @@ import {
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
   extractRichTextFromCanvasJson,
-  isTodoBoxGlyph,
   MAX_RICH_FONT_SIZE,
   MIN_RICH_FONT_SIZE,
   normalizeHexColor,
   plainTextFromSpans,
   RICH_FONT_SIZE_PRESETS,
-  RichTextSpanData,
-  splitRichSpansForTodoBoxes,
-  TODO_CHECKED,
-  TODO_UNCHECKED
+  RichTextSpanData
 } from '../model/NoteRichText';
-
-interface TodoBoxMatch {
-  start: number;
-  end: number;
-  checked: boolean;
-  fontSize: number;
-}
 import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -114,7 +103,6 @@ struct NoteEditorSheet {
   private richEditorReady: boolean = false;
   private suppressDirtyTimer: number = -1;
   private suppressDirtyFlag: boolean = false;
-  private todoToggleLock: boolean = false;
   private lastSelectionStart: number = -1;
   private lastSelectionEnd: number = -1;
   private colorTargetStart: number = -1;
@@ -295,196 +283,6 @@ struct NoteEditorSheet {
     }, 64);
   }
 
-  private todoGlyphStyle(checked: boolean, fontSize: number): RichEditorTextStyle {
-    const color: ResourceColor = checked
-      ? ThemeStore.accent(this.themeId)
-      : ThemeStore.textPrimary(this.textLight);
-    return {
-      fontSize: clampRichFontSize(fontSize),
-      fontWeight: checked ? FontWeight.Bold : FontWeight.Normal,
-      fontStyle: FontStyle.Normal,
-      fontColor: color,
-      decoration: {
-        type: TextDecorationType.None,
-        color: color
-      }
-    };
-  }
-
-  private makeTodoGesture(fallbackOrdinal: number): RichEditorGesture {
-    return {
-      onClick: () => {
-        setTimeout(() => {
-          this.toggleTodoBox(fallbackOrdinal);
-        }, 16);
-      }
-    };
-  }
-
-  private collectTodoBoxes(): TodoBoxMatch[] {
-    const out: TodoBoxMatch[] = [];
-    if (!this.richEditorReady) {
-      return out;
-    }
-    try {
-      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
-      let cursor: number = 0;
-      for (const item of rawList) {
-        if (!this.isTextSpanResult(item)) {
-          cursor += 1;
-          continue;
-        }
-        const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
-        const val: string = ts.value;
-        const sz: number = ts.textStyle !== undefined && typeof ts.textStyle.fontSize === 'number'
-          ? clampRichFontSize(ts.textStyle.fontSize)
-          : DEFAULT_RICH_FONT_SIZE;
-        for (let i = 0; i < val.length; i++) {
-          const ch: string = val.charAt(i);
-          if (isTodoBoxGlyph(ch)) {
-            out.push({
-              start: cursor + i,
-              end: cursor + i + 1,
-              checked: ch === TODO_CHECKED,
-              fontSize: sz
-            });
-          }
-        }
-        cursor += val.length;
-      }
-    } catch (_e) {
-      // ignore read failure
-    }
-    return out;
-  }
-
-  private findTodoLineEnd(lineTextStart: number): number {
-    try {
-      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
-      let fullText: string = '';
-      for (const item of rawList) {
-        if (this.isTextSpanResult(item)) {
-          const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
-          fullText += ts.value;
-        } else {
-          fullText += ' ';
-        }
-      }
-      if (lineTextStart >= fullText.length) {
-        return fullText.length;
-      }
-      const nlIdx: number = fullText.indexOf('\n', lineTextStart);
-      return nlIdx >= 0 ? nlIdx : fullText.length;
-    } catch (_e) {
-      return lineTextStart;
-    }
-  }
-
-  private charAtOffset(offset: number): string {
-    try {
-      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
-      let cursor: number = 0;
-      for (const item of rawList) {
-        if (this.isTextSpanResult(item)) {
-          const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
-          if (offset >= cursor && offset < cursor + ts.value.length) {
-            return ts.value.charAt(offset - cursor);
-          }
-          cursor += ts.value.length;
-        } else {
-          cursor += 1;
-        }
-      }
-    } catch (_e) {
-      // ignore
-    }
-    return '';
-  }
-
-  private toggleTodoBox(fallbackOrdinal: number): void {
-    if (!this.richEditorReady || this.todoToggleLock) {
-      return;
-    }
-    this.todoToggleLock = true;
-    try {
-      const boxes: TodoBoxMatch[] = this.collectTodoBoxes();
-      if (boxes.length === 0) {
-        return;
-      }
-      let targetIdx: number = -1;
-      let caret: number = -1;
-      try {
-        caret = this.bodyController.getCaretOffset();
-      } catch (_e) {
-        caret = -1;
-      }
-      if (caret >= 0) {
-        for (let i = 0; i < boxes.length; i++) {
-          if (caret >= boxes[i].start && caret <= boxes[i].end) {
-            targetIdx = i;
-            break;
-          }
-        }
-      }
-      if (targetIdx < 0) {
-        if (fallbackOrdinal >= 0 && fallbackOrdinal < boxes.length) {
-          targetIdx = fallbackOrdinal;
-        } else {
-          return;
-        }
-      }
-      const target: TodoBoxMatch = boxes[targetIdx];
-      const nextChecked: boolean = !target.checked;
-      const nextGlyph: string = nextChecked ? TODO_CHECKED : TODO_UNCHECKED;
-
-      // 计算该行待办正文范围（跳过方框后的单个空格）
-      const afterBoxChar: string = this.charAtOffset(target.end);
-      const lineTextStart: number = afterBoxChar === ' ' ? (target.end + 1) : target.end;
-      const lineEnd: number = this.findTodoLineEnd(lineTextStart);
-
-      // 替换方框字符并保留点击手势
-      this.bodyController.deleteSpans({ start: target.start, end: target.end });
-      this.bodyController.addTextSpan(nextGlyph, {
-        offset: target.start,
-        style: this.todoGlyphStyle(nextChecked, target.fontSize),
-        gesture: this.makeTodoGesture(targetIdx)
-      });
-
-      // 联动待办行正文删除线与灰显/恢复
-      if (lineEnd > lineTextStart) {
-        const textColor: ResourceColor = nextChecked
-          ? ThemeStore.textTertiary(this.textLight)
-          : ThemeStore.textPrimary(this.textLight);
-        const decoType: TextDecorationType = nextChecked
-          ? TextDecorationType.LineThrough
-          : TextDecorationType.None;
-        const lineOpts: RichEditorUpdateTextSpanStyleOptions = {
-          start: lineTextStart,
-          end: lineEnd,
-          textStyle: {
-            fontColor: textColor,
-            decoration: {
-              type: decoType,
-              color: textColor
-            }
-          }
-        };
-        this.bodyController.updateSpanStyle(lineOpts);
-      }
-
-      try {
-        this.bodyController.setCaretOffset(Math.min(lineEnd, lineTextStart));
-      } catch (_e) {
-        // ignore caret reset error
-      }
-      this.markDraftDirty();
-    } catch (_e) {
-      // ignore toggle failure
-    } finally {
-      this.todoToggleLock = false;
-    }
-  }
-
   private populateRichEditorFromDraft(): void {
     if (!this.richEditorReady) {
       return;
@@ -496,28 +294,19 @@ struct NoteEditorSheet {
       // ignore when empty
     }
     const richSpans: RichTextSpanData[] | null = extractRichTextFromCanvasJson(this.draftCanvasJson, this.draftContent);
-    const sourceSpans: RichTextSpanData[] = richSpans !== null && richSpans.length > 0
-      ? splitRichSpansForTodoBoxes(richSpans)
-      : (this.draftContent !== '' ? splitRichSpansForTodoBoxes([{ t: this.draftContent }]) : []);
-
-    let todoOrdinal: number = 0;
-    for (const sp of sourceSpans) {
-      if (sp.t === '') {
-        continue;
-      }
-      try {
-        if (sp.t.length === 1 && isTodoBoxGlyph(sp.t)) {
-          const isChecked: boolean = sp.t === TODO_CHECKED;
-          const sz: number = sp.sz !== undefined && sp.sz > 0 ? clampRichFontSize(sp.sz) : DEFAULT_RICH_FONT_SIZE;
-          const ordinalForClosure: number = todoOrdinal;
-          todoOrdinal += 1;
-          this.bodyController.addTextSpan(sp.t, {
-            style: this.todoGlyphStyle(isChecked, sz),
-            gesture: this.makeTodoGesture(ordinalForClosure)
-          });
-        } else {
-          this.bodyController.addTextSpan(sp.t, { style: this.toRichTextStyle(sp) });
+    if (richSpans !== null && richSpans.length > 0) {
+      for (const sp of richSpans) {
+        if (sp.t !== '') {
+          try {
+            this.bodyController.addTextSpan(sp.t, { style: this.toRichTextStyle(sp) });
+          } catch (_e) {
+            // ignore span insertion failure
+          }
         }
+      }
+    } else if (this.draftContent !== '') {
+      try {
+        this.bodyController.addTextSpan(this.draftContent, { style: this.defaultRichTextStyle() });
       } catch (_e) {
         // ignore span insertion failure
       }
@@ -850,37 +639,6 @@ struct NoteEditorSheet {
     }
   }
 
-  private insertTodoAtCaret(): void {
-    if (!this.richEditorReady) {
-      return;
-    }
-    try {
-      const caret: number = this.bodyController.getCaretOffset();
-      const offset: number = caret >= 0 ? caret : 0;
-      const existingBoxes: TodoBoxMatch[] = this.collectTodoBoxes();
-      let ordinalBefore: number = 0;
-      for (const box of existingBoxes) {
-        if (box.start < offset) {
-          ordinalBefore += 1;
-        }
-      }
-      // 先插可点击待办方框独立 span，再插一个普通空格方便直接键入待办内容
-      this.bodyController.addTextSpan(TODO_UNCHECKED, {
-        offset: offset,
-        style: this.todoGlyphStyle(false, this.activeFontSize),
-        gesture: this.makeTodoGesture(ordinalBefore)
-      });
-      this.bodyController.addTextSpan(' ', {
-        offset: offset + 1,
-        style: this.currentTypingTextStyle()
-      });
-      this.bodyController.setCaretOffset(offset + 2);
-      this.markDraftDirty();
-    } catch (_e) {
-      // ignore todo insertion failure
-    }
-  }
-
   private toggleColorPickerPopover(): void {
     if (this.showColorPicker) {
       this.showColorPicker = false;
@@ -1176,8 +934,6 @@ struct NoteEditorSheet {
       this.toggleStrike();
     } else if (actionKey === 'bullet') {
       this.insertPrefixAtCaret('• ');
-    } else if (actionKey === 'todo') {
-      this.insertTodoAtCaret();
     } else if (actionKey === 'clear') {
       this.clearFormatting();
     }
@@ -1427,7 +1183,7 @@ struct NoteEditorSheet {
           .backgroundColor($r('app.color.gnx_separator'))
           .margin({ left: 2, right: 2 })
 
-        // 列表 / 待办 / 清除格式（纯中文 + 矢量图标，确保三者文字严格处于同一水平线）
+        // 列表 / 清除格式（纯中文 + 矢量圆点，文字严格处于同一水平线）
         Row({ space: 5 }) {
           Circle({ width: 5, height: 5 })
             .fill(ThemeStore.textPrimary(this.textLight))
@@ -1444,27 +1200,6 @@ struct NoteEditorSheet {
         .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.handleFormatAction('bullet');
-        })
-
-        Row({ space: 5 }) {
-          Column()
-            .width(11)
-            .height(11)
-            .borderRadius(3)
-            .border({ width: 1.3, color: ThemeStore.textPrimary(this.textLight) })
-          Text('待办')
-            .fontSize(12)
-            .lineHeight(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-        }
-        .height(28)
-        .padding({ left: 9, right: 9 })
-        .alignItems(VerticalAlign.Center)
-        .borderRadius(8)
-        .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => {
-          this.handleFormatAction('todo');
         })
 
         this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
