@@ -41,9 +41,113 @@ export interface RichTextSpanData {
   c?: string;
 }
 
+export const ZERO_WIDTH_PLACEHOLDER: string = '\u200B';
+
+export interface ParagraphRangeInfo {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
 export interface RichTextPayload {
   v: number;
   spans: RichTextSpanData[];
+  bulletLines?: number[];
+}
+
+export function stripZeroWidth(text: string): string {
+  if (text.indexOf(ZERO_WIDTH_PLACEHOLDER) < 0) {
+    return text;
+  }
+  let out: string = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch: string = text.charAt(i);
+    if (ch !== ZERO_WIDTH_PLACEHOLDER) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function normalizeBulletLines(raw: number[] | undefined): number[] {
+  if (raw === undefined || !(raw instanceof Array)) {
+    return [];
+  }
+  const unique: number[] = [];
+  for (const item of raw) {
+    if (typeof item === 'number' && !isNaN(item) && item >= 0) {
+      const idx: number = Math.floor(item);
+      if (unique.indexOf(idx) < 0) {
+        unique.push(idx);
+      }
+    }
+  }
+  unique.sort((a: number, b: number) => a - b);
+  return unique;
+}
+
+export function splitParagraphRanges(fullText: string): ParagraphRangeInfo[] {
+  const out: ParagraphRangeInfo[] = [];
+  let start: number = 0;
+  let idx: number = 0;
+  for (let i = 0; i < fullText.length; i++) {
+    if (fullText.charAt(i) === '\n') {
+      out.push({
+        index: idx,
+        start: start,
+        end: i,
+        text: fullText.substring(start, i)
+      });
+      start = i + 1;
+      idx += 1;
+    }
+  }
+  out.push({
+    index: idx,
+    start: start,
+    end: fullText.length,
+    text: fullText.substring(start)
+  });
+  return out;
+}
+
+export function paragraphIndexAtOffset(fullText: string, rawOffset: number): number {
+  const clamped: number = Math.max(0, Math.min(fullText.length, rawOffset));
+  let idx: number = 0;
+  for (let i = 0; i < clamped; i++) {
+    if (fullText.charAt(i) === '\n') {
+      idx += 1;
+    }
+  }
+  return idx;
+}
+
+export function shiftBulletLinesOnInsertNewline(lines: number[], paraIndex: number, keepNewLineBulleted: boolean): number[] {
+  const next: number[] = [];
+  for (const idx of lines) {
+    if (idx <= paraIndex) {
+      next.push(idx);
+    } else {
+      next.push(idx + 1);
+    }
+  }
+  if (keepNewLineBulleted && next.indexOf(paraIndex + 1) < 0) {
+    next.push(paraIndex + 1);
+  }
+  return normalizeBulletLines(next);
+}
+
+export function shiftBulletLinesOnMergeParagraphs(lines: number[], removedParaIndex: number): number[] {
+  const next: number[] = [];
+  for (const idx of lines) {
+    if (idx < removedParaIndex) {
+      next.push(idx);
+    } else if (idx > removedParaIndex) {
+      next.push(idx - 1);
+    }
+  }
+  return normalizeBulletLines(next);
 }
 
 export interface CanvasDataContainer {
@@ -280,10 +384,20 @@ export function sameRichStyle(a: RichTextSpanData, b: RichTextSpanData): boolean
 export function compactRichSpans(rawSpans: RichTextSpanData[]): RichTextSpanData[] {
   const out: RichTextSpanData[] = [];
   for (const raw of rawSpans) {
-    if (raw.t === '') {
+    const cleanText: string = stripZeroWidth(raw.t);
+    if (cleanText === '') {
       continue;
     }
-    const norm: RichTextSpanData = normalizeRichSpan(raw);
+    const cleaned: RichTextSpanData = {
+      t: cleanText,
+      b: raw.b,
+      i: raw.i,
+      u: raw.u,
+      s: raw.s,
+      sz: raw.sz,
+      c: raw.c
+    };
+    const norm: RichTextSpanData = normalizeRichSpan(cleaned);
     if (out.length > 0 && sameRichStyle(out[out.length - 1], norm)) {
       out[out.length - 1].t = out[out.length - 1].t + norm.t;
     } else {
@@ -296,12 +410,15 @@ export function compactRichSpans(rawSpans: RichTextSpanData[]): RichTextSpanData
 export function plainTextFromSpans(spans: RichTextSpanData[]): string {
   let out: string = '';
   for (const sp of spans) {
-    out += sp.t;
+    out += stripZeroWidth(sp.t);
   }
   return out;
 }
 
-export function hasAnyRichFormatting(spans: RichTextSpanData[]): boolean {
+export function hasAnyRichFormatting(spans: RichTextSpanData[], bulletLines?: number[]): boolean {
+  if (bulletLines !== undefined && bulletLines.length > 0) {
+    return true;
+  }
   for (const sp of spans) {
     if (sp.b === true || sp.i === true || sp.u === true || sp.s === true) {
       return true;
@@ -339,9 +456,14 @@ function hasExtraCanvasFields(container: CanvasDataContainer): boolean {
     || container.version !== undefined;
 }
 
-export function embedRichTextInCanvasJson(existingCanvasJson: string, rawSpans: RichTextSpanData[]): string {
+export function embedRichTextInCanvasJson(
+  existingCanvasJson: string,
+  rawSpans: RichTextSpanData[],
+  rawBulletLines?: number[]
+): string {
   const container: CanvasDataContainer = parseCanvasContainer(existingCanvasJson);
   const compacted: RichTextSpanData[] = compactRichSpans(rawSpans);
+  const bullets: number[] = normalizeBulletLines(rawBulletLines);
   const next: CanvasDataContainer = {};
   if (container.strokes !== undefined) {
     next.strokes = container.strokes;
@@ -358,11 +480,14 @@ export function embedRichTextInCanvasJson(existingCanvasJson: string, rawSpans: 
   if (container.version !== undefined) {
     next.version = container.version;
   }
-  if (compacted.length > 0 && hasAnyRichFormatting(compacted)) {
+  if (hasAnyRichFormatting(compacted, bullets) && (compacted.length > 0 || bullets.length > 0)) {
     const payload: RichTextPayload = {
       v: 1,
       spans: compacted
     };
+    if (bullets.length > 0) {
+      payload.bulletLines = bullets;
+    }
     next.richText = payload;
   }
   if (next.richText === undefined && !hasExtraCanvasFields(next)) {
@@ -372,11 +497,11 @@ export function embedRichTextInCanvasJson(existingCanvasJson: string, rawSpans: 
 }
 
 /**
- * 从 canvasJson 提取富文本 spans。
- * 若没有富文本样式、解析失败，或者与最新纯文本 `plainContent` 不一致（例如 Mac 端改过 `.md`），
+ * 从 canvasJson 提取完整富文本载荷（spans + 非文本列表段落索引 bulletLines）。
+ * 若无样式、解析失败，或与最新纯文本 `plainContent` 不一致（例如 Mac 端改过 `.md`），
  * 则安全返回 null，由编辑器回退渲染纯文本 `plainContent`。
  */
-export function extractRichTextFromCanvasJson(canvasJson: string, plainContent: string): RichTextSpanData[] | null {
+export function extractRichTextPayloadFromCanvasJson(canvasJson: string, plainContent: string): RichTextPayload | null {
   if (canvasJson.trim() === '') {
     return null;
   }
@@ -392,11 +517,28 @@ export function extractRichTextFromCanvasJson(canvasJson: string, plainContent: 
     }
   }
   const compacted: RichTextSpanData[] = compactRichSpans(validated);
-  if (compacted.length === 0) {
+  const bullets: number[] = normalizeBulletLines(rt.bulletLines);
+  const cleanPlain: string = stripZeroWidth(plainContent);
+  if (plainTextFromSpans(compacted) !== cleanPlain) {
     return null;
   }
-  if (plainTextFromSpans(compacted) !== plainContent) {
+  if (compacted.length === 0 && bullets.length === 0) {
     return null;
   }
-  return compacted;
+  const result: RichTextPayload = {
+    v: 1,
+    spans: compacted
+  };
+  if (bullets.length > 0) {
+    result.bulletLines = bullets;
+  }
+  return result;
+}
+
+export function extractRichTextFromCanvasJson(canvasJson: string, plainContent: string): RichTextSpanData[] | null {
+  const payload: RichTextPayload | null = extractRichTextPayloadFromCanvasJson(canvasJson, plainContent);
+  if (payload === null || payload.spans.length === 0) {
+    return null;
+  }
+  return payload.spans;
 }

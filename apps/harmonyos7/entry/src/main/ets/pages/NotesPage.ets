@@ -1,3 +1,4 @@
+import { image } from '@kit.ImageKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
@@ -6,13 +7,22 @@ import {
   clampRichFontSize,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
-  extractRichTextFromCanvasJson,
+  extractRichTextPayloadFromCanvasJson,
   MAX_RICH_FONT_SIZE,
   MIN_RICH_FONT_SIZE,
+  normalizeBulletLines,
   normalizeHexColor,
+  paragraphIndexAtOffset,
+  ParagraphRangeInfo,
   plainTextFromSpans,
   RICH_FONT_SIZE_PRESETS,
-  RichTextSpanData
+  RichTextPayload,
+  RichTextSpanData,
+  shiftBulletLinesOnInsertNewline,
+  shiftBulletLinesOnMergeParagraphs,
+  splitParagraphRanges,
+  stripZeroWidth,
+  ZERO_WIDTH_PLACEHOLDER
 } from '../model/NoteRichText';
 import {
   DEFAULT_GLASS_BLUR,
@@ -87,6 +97,7 @@ struct NoteEditorSheet {
   @State private activeItalic: boolean = false;
   @State private activeUnderline: boolean = false;
   @State private activeStrike: boolean = false;
+  @State private activeBullet: boolean = false;
   @State private activeFontSize: number = DEFAULT_RICH_FONT_SIZE;
   @State private activeTextColor: string = ''; // '' 表示跟随当前主题默认文字色
   @State private showColorPicker: boolean = false;
@@ -103,6 +114,10 @@ struct NoteEditorSheet {
   private richEditorReady: boolean = false;
   private suppressDirtyTimer: number = -1;
   private suppressDirtyFlag: boolean = false;
+  private pendingBulletTimer: number = -1;
+  private bulletLines: number[] = [];
+  private bulletPixelMap: image.PixelMap | undefined = undefined;
+  private bulletPixelMapLightKey: string = '';
   private lastSelectionStart: number = -1;
   private lastSelectionEnd: number = -1;
   private colorTargetStart: number = -1;
@@ -118,6 +133,10 @@ struct NoteEditorSheet {
     if (this.suppressDirtyTimer >= 0) {
       clearTimeout(this.suppressDirtyTimer);
       this.suppressDirtyTimer = -1;
+    }
+    if (this.pendingBulletTimer >= 0) {
+      clearTimeout(this.pendingBulletTimer);
+      this.pendingBulletTimer = -1;
     }
   }
 
@@ -150,6 +169,7 @@ struct NoteEditorSheet {
     this.sizeTargetEnd = -1;
     this.lastSelectionStart = -1;
     this.lastSelectionEnd = -1;
+    this.bulletLines = [];
     this.resetToolbarFormatState();
     if (this.editorMode === 'markdown' && this.richEditorReady) {
       this.populateRichEditorFromDraft();
@@ -161,6 +181,7 @@ struct NoteEditorSheet {
     this.activeItalic = false;
     this.activeUnderline = false;
     this.activeStrike = false;
+    this.activeBullet = false;
     this.activeFontSize = DEFAULT_RICH_FONT_SIZE;
     this.activeTextColor = '';
   }
@@ -283,6 +304,358 @@ struct NoteEditorSheet {
     }, 64);
   }
 
+  private ensureBulletPixelMap(): image.PixelMap | undefined {
+    const colorHex: string = this.textLight !== '0' ? '#E5E5EA' : '#3A3A3C';
+    if (this.bulletPixelMap !== undefined && this.bulletPixelMapLightKey === colorHex) {
+      return this.bulletPixelMap;
+    }
+    try {
+      const offCanvas: OffscreenCanvas = new OffscreenCanvas(64, 64);
+      const ctx: OffscreenCanvasRenderingContext2D = offCanvas.getContext('2d');
+      ctx.clearRect(0, 0, 64, 64);
+      ctx.fillStyle = colorHex;
+      ctx.beginPath();
+      ctx.arc(26, 32, 8.5, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+      this.bulletPixelMap = offCanvas.getPixelMap(0, 0, 64, 64);
+      this.bulletPixelMapLightKey = colorHex;
+    } catch (_e) {
+      this.bulletPixelMap = undefined;
+    }
+    return this.bulletPixelMap;
+  }
+
+  private readCurrentRawText(): string {
+    if (!this.richEditorReady) {
+      return '';
+    }
+    try {
+      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
+      let full: string = '';
+      for (const item of rawList) {
+        if (this.isTextSpanResult(item)) {
+          const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+          full += ts.value;
+        } else {
+          full += ' ';
+        }
+      }
+      return full;
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  private isBulletParagraphIndex(paraIdx: number): boolean {
+    return this.bulletLines.indexOf(paraIdx) >= 0;
+  }
+
+  private addBulletLineIndex(paraIdx: number): void {
+    if (paraIdx < 0) {
+      return;
+    }
+    if (this.bulletLines.indexOf(paraIdx) < 0) {
+      const next: number[] = this.bulletLines.slice();
+      next.push(paraIdx);
+      this.bulletLines = normalizeBulletLines(next);
+    }
+  }
+
+  private removeBulletLineIndex(paraIdx: number): void {
+    const next: number[] = [];
+    for (const idx of this.bulletLines) {
+      if (idx !== paraIdx) {
+        next.push(idx);
+      }
+    }
+    this.bulletLines = normalizeBulletLines(next);
+  }
+
+  private applyBulletParagraphMargin(start: number, end: number, enabled: boolean): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    const safeStart: number = Math.max(0, start);
+    const safeEnd: number = Math.max(safeStart, end);
+    try {
+      if (enabled) {
+        const pm: image.PixelMap | undefined = this.ensureBulletPixelMap();
+        if (pm !== undefined) {
+          this.bodyController.updateParagraphStyle({
+            start: safeStart,
+            end: safeEnd,
+            style: {
+              leadingMargin: {
+                pixelMap: pm,
+                size: [18, 18] as [Dimension, Dimension]
+              }
+            }
+          });
+        } else {
+          this.bodyController.updateParagraphStyle({
+            start: safeStart,
+            end: safeEnd,
+            style: {
+              leadingMargin: 18
+            }
+          });
+        }
+      } else {
+        this.bodyController.updateParagraphStyle({
+          start: safeStart,
+          end: safeEnd,
+          style: {
+            leadingMargin: 0
+          }
+        });
+      }
+    } catch (_e) {
+      // ignore if paragraph range unavailable
+    }
+  }
+
+  private ensureEmptyParagraphPlaceholder(para: ParagraphRangeInfo): ParagraphRangeInfo {
+    if (para.text !== '') {
+      return para;
+    }
+    try {
+      this.bodyController.addTextSpan(ZERO_WIDTH_PLACEHOLDER, {
+        offset: para.start,
+        style: this.currentTypingTextStyle()
+      });
+      this.bodyController.setCaretOffset(para.start + 1);
+      return {
+        index: para.index,
+        start: para.start,
+        end: para.start + 1,
+        text: ZERO_WIDTH_PLACEHOLDER
+      };
+    } catch (_e) {
+      return para;
+    }
+  }
+
+  private removePlaceholderInParagraph(para: ParagraphRangeInfo): void {
+    if (stripZeroWidth(para.text) !== '' || para.text === '') {
+      return;
+    }
+    try {
+      this.bodyController.deleteSpans({ start: para.start, end: para.end });
+    } catch (_e) {
+      // ignore
+    }
+  }
+
+  private reapplyAllBulletStyles(): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    const fullText: string = this.readCurrentRawText();
+    const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+    const valid: number[] = [];
+    for (const idx of this.bulletLines) {
+      if (idx >= 0 && idx < ranges.length) {
+        valid.push(idx);
+      }
+    }
+    this.bulletLines = normalizeBulletLines(valid);
+    for (let i = 0; i < ranges.length; i++) {
+      const p: ParagraphRangeInfo = ranges[i];
+      if (this.isBulletParagraphIndex(i)) {
+        const ensured: ParagraphRangeInfo = p.text === '' ? this.ensureEmptyParagraphPlaceholder(p) : p;
+        this.applyBulletParagraphMargin(ensured.start, ensured.end, true);
+      }
+    }
+  }
+
+  private scheduleBulletStyleSync(focusParaIdx: number, ensurePlaceholder: boolean): void {
+    if (this.pendingBulletTimer >= 0) {
+      clearTimeout(this.pendingBulletTimer);
+    }
+    this.pendingBulletTimer = setTimeout(() => {
+      this.pendingBulletTimer = -1;
+      if (!this.richEditorReady) {
+        return;
+      }
+      const fullText: string = this.readCurrentRawText();
+      const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+      if (focusParaIdx >= 0 && focusParaIdx < ranges.length && this.isBulletParagraphIndex(focusParaIdx)) {
+        let target: ParagraphRangeInfo = ranges[focusParaIdx];
+        if (ensurePlaceholder && target.text === '') {
+          target = this.ensureEmptyParagraphPlaceholder(target);
+        }
+        this.applyBulletParagraphMargin(target.start, target.end, true);
+        if (!this.activeBullet) {
+          this.activeBullet = true;
+        }
+      }
+      // 同步后续受回车/合并影响的列表段落样式
+      const refreshed: ParagraphRangeInfo[] = splitParagraphRanges(this.readCurrentRawText());
+      for (const idx of this.bulletLines) {
+        if (idx >= 0 && idx < refreshed.length && idx !== focusParaIdx) {
+          const p: ParagraphRangeInfo = refreshed[idx];
+          this.applyBulletParagraphMargin(p.start, p.end, true);
+        }
+      }
+    }, 16);
+  }
+
+  private toggleBulletList(): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    const range: RichEditorRange = this.getCurrentSelectionRange();
+    const fullText: string = this.readCurrentRawText();
+    const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+    if (ranges.length === 0) {
+      return;
+    }
+    const selStart: number = range.start !== undefined && range.start >= 0 ? range.start : 0;
+    const selEnd: number = range.end !== undefined && range.end >= selStart ? range.end : selStart;
+    const firstIdx: number = paragraphIndexAtOffset(fullText, selStart);
+    const lastIdx: number = paragraphIndexAtOffset(fullText, selEnd);
+
+    let allBulleted: boolean = true;
+    for (let i = firstIdx; i <= lastIdx; i++) {
+      if (!this.isBulletParagraphIndex(i)) {
+        allBulleted = false;
+        break;
+      }
+    }
+
+    if (allBulleted) {
+      // 从后往前清理，避免删除占位符影响前面段落的偏移量
+      for (let i = lastIdx; i >= firstIdx; i--) {
+        this.removeBulletLineIndex(i);
+        const curText: string = this.readCurrentRawText();
+        const curRanges: ParagraphRangeInfo[] = splitParagraphRanges(curText);
+        if (i < curRanges.length) {
+          const p: ParagraphRangeInfo = curRanges[i];
+          this.applyBulletParagraphMargin(p.start, p.end, false);
+          this.removePlaceholderInParagraph(p);
+        }
+      }
+      this.activeBullet = false;
+    } else {
+      // 从后往前处理，防止插入零宽占位符影响前面的偏移量
+      for (let i = lastIdx; i >= firstIdx; i--) {
+        this.addBulletLineIndex(i);
+        const curText: string = this.readCurrentRawText();
+        const curRanges: ParagraphRangeInfo[] = splitParagraphRanges(curText);
+        if (i < curRanges.length) {
+          const p: ParagraphRangeInfo = this.ensureEmptyParagraphPlaceholder(curRanges[i]);
+          this.applyBulletParagraphMargin(p.start, p.end, true);
+        }
+      }
+      this.activeBullet = true;
+    }
+    this.markDraftDirty();
+  }
+
+  private handleAboutToIMEInput(value: RichEditorInsertValue): boolean {
+    if (!this.richEditorReady) {
+      return true;
+    }
+    const ins: string = value.insertValue;
+    if (ins === '') {
+      return true;
+    }
+    if (ins === '\n') {
+      const fullText: string = this.readCurrentRawText();
+      const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+      const paraIdx: number = paragraphIndexAtOffset(fullText, value.insertOffset);
+      if (this.isBulletParagraphIndex(paraIdx) && paraIdx < ranges.length) {
+        const curPara: ParagraphRangeInfo = ranges[paraIdx];
+        if (stripZeroWidth(curPara.text).trim() === '') {
+          // 空列表行按回车：拦截换行并自动退出列表
+          this.removeBulletLineIndex(paraIdx);
+          this.applyBulletParagraphMargin(curPara.start, curPara.end, false);
+          this.removePlaceholderInParagraph(curPara);
+          this.activeBullet = false;
+          this.markDraftDirty();
+          return false;
+        }
+        // 非空列表行按回车：放行换行，并在下一帧自动给新段落补上非文本列表圆点
+        this.bulletLines = shiftBulletLinesOnInsertNewline(this.bulletLines, paraIdx, true);
+        this.scheduleBulletStyleSync(paraIdx + 1, true);
+        return true;
+      }
+      // 普通段落回车：仅平移后面的列表段落索引
+      this.bulletLines = shiftBulletLinesOnInsertNewline(this.bulletLines, paraIdx, false);
+      if (this.bulletLines.length > 0) {
+        this.scheduleBulletStyleSync(-1, false);
+      }
+      return true;
+    }
+
+    // 处理粘贴包含换行的文本：按新增行数平移后续列表段落索引
+    if (ins.indexOf('\n') >= 0) {
+      const fullText: string = this.readCurrentRawText();
+      const paraIdx: number = paragraphIndexAtOffset(fullText, value.insertOffset);
+      let nlCount: number = 0;
+      for (let i = 0; i < ins.length; i++) {
+        if (ins.charAt(i) === '\n') {
+          nlCount += 1;
+        }
+      }
+      for (let k = 0; k < nlCount; k++) {
+        this.bulletLines = shiftBulletLinesOnInsertNewline(this.bulletLines, paraIdx + k, false);
+      }
+    }
+    return true;
+  }
+
+  private handleAboutToDelete(value: RichEditorDeleteValue): boolean {
+    if (!this.richEditorReady) {
+      return true;
+    }
+    if (value.length <= 0) {
+      return true;
+    }
+    const fullText: string = this.readCurrentRawText();
+    const ranges: ParagraphRangeInfo[] = splitParagraphRanges(fullText);
+    if (value.length === 1) {
+      const paraIdx: number = paragraphIndexAtOffset(fullText, value.offset);
+      if (this.isBulletParagraphIndex(paraIdx) && paraIdx < ranges.length) {
+        const curPara: ParagraphRangeInfo = ranges[paraIdx];
+        // 在空列表行退格删除占位零宽空格时：改为退出列表而非直接删回上一行
+        if (stripZeroWidth(curPara.text) === '' && value.offset === curPara.start) {
+          this.removeBulletLineIndex(paraIdx);
+          this.applyBulletParagraphMargin(curPara.start, curPara.end, false);
+          this.removePlaceholderInParagraph(curPara);
+          this.activeBullet = false;
+          this.markDraftDirty();
+          return false;
+        }
+      }
+      // 跨段落删除换行符 '\n'：合并段落并更新后续列表索引
+      if (value.offset >= 0 && value.offset < fullText.length && fullText.charAt(value.offset) === '\n') {
+        const removedIdx: number = paragraphIndexAtOffset(fullText, value.offset) + 1;
+        this.bulletLines = shiftBulletLinesOnMergeParagraphs(this.bulletLines, removedIdx);
+        if (this.bulletLines.length > 0) {
+          this.scheduleBulletStyleSync(removedIdx - 1, false);
+        }
+      }
+    } else if (value.offset >= 0) {
+      // 批量删选区若包含换行，重新按剩余行数裁剪索引
+      const deletedSeg: string = fullText.substring(value.offset, Math.min(fullText.length, value.offset + value.length));
+      if (deletedSeg.indexOf('\n') >= 0) {
+        const firstPara: number = paragraphIndexAtOffset(fullText, value.offset);
+        let nlCount: number = 0;
+        for (let i = 0; i < deletedSeg.length; i++) {
+          if (deletedSeg.charAt(i) === '\n') {
+            nlCount += 1;
+          }
+        }
+        for (let k = 0; k < nlCount; k++) {
+          this.bulletLines = shiftBulletLinesOnMergeParagraphs(this.bulletLines, firstPara + 1);
+        }
+      }
+    }
+    return true;
+  }
+
   private populateRichEditorFromDraft(): void {
     if (!this.richEditorReady) {
       return;
@@ -293,9 +666,12 @@ struct NoteEditorSheet {
     } catch (_e) {
       // ignore when empty
     }
-    const richSpans: RichTextSpanData[] | null = extractRichTextFromCanvasJson(this.draftCanvasJson, this.draftContent);
-    if (richSpans !== null && richSpans.length > 0) {
-      for (const sp of richSpans) {
+    const payload: RichTextPayload | null = extractRichTextPayloadFromCanvasJson(this.draftCanvasJson, this.draftContent);
+    this.bulletLines = payload !== null && payload.bulletLines !== undefined
+      ? normalizeBulletLines(payload.bulletLines)
+      : [];
+    if (payload !== null && payload.spans.length > 0) {
+      for (const sp of payload.spans) {
         if (sp.t !== '') {
           try {
             this.bodyController.addTextSpan(sp.t, { style: this.toRichTextStyle(sp) });
@@ -310,6 +686,9 @@ struct NoteEditorSheet {
       } catch (_e) {
         // ignore span insertion failure
       }
+    }
+    if (this.bulletLines.length > 0) {
+      this.reapplyAllBulletStyles();
     }
     this.resetToolbarFormatState();
     this.applyTypingStyle();
@@ -395,8 +774,17 @@ struct NoteEditorSheet {
         }
         collected.push(spanData);
       }
-      this.draftContent = plainTextFromSpans(collected);
-      this.draftCanvasJson = embedRichTextInCanvasJson(this.draftCanvasJson, collected);
+      const rawText: string = plainTextFromSpans(collected);
+      const paraCount: number = splitParagraphRanges(rawText).length;
+      const validBullets: number[] = [];
+      for (const idx of this.bulletLines) {
+        if (idx >= 0 && idx < paraCount) {
+          validBullets.push(idx);
+        }
+      }
+      this.bulletLines = normalizeBulletLines(validBullets);
+      this.draftContent = rawText;
+      this.draftCanvasJson = embedRichTextInCanvasJson(this.draftCanvasJson, collected, this.bulletLines);
     } catch (_e) {
       // keep existing draftContent/draftCanvasJson if spans cannot be read
     }
@@ -410,6 +798,16 @@ struct NoteEditorSheet {
     const end: number = range.end !== undefined ? range.end : -1;
     this.lastSelectionStart = start;
     this.lastSelectionEnd = end;
+
+    // 同步当前段落是否处于非文本列表态
+    if (start >= 0) {
+      const fullText: string = this.readCurrentRawText();
+      const paraIdx: number = paragraphIndexAtOffset(fullText, start);
+      const nextBullet: boolean = this.isBulletParagraphIndex(paraIdx);
+      if (this.activeBullet !== nextBullet) {
+        this.activeBullet = nextBullet;
+      }
+    }
 
     let sampleSpan: RichEditorTextSpanResult | null = null;
     try {
@@ -617,26 +1015,27 @@ struct NoteEditorSheet {
   }
 
   private clearFormatting(): void {
+    if (this.richEditorReady) {
+      const range: RichEditorRange = this.getCurrentSelectionRange();
+      const fullText: string = this.readCurrentRawText();
+      const selStart: number = range.start !== undefined && range.start >= 0 ? range.start : 0;
+      const selEnd: number = range.end !== undefined && range.end >= selStart ? range.end : selStart;
+      const firstIdx: number = paragraphIndexAtOffset(fullText, selStart);
+      const lastIdx: number = paragraphIndexAtOffset(fullText, selEnd);
+      for (let i = lastIdx; i >= firstIdx; i--) {
+        if (this.isBulletParagraphIndex(i)) {
+          this.removeBulletLineIndex(i);
+          const curRanges: ParagraphRangeInfo[] = splitParagraphRanges(this.readCurrentRawText());
+          if (i < curRanges.length) {
+            const p: ParagraphRangeInfo = curRanges[i];
+            this.applyBulletParagraphMargin(p.start, p.end, false);
+            this.removePlaceholderInParagraph(p);
+          }
+        }
+      }
+    }
     this.resetToolbarFormatState();
     this.applyStyleToSelection(this.defaultRichTextStyle());
-  }
-
-  private insertPrefixAtCaret(prefix: string): void {
-    if (!this.richEditorReady) {
-      return;
-    }
-    try {
-      const caret: number = this.bodyController.getCaretOffset();
-      const offset: number = caret >= 0 ? caret : 0;
-      this.bodyController.addTextSpan(prefix, {
-        offset: offset,
-        style: this.currentTypingTextStyle()
-      });
-      this.bodyController.setCaretOffset(offset + prefix.length);
-      this.markDraftDirty();
-    } catch (_e) {
-      // ignore caret insertion failure
-    }
   }
 
   private toggleColorPickerPopover(): void {
@@ -933,7 +1332,7 @@ struct NoteEditorSheet {
     } else if (actionKey === 'strike') {
       this.toggleStrike();
     } else if (actionKey === 'bullet') {
-      this.insertPrefixAtCaret('• ');
+      this.toggleBulletList();
     } else if (actionKey === 'clear') {
       this.clearFormatting();
     }
@@ -1183,21 +1582,27 @@ struct NoteEditorSheet {
           .backgroundColor($r('app.color.gnx_separator'))
           .margin({ left: 2, right: 2 })
 
-        // 列表 / 清除格式（纯中文 + 矢量圆点，文字严格处于同一水平线）
+        // 列表 / 清除格式（纯中文 + 矢量圆点，文字严格处于同一水平线；列表支持高亮态开关）
         Row({ space: 5 }) {
           Circle({ width: 5, height: 5 })
-            .fill(ThemeStore.textPrimary(this.textLight))
+            .fill(this.activeBullet
+              ? ThemeStore.onAccent(this.themeId)
+              : ThemeStore.textPrimary(this.textLight))
           Text('列表')
             .fontSize(12)
             .lineHeight(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .fontColor(this.activeBullet
+              ? ThemeStore.onAccent(this.themeId)
+              : ThemeStore.textPrimary(this.textLight))
         }
         .height(28)
         .padding({ left: 9, right: 9 })
         .alignItems(VerticalAlign.Center)
         .borderRadius(8)
-        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .backgroundColor(this.activeBullet
+          ? ThemeStore.accent(this.themeId)
+          : ThemeStore.navBg(this.themeId))
         .onClick(() => {
           this.handleFormatAction('bullet');
         })
@@ -1469,6 +1874,12 @@ struct NoteEditorSheet {
                 })
                 .onSelectionChange((range: RichEditorRange) => {
                   this.syncToolbarFromSelection(range);
+                })
+                .aboutToIMEInput((value: RichEditorInsertValue): boolean => {
+                  return this.handleAboutToIMEInput(value);
+                })
+                .aboutToDelete((value: RichEditorDeleteValue): boolean => {
+                  return this.handleAboutToDelete(value);
                 })
                 .onDidChange((_before: TextRange, _after: TextRange) => {
                   if (!this.suppressDirtyFlag) {

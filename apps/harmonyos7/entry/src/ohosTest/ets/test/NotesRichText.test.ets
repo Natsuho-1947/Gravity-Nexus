@@ -7,13 +7,20 @@ import {
   compactRichSpans,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
-  extractRichTextFromCanvasJson,
+  extractRichTextPayloadFromCanvasJson,
   hexToHsv,
   HsvColor,
   hsvToHex,
   normalizeHexColor,
+  paragraphIndexAtOffset,
   plainTextFromSpans,
-  RichTextSpanData
+  RichTextPayload,
+  RichTextSpanData,
+  shiftBulletLinesOnInsertNewline,
+  shiftBulletLinesOnMergeParagraphs,
+  splitParagraphRanges,
+  stripZeroWidth,
+  ZERO_WIDTH_PLACEHOLDER
 } from '../../../main/ets/model/NoteRichText';
 import { LocalNoteItem, NoteSyncEngine } from '../../../main/ets/model/NoteStore';
 import { ThemeStore } from '../../../main/ets/model/ThemeStore';
@@ -69,26 +76,38 @@ export default function notesRichTextTest() {
         { t: '重要', b: true, c: '#E03E3E' },
         { t: '事项', s: true }
       ];
-      const embedded: string = embedRichTextInCanvasJson(existingCanvas, spans);
+      const embedded: string = embedRichTextInCanvasJson(existingCanvas, spans, [0, 2, 2]);
       expect(embedded.indexOf('"strokes"')).assertLarger(-1);
       expect(embedded.indexOf('"richText"')).assertLarger(-1);
+      expect(embedded.indexOf('"bulletLines":[0,2]')).assertLarger(-1);
 
-      const extracted: RichTextSpanData[] | null = extractRichTextFromCanvasJson(embedded, '重要事项');
+      const extracted: RichTextPayload | null = extractRichTextPayloadFromCanvasJson(embedded, '重要事项');
       expect(extracted !== null).assertTrue();
       if (extracted !== null) {
-        expect(extracted.length).assertEqual(2);
-        expect(extracted[0].b).assertTrue();
-        expect(extracted[0].c).assertEqual('#E03E3E');
-        expect(extracted[1].s).assertTrue();
+        expect(extracted.spans.length).assertEqual(2);
+        expect(extracted.spans[0].b).assertTrue();
+        expect(extracted.spans[0].c).assertEqual('#E03E3E');
+        expect(extracted.spans[1].s).assertTrue();
+        expect(extracted.bulletLines !== undefined && extracted.bulletLines.length === 2).assertTrue();
       }
 
       // 纯文本被其他端改写后，应安全返回 null 回退纯文本
-      const mismatched: RichTextSpanData[] | null = extractRichTextFromCanvasJson(embedded, 'Mac改过的新正文');
+      const mismatched: RichTextPayload | null = extractRichTextPayloadFromCanvasJson(embedded, 'Mac改过的新正文');
       expect(mismatched).assertNull();
 
       // 无样式的纯文本不产生冗余 richText JSON
       const plainOnly: string = embedRichTextInCanvasJson('', [{ t: '普通文字' }]);
       expect(plainOnly).assertEqual('');
+
+      // 仅含非文本列表的纯文本也应保存 bulletLines 且剥离零宽占位符
+      const bulletOnly: string = embedRichTextInCanvasJson('', [{ t: ZERO_WIDTH_PLACEHOLDER + '第一项\n第二项' }], [0, 1]);
+      const bulletPayload: RichTextPayload | null = extractRichTextPayloadFromCanvasJson(bulletOnly, '第一项\n第二项');
+      expect(bulletPayload !== null).assertTrue();
+      expect(stripZeroWidth(ZERO_WIDTH_PLACEHOLDER + '测试')).assertEqual('测试');
+      expect(splitParagraphRanges('第一行\n第二行').length).assertEqual(2);
+      expect(paragraphIndexAtOffset('第一行\n第二行', 4)).assertEqual(1);
+      expect(shiftBulletLinesOnInsertNewline([0, 2], 0, true).join(',')).assertEqual('0,1,3');
+      expect(shiftBulletLinesOnMergeParagraphs([0, 1, 3], 1).join(',')).assertEqual('0,2');
     });
 
     it('persists optional canvasJson through NoteSyncEngine.saveLocalDraft', 0, () => {
