@@ -842,10 +842,10 @@ export class ThemeStore {
     }
     const darkSurface: boolean = ThemeStore.surfaceIsDarkOf(themeId, wallpaperUri, lumaDark);
     if (darkSurface) {
-      return {
-        angle: 145,
-        colors: [['#0DFFFFFF', 0], ['#00000000', 0.35], ['#1E000000', 1]]
-      };
+      // 深色清透模式移除 145° 低透明度黑白渐变（#0DFFFFFF → #00000000 → #1E000000）：
+      // 在无抖动的 8-bit OLED 表面上仅有 13/30 级 alpha 步进，会形成明显斜向色阶条带；
+      // 液态玻璃质感由 backgroundEffect 与 glassBorder 四边高光承担即可
+      return undefined;
     }
     return {
       angle: 145,
