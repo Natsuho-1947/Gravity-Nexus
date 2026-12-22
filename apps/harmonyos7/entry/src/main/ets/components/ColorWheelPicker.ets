@@ -20,6 +20,7 @@ import {
   normalizeHexColor,
   RICH_TEXT_PRESET_COLORS
 } from '../model/NoteRichText';
+import { MacFloat } from './MacFloat';
 
 const WHEEL_SIZE_VP: number = 176;
 const WHEEL_RADIUS_VP: number = 84;
@@ -244,17 +245,19 @@ export struct ColorWheelPicker {
           .layoutWeight(1)
 
         if (this.allowDefault) {
-          Text('默认')
-            .fontSize(11)
-            .fontColor(this.selectedHex === ''
-              ? ThemeStore.accent(this.themeId)
-              : ThemeStore.textSecondary(this.textLight))
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-            .borderRadius(8)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.pickPreset('');
-            })
+          MacFloat({ radius: 8 }) {
+            Text('默认')
+              .fontSize(11)
+              .fontColor(this.selectedHex === ''
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textSecondary(this.textLight))
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.pickPreset('');
+              })
+          }
         }
       }
       .width('100%')
@@ -311,32 +314,36 @@ export struct ColorWheelPicker {
       // 常用色圆点快捷行
       Row({ space: 6 }) {
         ForEach(this.visiblePresetColors(), (col: string) => {
-          Circle({ width: 18, height: 18 })
-            .fill(col === '' ? ThemeStore.textPrimary(this.textLight) : col)
-            .border(this.selectedHex === col
-              ? { width: 2, color: ThemeStore.accent(this.themeId) }
-              : { width: 1, color: $r('app.color.gnx_glass_border') })
-            .onClick(() => {
-              this.pickPreset(col);
-            })
+          MacFloat({ lift: -1, radius: 9 }) {
+            Circle({ width: 18, height: 18 })
+              .fill(col === '' ? ThemeStore.textPrimary(this.textLight) : col)
+              .border(this.selectedHex === col
+                ? { width: 2, color: ThemeStore.accent(this.themeId) }
+                : { width: 1, color: $r('app.color.gnx_glass_border') })
+              .onClick(() => {
+                this.pickPreset(col);
+              })
+          }
         }, (col: string) => 'rt_preset_' + col)
       }
       .width('100%')
       .justifyContent(FlexAlign.SpaceBetween)
 
       // 底部完成按钮
-      Text('完成')
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeStore.onAccent(this.themeId))
-        .textAlign(TextAlign.Center)
-        .width('100%')
-        .padding({ top: 7, bottom: 7 })
-        .borderRadius(9)
-        .backgroundColor(ThemeStore.accent(this.themeId))
-        .onClick(() => {
-          this.onDone();
-        })
+      MacFloat({ radius: 9 }) {
+        Text('完成')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeStore.onAccent(this.themeId))
+          .textAlign(TextAlign.Center)
+          .width('100%')
+          .padding({ top: 7, bottom: 7 })
+          .borderRadius(9)
+          .backgroundColor(ThemeStore.accent(this.themeId))
+          .onClick(() => {
+            this.onDone();
+          })
+      }
     }
     .width(244)
     .padding(14)

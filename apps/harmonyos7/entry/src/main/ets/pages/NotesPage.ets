@@ -1439,20 +1439,22 @@ struct NoteEditorSheet {
 
   @Builder
   modeChip(label: string, modeKey: string) {
-    Text(label)
-      .fontSize(11)
-      .fontWeight(this.editorMode === modeKey ? FontWeight.Medium : FontWeight.Regular)
-      .fontColor(this.editorMode === modeKey
-        ? ThemeStore.onAccent(this.themeId)
-        : ThemeStore.textSecondary(this.textLight))
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-      .borderRadius(9)
-      .backgroundColor(this.editorMode === modeKey
-        ? ThemeStore.accent(this.themeId)
-        : ThemeStore.navBg(this.themeId))
-      .onClick(() => {
-        this.switchEditorMode(modeKey);
-      })
+    MacFloat({ radius: 9 }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(this.editorMode === modeKey ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.editorMode === modeKey
+          ? ThemeStore.onAccent(this.themeId)
+          : ThemeStore.textSecondary(this.textLight))
+        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+        .borderRadius(9)
+        .backgroundColor(this.editorMode === modeKey
+          ? ThemeStore.accent(this.themeId)
+          : ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.switchEditorMode(modeKey);
+        })
+    }
   }
 
   private handleFormatAction(actionKey: string): void {
@@ -1480,25 +1482,27 @@ struct NoteEditorSheet {
     deco: TextDecorationType,
     actionKey: string
   ) {
-    Row() {
-      Text(label)
-        .fontSize(12)
-        .lineHeight(14)
-        .fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
-        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
-        .decoration({ type: deco, color: active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight) })
-        .fontColor(active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
+    MacFloat({ radius: 8 }) {
+      Row() {
+        Text(label)
+          .fontSize(12)
+          .lineHeight(14)
+          .fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
+          .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+          .decoration({ type: deco, color: active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight) })
+          .fontColor(active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
+      }
+      .height(28)
+      .constraintSize({ minWidth: 28 })
+      .padding({ left: 9, right: 9 })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .borderRadius(8)
+      .backgroundColor(active ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+      .onClick(() => {
+        this.handleFormatAction(actionKey);
+      })
     }
-    .height(28)
-    .constraintSize({ minWidth: 28 })
-    .padding({ left: 9, right: 9 })
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(8)
-    .backgroundColor(active ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
-    .onClick(() => {
-      this.handleFormatAction(actionKey);
-    })
   }
 
   @Builder
@@ -1516,17 +1520,19 @@ struct NoteEditorSheet {
           .fontWeight(FontWeight.Bold)
           .fontColor(ThemeStore.accent(this.themeId))
 
-        Text('默认')
-          .fontSize(11)
-          .fontColor(this.activeFontSize === DEFAULT_RICH_FONT_SIZE
-            ? ThemeStore.accent(this.themeId)
-            : ThemeStore.textSecondary(this.textLight))
-          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .borderRadius(8)
-          .backgroundColor(ThemeStore.navBg(this.themeId))
-          .onClick(() => {
-            this.handlePickedFontSize(DEFAULT_RICH_FONT_SIZE);
-          })
+        MacFloat({ radius: 8 }) {
+          Text('默认')
+            .fontSize(11)
+            .fontColor(this.activeFontSize === DEFAULT_RICH_FONT_SIZE
+              ? ThemeStore.accent(this.themeId)
+              : ThemeStore.textSecondary(this.textLight))
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            .borderRadius(8)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.handlePickedFontSize(DEFAULT_RICH_FONT_SIZE);
+            })
+        }
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -1556,42 +1562,48 @@ struct NoteEditorSheet {
 
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
         ForEach(RICH_FONT_SIZE_PRESETS, (sz: number) => {
-          Text(String(sz))
-            .fontSize(12)
-            .lineHeight(14)
-            .fontWeight(this.activeFontSize === sz ? FontWeight.Bold : FontWeight.Regular)
-            .fontColor(this.activeFontSize === sz
-              ? ThemeStore.onAccent(this.themeId)
-              : ThemeStore.textPrimary(this.textLight))
-            .textAlign(TextAlign.Center)
-            .width(38)
-            .height(28)
-            .borderRadius(8)
-            .backgroundColor(this.activeFontSize === sz
-              ? ThemeStore.accent(this.themeId)
-              : ThemeStore.navBg(this.themeId))
-            .margin({ right: 6, bottom: 6 })
-            .onClick(() => {
-              this.handlePickedFontSize(sz);
-            })
+          Row() {
+            MacFloat({ radius: 8 }) {
+              Text(String(sz))
+                .fontSize(12)
+                .lineHeight(14)
+                .fontWeight(this.activeFontSize === sz ? FontWeight.Bold : FontWeight.Regular)
+                .fontColor(this.activeFontSize === sz
+                  ? ThemeStore.onAccent(this.themeId)
+                  : ThemeStore.textPrimary(this.textLight))
+                .textAlign(TextAlign.Center)
+                .width(38)
+                .height(28)
+                .borderRadius(8)
+                .backgroundColor(this.activeFontSize === sz
+                  ? ThemeStore.accent(this.themeId)
+                  : ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  this.handlePickedFontSize(sz);
+                })
+            }
+          }
+          .margin({ right: 6, bottom: 6 })
         }, (sz: number) => 'fs_' + String(sz))
       }
       .width('100%')
 
-      Text('完成')
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeStore.onAccent(this.themeId))
-        .textAlign(TextAlign.Center)
-        .width('100%')
-        .padding({ top: 7, bottom: 7 })
-        .borderRadius(9)
-        .backgroundColor(ThemeStore.accent(this.themeId))
-        .onClick(() => {
-          this.showFontSizePicker = false;
-          this.sizeTargetStart = -1;
-          this.sizeTargetEnd = -1;
-        })
+      MacFloat({ radius: 9 }) {
+        Text('完成')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeStore.onAccent(this.themeId))
+          .textAlign(TextAlign.Center)
+          .width('100%')
+          .padding({ top: 7, bottom: 7 })
+          .borderRadius(9)
+          .backgroundColor(ThemeStore.accent(this.themeId))
+          .onClick(() => {
+            this.showFontSizePicker = false;
+            this.sizeTargetStart = -1;
+            this.sizeTargetEnd = -1;
+          })
+      }
     }
     .width(244)
     .padding(14)
@@ -1607,57 +1619,66 @@ struct NoteEditorSheet {
       Row({ space: 6 }) {
         // 自由字号步进器（- / 当前字号弹窗 / +，范围 10~40 fp）
         Row({ space: 0 }) {
-          Row() {
-            Text('-')
-              .fontSize(14)
-              .lineHeight(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.activeFontSize <= MIN_RICH_FONT_SIZE
-                ? ThemeStore.textTertiary(this.textLight)
-                : ThemeStore.textPrimary(this.textLight))
+          MacFloat({ radius: 7 }) {
+            Row() {
+              Text('-')
+                .fontSize(14)
+                .lineHeight(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.activeFontSize <= MIN_RICH_FONT_SIZE
+                  ? ThemeStore.textTertiary(this.textLight)
+                  : ThemeStore.textPrimary(this.textLight))
+            }
+            .width(26)
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .borderRadius(7)
+            .onClick(() => {
+              this.stepFontSize(-1);
+            })
           }
-          .width(26)
-          .height(28)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            this.stepFontSize(-1);
-          })
 
-          Row() {
-            Text(String(this.activeFontSize))
-              .fontSize(12)
-              .lineHeight(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.showFontSizePicker
-                ? ThemeStore.accent(this.themeId)
-                : ThemeStore.textPrimary(this.textLight))
+          MacFloat({ radius: 7 }) {
+            Row() {
+              Text(String(this.activeFontSize))
+                .fontSize(12)
+                .lineHeight(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.showFontSizePicker
+                  ? ThemeStore.accent(this.themeId)
+                  : ThemeStore.textPrimary(this.textLight))
+            }
+            .constraintSize({ minWidth: 32 })
+            .height(28)
+            .padding({ left: 4, right: 4 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .borderRadius(7)
+            .onClick(() => {
+              this.toggleFontSizePickerPopover();
+            })
           }
-          .constraintSize({ minWidth: 32 })
-          .height(28)
-          .padding({ left: 4, right: 4 })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            this.toggleFontSizePickerPopover();
-          })
 
-          Row() {
-            Text('+')
-              .fontSize(14)
-              .lineHeight(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.activeFontSize >= MAX_RICH_FONT_SIZE
-                ? ThemeStore.textTertiary(this.textLight)
-                : ThemeStore.textPrimary(this.textLight))
+          MacFloat({ radius: 7 }) {
+            Row() {
+              Text('+')
+                .fontSize(14)
+                .lineHeight(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.activeFontSize >= MAX_RICH_FONT_SIZE
+                  ? ThemeStore.textTertiary(this.textLight)
+                  : ThemeStore.textPrimary(this.textLight))
+            }
+            .width(26)
+            .height(28)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .borderRadius(7)
+            .onClick(() => {
+              this.stepFontSize(1);
+            })
           }
-          .width(26)
-          .height(28)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            this.stepFontSize(1);
-          })
         }
         .height(28)
         .alignItems(VerticalAlign.Center)
@@ -1680,34 +1701,36 @@ struct NoteEditorSheet {
         this.formatChip('S', this.activeStrike, false, false, TextDecorationType.LineThrough, 'strike')
 
         // 字体颜色按钮（点击打开圆形色盘浮层）
-        Column({ space: 1 }) {
-          Text('A')
-            .fontSize(12)
-            .lineHeight(13)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.activeTextColor !== ''
-              ? this.activeTextColor
-              : ThemeStore.textPrimary(this.textLight))
-          Row()
-            .width(14)
-            .height(3)
-            .borderRadius(2)
-            .backgroundColor(this.activeTextColor !== ''
-              ? this.activeTextColor
-              : ThemeStore.accent(this.themeId))
+        MacFloat({ radius: 8 }) {
+          Column({ space: 1 }) {
+            Text('A')
+              .fontSize(12)
+              .lineHeight(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.activeTextColor !== ''
+                ? this.activeTextColor
+                : ThemeStore.textPrimary(this.textLight))
+            Row()
+              .width(14)
+              .height(3)
+              .borderRadius(2)
+              .backgroundColor(this.activeTextColor !== ''
+                ? this.activeTextColor
+                : ThemeStore.accent(this.themeId))
+          }
+          .height(28)
+          .padding({ left: 9, right: 9 })
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .borderRadius(8)
+          .border(this.showColorPicker
+            ? { width: 1.5, color: ThemeStore.accent(this.themeId) }
+            : { width: 0, color: Color.Transparent })
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.toggleColorPickerPopover();
+          })
         }
-        .height(28)
-        .padding({ left: 9, right: 9 })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .borderRadius(8)
-        .border(this.showColorPicker
-          ? { width: 1.5, color: ThemeStore.accent(this.themeId) }
-          : { width: 0, color: Color.Transparent })
-        .backgroundColor(ThemeStore.navBg(this.themeId))
-        .onClick(() => {
-          this.toggleColorPickerPopover();
-        })
 
         Row()
           .width(1)
@@ -1716,29 +1739,31 @@ struct NoteEditorSheet {
           .margin({ left: 2, right: 2 })
 
         // 列表 / 清除格式（纯中文 + 矢量圆点，文字严格处于同一水平线；列表支持高亮态开关）
-        Row({ space: 5 }) {
-          Circle({ width: 5, height: 5 })
-            .fill(this.activeBullet
-              ? ThemeStore.onAccent(this.themeId)
-              : ThemeStore.textPrimary(this.textLight))
-          Text('列表')
-            .fontSize(12)
-            .lineHeight(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.activeBullet
-              ? ThemeStore.onAccent(this.themeId)
-              : ThemeStore.textPrimary(this.textLight))
+        MacFloat({ radius: 8 }) {
+          Row({ space: 5 }) {
+            Circle({ width: 5, height: 5 })
+              .fill(this.activeBullet
+                ? ThemeStore.onAccent(this.themeId)
+                : ThemeStore.textPrimary(this.textLight))
+            Text('列表')
+              .fontSize(12)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.activeBullet
+                ? ThemeStore.onAccent(this.themeId)
+                : ThemeStore.textPrimary(this.textLight))
+          }
+          .height(28)
+          .padding({ left: 9, right: 9 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(this.activeBullet
+            ? ThemeStore.accent(this.themeId)
+            : ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.handleFormatAction('bullet');
+          })
         }
-        .height(28)
-        .padding({ left: 9, right: 9 })
-        .alignItems(VerticalAlign.Center)
-        .borderRadius(8)
-        .backgroundColor(this.activeBullet
-          ? ThemeStore.accent(this.themeId)
-          : ThemeStore.navBg(this.themeId))
-        .onClick(() => {
-          this.handleFormatAction('bullet');
-        })
 
         this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
       }

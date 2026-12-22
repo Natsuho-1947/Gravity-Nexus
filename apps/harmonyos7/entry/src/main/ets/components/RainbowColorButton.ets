@@ -15,6 +15,7 @@ import {
 } from '../model/ThemeStore';
 import { hsvToHex, normalizeHexColor } from '../model/NoteRichText';
 import { ColorWheelPicker } from './ColorWheelPicker';
+import { MacFloat } from './MacFloat';
 
 const RAINBOW_SEGMENTS: number = 90;
 
@@ -115,27 +116,34 @@ export struct RainbowColorButton {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Canvas(this.canvasCtx)
-        .width(this.dotSize)
-        .height(this.dotSize)
-        .onReady(() => {
-          this.canvasReady = true;
-          this.drawRainbowRing();
-        })
+      MacFloat({ lift: -1, radius: Math.round(this.hitSize / 2) }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Canvas(this.canvasCtx)
+            .width(this.dotSize)
+            .height(this.dotSize)
+            .onReady(() => {
+              this.canvasReady = true;
+              this.drawRainbowRing();
+            })
 
-      if (this.isUsingCustomColor()) {
-        Circle({
-          width: Math.max(6, Math.round(this.dotSize * 0.48)),
-          height: Math.max(6, Math.round(this.dotSize * 0.48))
-        })
-          .fill(normalizeHexColor(this.displayedColor()))
+          if (this.isUsingCustomColor()) {
+            Circle({
+              width: Math.max(6, Math.round(this.dotSize * 0.48)),
+              height: Math.max(6, Math.round(this.dotSize * 0.48))
+            })
+              .fill(normalizeHexColor(this.displayedColor()))
 
-        Circle({ width: this.dotSize, height: this.dotSize })
-          .stroke(this.allowDefault
-            ? ThemeStore.accent(this.themeId)
-            : ThemeStore.textPrimary(this.textLight))
-          .strokeWidth(1.6)
-          .fill(Color.Transparent)
+            Circle({ width: this.dotSize, height: this.dotSize })
+              .stroke(this.allowDefault
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textPrimary(this.textLight))
+              .strokeWidth(1.6)
+              .fill(Color.Transparent)
+          }
+        }
+        .width(this.hitSize)
+        .height(this.hitSize)
+        .borderRadius(Math.round(this.hitSize / 2))
       }
     }
     .width(this.hitSize)
