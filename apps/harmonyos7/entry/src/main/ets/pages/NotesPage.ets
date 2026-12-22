@@ -1,6 +1,17 @@
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { ColorWheelPicker } from '../components/ColorWheelPicker';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
+import {
+  DEFAULT_RICH_FONT_SIZE,
+  embedRichTextInCanvasJson,
+  extractRichTextFromCanvasJson,
+  normalizeHexColor,
+  plainTextFromSpans,
+  RICH_FONT_SIZE_SUBTITLE,
+  RICH_FONT_SIZE_TITLE,
+  RichTextSpanData
+} from '../model/NoteRichText';
 import {
   DEFAULT_GLASS_BLUR,
   DEFAULT_GLASS_OPACITY,
@@ -38,6 +49,7 @@ struct NoteEditorSheet {
   @Prop initialMode: string = 'markdown';
   @Prop initialTitle: string = '';
   @Prop initialContent: string = '';
+  @Prop initialCanvasJson: string = '';
   @Prop initialTagsJson: string = '[]';
   @Prop initialColor: string = '';
   @Prop initialPinned: boolean = false;
@@ -57,7 +69,6 @@ struct NoteEditorSheet {
   @State private editingId: string = '';
   @State private editorMode: string = 'markdown';
   @State private titleSeed: string = '';
-  @State private bodySeed: string = '';
   @State private draftTags: string[] = [];
   @State private draftTagInput: string = '';
   @State private draftColor: string = '';
@@ -69,13 +80,40 @@ struct NoteEditorSheet {
   @State private measuredSelfH: number = 0;
   @State private headerHeightVp: number = 0;
 
-  // 输入中实时文本不回绑为 @State，避免每次按键触发组件重绘导致 TextArea 布局重算/坍缩
+  // 富文本工具栏当前激活态（跟随选区回显与输入态同步）
+  @State private activeBold: boolean = false;
+  @State private activeItalic: boolean = false;
+  @State private activeUnderline: boolean = false;
+  @State private activeStrike: boolean = false;
+  @State private activeFontSize: number = DEFAULT_RICH_FONT_SIZE;
+  @State private activeTextColor: string = ''; // '' 表示跟随当前主题默认文字色
+  @State private showColorPicker: boolean = false;
+  @State private colorPickerKey: number = 0;
+
+  // 输入中实时文本不回绑为 @State，避免每次按键触发组件重绘导致布局重算/坍缩
   private draftTitle: string = '';
   private draftContent: string = '';
+  private draftCanvasJson: string = '';
   private lastSessionKey: number = -1;
+
+  private bodyController: RichEditorController = new RichEditorController();
+  private richEditorReady: boolean = false;
+  private suppressDirtyTimer: number = -1;
+  private suppressDirtyFlag: boolean = false;
+  private lastSelectionStart: number = -1;
+  private lastSelectionEnd: number = -1;
+  private colorTargetStart: number = -1;
+  private colorTargetEnd: number = -1;
 
   aboutToAppear(): void {
     this.syncFromInitialProps();
+  }
+
+  aboutToDisappear(): void {
+    if (this.suppressDirtyTimer >= 0) {
+      clearTimeout(this.suppressDirtyTimer);
+      this.suppressDirtyTimer = -1;
+    }
   }
 
   private onInitialPropsSync(): void {
@@ -90,8 +128,8 @@ struct NoteEditorSheet {
     this.editorMode = this.initialMode === '' ? 'markdown' : this.initialMode;
     this.draftTitle = this.initialTitle;
     this.draftContent = this.initialContent;
+    this.draftCanvasJson = this.initialCanvasJson;
     this.titleSeed = this.initialTitle;
-    this.bodySeed = this.initialContent;
     this.draftTags = this.parseInitialTags(this.initialTagsJson);
     this.draftTagInput = '';
     this.draftColor = this.initialColor;
@@ -99,6 +137,24 @@ struct NoteEditorSheet {
     this.draftDirty = false;
     this.confirmDelete = false;
     this.editorHint = '';
+    this.showColorPicker = false;
+    this.colorTargetStart = -1;
+    this.colorTargetEnd = -1;
+    this.lastSelectionStart = -1;
+    this.lastSelectionEnd = -1;
+    this.resetToolbarFormatState();
+    if (this.editorMode === 'markdown' && this.richEditorReady) {
+      this.populateRichEditorFromDraft();
+    }
+  }
+
+  private resetToolbarFormatState(): void {
+    this.activeBold = false;
+    this.activeItalic = false;
+    this.activeUnderline = false;
+    this.activeStrike = false;
+    this.activeFontSize = DEFAULT_RICH_FONT_SIZE;
+    this.activeTextColor = '';
   }
 
   private parseInitialTags(rawJson: string): string[] {
@@ -126,6 +182,458 @@ struct NoteEditorSheet {
         this.editingId = resolvedId;
       }
     }
+  }
+
+  private defaultThemeTextColorHex(): string {
+    return this.textLight !== '0' ? '#FFFFFF' : '#1C1C1E';
+  }
+
+  private resolvedTextColorFor(customHex: string): ResourceColor {
+    const norm: string = normalizeHexColor(customHex);
+    if (norm !== '') {
+      return norm;
+    }
+    return ThemeStore.textPrimary(this.textLight);
+  }
+
+  private resolvedDecorationType(): TextDecorationType {
+    if (this.activeUnderline) {
+      return TextDecorationType.Underline;
+    }
+    if (this.activeStrike) {
+      return TextDecorationType.LineThrough;
+    }
+    return TextDecorationType.None;
+  }
+
+  private currentTypingTextStyle(): RichEditorTextStyle {
+    return {
+      fontSize: this.activeFontSize,
+      fontWeight: this.activeBold ? FontWeight.Bold : FontWeight.Normal,
+      fontStyle: this.activeItalic ? FontStyle.Italic : FontStyle.Normal,
+      fontColor: this.resolvedTextColorFor(this.activeTextColor),
+      decoration: {
+        type: this.resolvedDecorationType(),
+        color: this.resolvedTextColorFor(this.activeTextColor)
+      }
+    };
+  }
+
+  private defaultRichTextStyle(): RichEditorTextStyle {
+    return {
+      fontSize: DEFAULT_RICH_FONT_SIZE,
+      fontWeight: FontWeight.Normal,
+      fontStyle: FontStyle.Normal,
+      fontColor: ThemeStore.textPrimary(this.textLight),
+      decoration: {
+        type: TextDecorationType.None,
+        color: ThemeStore.textPrimary(this.textLight)
+      }
+    };
+  }
+
+  private toRichTextStyle(sp: RichTextSpanData): RichEditorTextStyle {
+    const customColor: string = sp.c !== undefined ? normalizeHexColor(sp.c) : '';
+    const resolvedColor: ResourceColor = this.resolvedTextColorFor(customColor);
+    let decoType: TextDecorationType = TextDecorationType.None;
+    if (sp.u === true) {
+      decoType = TextDecorationType.Underline;
+    } else if (sp.s === true) {
+      decoType = TextDecorationType.LineThrough;
+    }
+    return {
+      fontSize: sp.sz !== undefined && sp.sz > 0 ? sp.sz : DEFAULT_RICH_FONT_SIZE,
+      fontWeight: sp.b === true ? FontWeight.Bold : FontWeight.Normal,
+      fontStyle: sp.i === true ? FontStyle.Italic : FontStyle.Normal,
+      fontColor: resolvedColor,
+      decoration: {
+        type: decoType,
+        color: resolvedColor
+      }
+    };
+  }
+
+  private applyTypingStyle(): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    try {
+      this.bodyController.setTypingStyle(this.currentTypingTextStyle());
+    } catch (_e) {
+      // ignore if controller not yet attached
+    }
+  }
+
+  private armSuppressDirtyWindow(): void {
+    this.suppressDirtyFlag = true;
+    if (this.suppressDirtyTimer >= 0) {
+      clearTimeout(this.suppressDirtyTimer);
+    }
+    this.suppressDirtyTimer = setTimeout(() => {
+      this.suppressDirtyTimer = -1;
+      this.suppressDirtyFlag = false;
+    }, 64);
+  }
+
+  private populateRichEditorFromDraft(): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    this.armSuppressDirtyWindow();
+    try {
+      this.bodyController.deleteSpans();
+    } catch (_e) {
+      // ignore when empty
+    }
+    const richSpans: RichTextSpanData[] | null = extractRichTextFromCanvasJson(this.draftCanvasJson, this.draftContent);
+    if (richSpans !== null && richSpans.length > 0) {
+      for (const sp of richSpans) {
+        if (sp.t !== '') {
+          try {
+            this.bodyController.addTextSpan(sp.t, { style: this.toRichTextStyle(sp) });
+          } catch (_e) {
+            // ignore span insertion failure
+          }
+        }
+      }
+    } else if (this.draftContent !== '') {
+      try {
+        this.bodyController.addTextSpan(this.draftContent, { style: this.defaultRichTextStyle() });
+      } catch (_e) {
+        // ignore span insertion failure
+      }
+    }
+    this.resetToolbarFormatState();
+    this.applyTypingStyle();
+  }
+
+  private isTextSpanResult(item: RichEditorTextSpanResult | RichEditorImageSpanResult): boolean {
+    const candidate: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+    return typeof candidate.value === 'string';
+  }
+
+  private isBoldFontWeight(w: FontWeight | number | string | undefined): boolean {
+    if (w === undefined) {
+      return false;
+    }
+    if (w === FontWeight.Bold || w === FontWeight.Bolder) {
+      return true;
+    }
+    if (typeof w === 'number') {
+      return w >= 600;
+    }
+    if (typeof w === 'string') {
+      const lower: string = w.toLowerCase();
+      return lower === 'bold' || lower === 'bolder' || lower === '700' || lower === '800' || lower === '900';
+    }
+    return false;
+  }
+
+  private extractCustomColorFromResult(rawColor: ResourceColor | undefined): string {
+    if (rawColor === undefined || typeof rawColor !== 'string') {
+      return '';
+    }
+    const norm: string = normalizeHexColor(rawColor);
+    if (norm === '') {
+      return '';
+    }
+    const defaultHex: string = this.defaultThemeTextColorHex();
+    if (norm === defaultHex) {
+      return '';
+    }
+    return norm;
+  }
+
+  private captureEditorSnapshot(): void {
+    if (!this.richEditorReady || this.editorMode !== 'markdown') {
+      return;
+    }
+    try {
+      const rawList: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans();
+      const collected: RichTextSpanData[] = [];
+      for (const item of rawList) {
+        if (!this.isTextSpanResult(item)) {
+          continue;
+        }
+        const ts: RichEditorTextSpanResult = item as RichEditorTextSpanResult;
+        if (ts.value === '') {
+          continue;
+        }
+        const st: RichEditorTextStyleResult | undefined = ts.textStyle;
+        const spanData: RichTextSpanData = {
+          t: ts.value
+        };
+        if (st !== undefined) {
+          if (this.isBoldFontWeight(st.fontWeight)) {
+            spanData.b = true;
+          }
+          if (st.fontStyle === FontStyle.Italic) {
+            spanData.i = true;
+          }
+          if (st.decoration !== undefined) {
+            if (st.decoration.type === TextDecorationType.Underline) {
+              spanData.u = true;
+            } else if (st.decoration.type === TextDecorationType.LineThrough) {
+              spanData.s = true;
+            }
+          }
+          if (typeof st.fontSize === 'number' && !isNaN(st.fontSize) && Math.round(st.fontSize) !== DEFAULT_RICH_FONT_SIZE) {
+            spanData.sz = Math.round(st.fontSize);
+          }
+          const customHex: string = this.extractCustomColorFromResult(st.fontColor);
+          if (customHex !== '') {
+            spanData.c = customHex;
+          }
+        }
+        collected.push(spanData);
+      }
+      this.draftContent = plainTextFromSpans(collected);
+      this.draftCanvasJson = embedRichTextInCanvasJson(this.draftCanvasJson, collected);
+    } catch (_e) {
+      // keep existing draftContent/draftCanvasJson if spans cannot be read
+    }
+  }
+
+  private syncToolbarFromSelection(range: RichEditorRange): void {
+    if (this.showColorPicker || !this.richEditorReady) {
+      return;
+    }
+    const start: number = range.start !== undefined ? range.start : -1;
+    const end: number = range.end !== undefined ? range.end : -1;
+    this.lastSelectionStart = start;
+    this.lastSelectionEnd = end;
+
+    let sampleSpan: RichEditorTextSpanResult | null = null;
+    try {
+      if (start >= 0 && end > start) {
+        const selSpans: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans({
+          start: start,
+          end: end
+        });
+        for (const item of selSpans) {
+          if (this.isTextSpanResult(item)) {
+            sampleSpan = item as RichEditorTextSpanResult;
+            break;
+          }
+        }
+      } else if (start > 0) {
+        const caretSpans: Array<RichEditorTextSpanResult | RichEditorImageSpanResult> = this.bodyController.getSpans({
+          start: start - 1,
+          end: start
+        });
+        for (const item of caretSpans) {
+          if (this.isTextSpanResult(item)) {
+            sampleSpan = item as RichEditorTextSpanResult;
+            break;
+          }
+        }
+      }
+    } catch (_e) {
+      sampleSpan = null;
+    }
+
+    if (sampleSpan === null || sampleSpan.textStyle === undefined) {
+      return;
+    }
+    const st: RichEditorTextStyleResult = sampleSpan.textStyle;
+    const nextBold: boolean = this.isBoldFontWeight(st.fontWeight);
+    const nextItalic: boolean = st.fontStyle === FontStyle.Italic;
+    const nextUnderline: boolean = st.decoration !== undefined && st.decoration.type === TextDecorationType.Underline;
+    const nextStrike: boolean = st.decoration !== undefined && st.decoration.type === TextDecorationType.LineThrough;
+    let nextSize: number = DEFAULT_RICH_FONT_SIZE;
+    if (typeof st.fontSize === 'number' && !isNaN(st.fontSize)) {
+      const rounded: number = Math.round(st.fontSize);
+      if (rounded >= 20) {
+        nextSize = RICH_FONT_SIZE_TITLE;
+      } else if (rounded >= 17) {
+        nextSize = RICH_FONT_SIZE_SUBTITLE;
+      } else {
+        nextSize = DEFAULT_RICH_FONT_SIZE;
+      }
+    }
+    const nextColor: string = this.extractCustomColorFromResult(st.fontColor);
+
+    if (this.activeBold !== nextBold) {
+      this.activeBold = nextBold;
+    }
+    if (this.activeItalic !== nextItalic) {
+      this.activeItalic = nextItalic;
+    }
+    if (this.activeUnderline !== nextUnderline) {
+      this.activeUnderline = nextUnderline;
+    }
+    if (this.activeStrike !== nextStrike) {
+      this.activeStrike = nextStrike;
+    }
+    if (this.activeFontSize !== nextSize) {
+      this.activeFontSize = nextSize;
+    }
+    if (this.activeTextColor !== nextColor) {
+      this.activeTextColor = nextColor;
+    }
+  }
+
+  private getCurrentSelectionRange(): RichEditorRange {
+    if (this.richEditorReady) {
+      try {
+        const sel: RichEditorSelection = this.bodyController.getSelection();
+        if (sel.selection.length >= 2) {
+          return { start: sel.selection[0], end: sel.selection[1] };
+        }
+      } catch (_e) {
+        // fallback to last recorded selection
+      }
+    }
+    return { start: this.lastSelectionStart, end: this.lastSelectionEnd };
+  }
+
+  private applyStyleToSelection(style: RichEditorTextStyle): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    const range: RichEditorRange = this.getCurrentSelectionRange();
+    const start: number = range.start !== undefined ? range.start : -1;
+    const end: number = range.end !== undefined ? range.end : -1;
+    if (start >= 0 && end > start) {
+      const opts: RichEditorUpdateTextSpanStyleOptions = {
+        start: start,
+        end: end,
+        textStyle: style
+      };
+      try {
+        this.bodyController.updateSpanStyle(opts);
+        this.markDraftDirty();
+      } catch (_e) {
+        // ignore invalid range
+      }
+    }
+    this.applyTypingStyle();
+  }
+
+  private markDraftDirty(): void {
+    if (!this.draftDirty) {
+      this.draftDirty = true;
+    }
+    if (this.editorHint !== '') {
+      this.editorHint = '';
+    }
+  }
+
+  private toggleBold(): void {
+    this.activeBold = !this.activeBold;
+    this.applyStyleToSelection({
+      fontWeight: this.activeBold ? FontWeight.Bold : FontWeight.Normal
+    });
+  }
+
+  private toggleItalic(): void {
+    this.activeItalic = !this.activeItalic;
+    this.applyStyleToSelection({
+      fontStyle: this.activeItalic ? FontStyle.Italic : FontStyle.Normal
+    });
+  }
+
+  private toggleUnderline(): void {
+    this.activeUnderline = !this.activeUnderline;
+    if (this.activeUnderline) {
+      this.activeStrike = false;
+    }
+    this.applyStyleToSelection({
+      decoration: {
+        type: this.resolvedDecorationType(),
+        color: this.resolvedTextColorFor(this.activeTextColor)
+      }
+    });
+  }
+
+  private toggleStrike(): void {
+    this.activeStrike = !this.activeStrike;
+    if (this.activeStrike) {
+      this.activeUnderline = false;
+    }
+    this.applyStyleToSelection({
+      decoration: {
+        type: this.resolvedDecorationType(),
+        color: this.resolvedTextColorFor(this.activeTextColor)
+      }
+    });
+  }
+
+  private applyFontSize(sizeFp: number): void {
+    this.activeFontSize = sizeFp;
+    this.applyStyleToSelection({
+      fontSize: sizeFp
+    });
+  }
+
+  private clearFormatting(): void {
+    this.resetToolbarFormatState();
+    this.applyStyleToSelection(this.defaultRichTextStyle());
+  }
+
+  private insertPrefixAtCaret(prefix: string): void {
+    if (!this.richEditorReady) {
+      return;
+    }
+    try {
+      const caret: number = this.bodyController.getCaretOffset();
+      const offset: number = caret >= 0 ? caret : 0;
+      this.bodyController.addTextSpan(prefix, {
+        offset: offset,
+        style: this.currentTypingTextStyle()
+      });
+      this.bodyController.setCaretOffset(offset + prefix.length);
+      this.markDraftDirty();
+    } catch (_e) {
+      // ignore caret insertion failure
+    }
+  }
+
+  private toggleColorPickerPopover(): void {
+    if (this.showColorPicker) {
+      this.showColorPicker = false;
+      this.colorTargetStart = -1;
+      this.colorTargetEnd = -1;
+      return;
+    }
+    const range: RichEditorRange = this.getCurrentSelectionRange();
+    const start: number = range.start !== undefined ? range.start : -1;
+    const end: number = range.end !== undefined ? range.end : -1;
+    if (start >= 0 && end > start) {
+      this.colorTargetStart = start;
+      this.colorTargetEnd = end;
+    } else {
+      this.colorTargetStart = -1;
+      this.colorTargetEnd = -1;
+    }
+    this.colorPickerKey += 1;
+    this.showColorPicker = true;
+  }
+
+  private handlePickedTextColor(hexColor: string): void {
+    const norm: string = normalizeHexColor(hexColor);
+    this.activeTextColor = norm;
+    const resolved: ResourceColor = this.resolvedTextColorFor(norm);
+    if (this.richEditorReady && this.colorTargetStart >= 0 && this.colorTargetEnd > this.colorTargetStart) {
+      try {
+        const opts: RichEditorUpdateTextSpanStyleOptions = {
+          start: this.colorTargetStart,
+          end: this.colorTargetEnd,
+          textStyle: {
+            fontColor: resolved,
+            decoration: {
+              type: this.resolvedDecorationType(),
+              color: resolved
+            }
+          }
+        };
+        this.bodyController.updateSpanStyle(opts);
+        this.markDraftDirty();
+      } catch (_e) {
+        // ignore invalid range
+      }
+    }
+    this.applyTypingStyle();
   }
 
   private activePaneWidth(): number {
@@ -163,7 +671,7 @@ struct NoteEditorSheet {
     if (totalH <= 0) {
       return 0;
     }
-    const topH: number = this.headerHeightVp > 0 ? this.headerHeightVp : 170;
+    const topH: number = this.headerHeightVp > 0 ? this.headerHeightVp : 210;
     return Math.max(120, totalH - topH);
   }
 
@@ -185,6 +693,7 @@ struct NoteEditorSheet {
   private hasMeaningfulDraft(): boolean {
     return this.draftTitle.trim() !== ''
       || this.draftContent.trim() !== ''
+      || this.draftCanvasJson !== ''
       || this.draftTags.length > 0
       || this.draftColor !== ''
       || this.draftPinned;
@@ -201,6 +710,8 @@ struct NoteEditorSheet {
   }
 
   private saveAndCloseEditor(): void {
+    this.showColorPicker = false;
+    this.captureEditorSnapshot();
     const canonicalId: string = NoteSyncEngine.resolveNoteId(this.editingId);
     if (this.draftDirty && (this.hasMeaningfulDraft() || canonicalId !== '')) {
       const saved: LocalNoteItem = NoteSyncEngine.saveLocalDraft(
@@ -210,7 +721,8 @@ struct NoteEditorSheet {
         this.draftTags,
         this.draftColor,
         this.draftPinned,
-        this.editorMode
+        this.editorMode,
+        this.draftCanvasJson
       );
       this.editingId = saved.id;
     }
@@ -220,6 +732,7 @@ struct NoteEditorSheet {
   }
 
   private saveWithoutClosing(): void {
+    this.captureEditorSnapshot();
     const canonicalId: string = NoteSyncEngine.resolveNoteId(this.editingId);
     if (!this.hasMeaningfulDraft() && canonicalId === '') {
       this.editorHint = '请先输入标题或正文';
@@ -237,7 +750,8 @@ struct NoteEditorSheet {
       this.draftTags,
       this.draftColor,
       this.draftPinned,
-      this.editorMode
+      this.editorMode,
+      this.draftCanvasJson
     );
     this.editingId = saved.id;
     this.draftDirty = false;
@@ -283,10 +797,12 @@ struct NoteEditorSheet {
     }
     this.draftDirty = false;
     this.confirmDelete = false;
+    this.showColorPicker = false;
     this.onClose();
   }
 
   private exportCurrentNote(): void {
+    this.captureEditorSnapshot();
     const temp: LocalNoteItem = {
       id: this.editingId,
       title: this.draftTitle,
@@ -298,7 +814,7 @@ struct NoteEditorSheet {
       sourceApp: 'gnx',
       sourceDevice: '',
       externalId: '',
-      canvasJson: '',
+      canvasJson: this.draftCanvasJson,
       rev: 0,
       deleted: false,
       createdAt: '',
@@ -309,7 +825,7 @@ struct NoteEditorSheet {
     };
     NoteSyncEngine.exportNoteToPasteboard(temp)
       .then(() => {
-        this.editorHint = '已复制 Markdown 到剪贴板，可前往系统备忘录或 Agent 粘贴';
+        this.editorHint = '已复制纯文本到剪贴板，可前往系统备忘录或 Agent 粘贴';
       })
       .catch(() => {
         this.editorHint = '复制失败，请稍后重试';
@@ -320,8 +836,12 @@ struct NoteEditorSheet {
     if (this.editorMode === modeKey) {
       return;
     }
+    if (this.editorMode === 'markdown') {
+      this.captureEditorSnapshot();
+      this.richEditorReady = false;
+      this.showColorPicker = false;
+    }
     this.titleSeed = this.draftTitle;
-    this.bodySeed = this.draftContent;
     this.editorMode = modeKey;
     if (this.editingId !== '' || this.hasMeaningfulDraft()) {
       this.draftDirty = true;
@@ -347,311 +867,466 @@ struct NoteEditorSheet {
       })
   }
 
+  private handleFormatAction(actionKey: string): void {
+    if (actionKey === 's15') {
+      this.applyFontSize(DEFAULT_RICH_FONT_SIZE);
+    } else if (actionKey === 's18') {
+      this.applyFontSize(RICH_FONT_SIZE_SUBTITLE);
+    } else if (actionKey === 's22') {
+      this.applyFontSize(RICH_FONT_SIZE_TITLE);
+    } else if (actionKey === 'bold') {
+      this.toggleBold();
+    } else if (actionKey === 'italic') {
+      this.toggleItalic();
+    } else if (actionKey === 'underline') {
+      this.toggleUnderline();
+    } else if (actionKey === 'strike') {
+      this.toggleStrike();
+    } else if (actionKey === 'bullet') {
+      this.insertPrefixAtCaret('• ');
+    } else if (actionKey === 'todo') {
+      this.insertPrefixAtCaret('☐ ');
+    } else if (actionKey === 'clear') {
+      this.clearFormatting();
+    }
+  }
+
+  @Builder
+  formatChip(
+    label: string,
+    active: boolean,
+    bold: boolean,
+    italic: boolean,
+    deco: TextDecorationType,
+    actionKey: string
+  ) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(bold ? FontWeight.Bold : FontWeight.Medium)
+      .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+      .decoration({ type: deco, color: active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight) })
+      .fontColor(active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
+      .height(28)
+      .constraintSize({ minWidth: 28 })
+      .textAlign(TextAlign.Center)
+      .padding({ left: 8, right: 8 })
+      .borderRadius(8)
+      .backgroundColor(active ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+      .onClick(() => {
+        this.handleFormatAction(actionKey);
+      })
+  }
+
+  @Builder
+  richFormatToolbar() {
+    Scroll() {
+      Row({ space: 6 }) {
+        // 字号预设：正文 / 小标 / 大标
+        this.formatChip('正文', this.activeFontSize === DEFAULT_RICH_FONT_SIZE, false, false, TextDecorationType.None, 's15')
+        this.formatChip('小标', this.activeFontSize === RICH_FONT_SIZE_SUBTITLE, true, false, TextDecorationType.None, 's18')
+        this.formatChip('大标', this.activeFontSize === RICH_FONT_SIZE_TITLE, true, false, TextDecorationType.None, 's22')
+
+        Row()
+          .width(1)
+          .height(16)
+          .backgroundColor($r('app.color.gnx_separator'))
+          .margin({ left: 2, right: 2 })
+
+        // 加粗 / 斜体 / 下划线 / 删除线
+        this.formatChip('B', this.activeBold, true, false, TextDecorationType.None, 'bold')
+        this.formatChip('I', this.activeItalic, false, true, TextDecorationType.None, 'italic')
+        this.formatChip('U', this.activeUnderline, false, false, TextDecorationType.Underline, 'underline')
+        this.formatChip('S', this.activeStrike, false, false, TextDecorationType.LineThrough, 'strike')
+
+        // 字体颜色按钮（点击打开圆形色盘浮层）
+        Column({ space: 1 }) {
+          Text('A')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.activeTextColor !== ''
+              ? this.activeTextColor
+              : ThemeStore.textPrimary(this.textLight))
+          Row()
+            .width(14)
+            .height(3)
+            .borderRadius(2)
+            .backgroundColor(this.activeTextColor !== ''
+              ? this.activeTextColor
+              : ThemeStore.accent(this.themeId))
+        }
+        .height(28)
+        .padding({ left: 9, right: 9 })
+        .justifyContent(FlexAlign.Center)
+        .borderRadius(8)
+        .border(this.showColorPicker
+          ? { width: 1.5, color: ThemeStore.accent(this.themeId) }
+          : { width: 0, color: Color.Transparent })
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.toggleColorPickerPopover();
+        })
+
+        Row()
+          .width(1)
+          .height(16)
+          .backgroundColor($r('app.color.gnx_separator'))
+          .margin({ left: 2, right: 2 })
+
+        // 快捷列表 / 待办 / 清除格式
+        this.formatChip('• 列表', false, false, false, TextDecorationType.None, 'bullet')
+        this.formatChip('☐ 待办', false, false, false, TextDecorationType.None, 'todo')
+        this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
+      }
+      .padding({ left: 24, right: 24, top: 2, bottom: 8 })
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .align(Alignment.Start)
+  }
+
   build() {
-    Column({ space: 0 }) {
-      // 顶部固定区（工具栏 + 色标/状态/标题/标签 + 分割线）
+    Stack({ alignContent: Alignment.TopEnd }) {
       Column({ space: 0 }) {
-        Row({ space: 8 }) {
-          MacFloat({ radius: 10 }) {
-            Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(15)
-                .fontColor([ThemeStore.textPrimary(this.textLight)])
-              Text('返回')
-                .fontSize(13)
-                .fontColor(ThemeStore.textPrimary(this.textLight))
+        // 顶部固定区（工具栏 + 色标/状态/标题/标签 + 富文本格式栏 + 分割线）
+        Column({ space: 0 }) {
+          Row({ space: 8 }) {
+            MacFloat({ radius: 10 }) {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(15)
+                  .fontColor([ThemeStore.textPrimary(this.textLight)])
+                Text('返回')
+                  .fontSize(13)
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
+              }
+              .height(34)
+              .padding({ left: 10, right: 12 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.saveAndCloseEditor();
+              })
             }
+
+            Row({ space: 4 }) {
+              this.modeChip('文字备忘', 'markdown')
+              this.modeChip('手写画板', 'sketch')
+              this.modeChip('无限画板', 'board')
+            }
+            .layoutWeight(1)
+
+            Column() {
+              SymbolGlyph(this.draftPinned ? $r('sys.symbol.arrow_up_circle_fill') : $r('sys.symbol.arrow_up_circle'))
+                .fontSize(15)
+                .fontColor([this.draftPinned ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
+            }
+            .width(34)
             .height(34)
-            .padding({ left: 10, right: 12 })
+            .justifyContent(FlexAlign.Center)
             .borderRadius(10)
             .backgroundColor(ThemeStore.navBg(this.themeId))
             .onClick(() => {
-              this.saveAndCloseEditor();
+              this.draftPinned = !this.draftPinned;
+              this.draftDirty = true;
+              this.editorHint = '';
             })
-          }
 
-          Row({ space: 4 }) {
-            this.modeChip('文字 Markdown', 'markdown')
-            this.modeChip('手写画板', 'sketch')
-            this.modeChip('无限画板', 'board')
-          }
-          .layoutWeight(1)
-
-          Column() {
-            SymbolGlyph(this.draftPinned ? $r('sys.symbol.arrow_up_circle_fill') : $r('sys.symbol.arrow_up_circle'))
-              .fontSize(15)
-              .fontColor([this.draftPinned ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight)])
-          }
-          .width(34)
-          .height(34)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(10)
-          .backgroundColor(ThemeStore.navBg(this.themeId))
-          .onClick(() => {
-            this.draftPinned = !this.draftPinned;
-            this.draftDirty = true;
-            this.editorHint = '';
-          })
-
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.doc_plaintext'))
-              .fontSize(14)
-              .fontColor([ThemeStore.accent(this.themeId)])
-            Text('导出')
-              .fontSize(12)
-              .fontColor(ThemeStore.accent(this.themeId))
-          }
-          .height(34)
-          .padding({ left: 10, right: 10 })
-          .borderRadius(10)
-          .backgroundColor(ThemeStore.navBg(this.themeId))
-          .onClick(() => {
-            this.exportCurrentNote();
-          })
-
-          if (this.editingId !== '') {
-            if (this.confirmDelete) {
-              Text('确认删除')
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.doc_plaintext'))
+                .fontSize(14)
+                .fontColor([ThemeStore.accent(this.themeId)])
+              Text('导出')
                 .fontSize(12)
-                .fontColor('#FFFFFF')
-                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .fontColor(ThemeStore.accent(this.themeId))
+            }
+            .height(34)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(10)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.exportCurrentNote();
+            })
+
+            if (this.editingId !== '') {
+              if (this.confirmDelete) {
+                Text('确认删除')
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                  .borderRadius(10)
+                  .backgroundColor($r('app.color.gnx_error'))
+                  .onClick(() => {
+                    this.deleteEditingNote();
+                  })
+              } else {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.trash'))
+                    .fontSize(15)
+                    .fontColor([$r('app.color.gnx_error')])
+                }
+                .width(34)
+                .height(34)
+                .justifyContent(FlexAlign.Center)
                 .borderRadius(10)
-                .backgroundColor($r('app.color.gnx_error'))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
                 .onClick(() => {
-                  this.deleteEditingNote();
+                  this.confirmDelete = true;
                 })
-            } else {
-              Column() {
-                SymbolGlyph($r('sys.symbol.trash'))
-                  .fontSize(15)
-                  .fontColor([$r('app.color.gnx_error')])
               }
-              .width(34)
-              .height(34)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(10)
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .onClick(() => {
-                this.confirmDelete = true;
-              })
+            }
+
+            MacFloat({ radius: 10 }) {
+              Text('保存')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.onAccent(this.themeId))
+                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+                .borderRadius(10)
+                .backgroundColor(ThemeStore.accent(this.themeId))
+                .onClick(() => {
+                  this.saveWithoutClosing();
+                })
             }
           }
-
-          MacFloat({ radius: 10 }) {
-            Text('保存')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeStore.onAccent(this.themeId))
-              .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-              .borderRadius(10)
-              .backgroundColor(ThemeStore.accent(this.themeId))
-              .onClick(() => {
-                this.saveWithoutClosing();
-              })
-          }
-        }
-        .width('100%')
-        .padding({ left: 20, right: 20, top: 18, bottom: 10 })
-
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            Text('色标：')
-              .fontSize(11)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
-            ForEach(NOTE_ACCENT_COLORS, (col: string) => {
-              Circle({ width: 16, height: 16 })
-                .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
-                .border(this.draftColor === col
-                  ? { width: 2, color: ThemeStore.accent(this.themeId) }
-                  : { width: 1, color: $r('app.color.gnx_glass_border') })
-                .onClick(() => {
-                  if (this.draftColor !== col) {
-                    this.draftColor = col;
-                    this.draftDirty = true;
-                    this.editorHint = '';
-                  }
-                })
-            }, (col: string) => 'col_' + col)
-
-            Blank()
-
-            Text(this.statusTextLabel())
-              .fontSize(11)
-              .fontColor(this.editorHint !== ''
-                ? ThemeStore.accent(this.themeId)
-                : ThemeStore.textTertiary(this.textLight))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: '56%' })
-          }
           .width('100%')
+          .padding({ left: 20, right: 20, top: 18, bottom: 10 })
 
-          TextInput({ placeholder: '输入笔记标题...', text: this.titleSeed })
-            .id('notes_editor_title')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .placeholderFont({ size: 20 })
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-            .placeholderColor(ThemeStore.textTertiary(this.textLight))
-            .backgroundColor(Color.Transparent)
-            .padding({ left: 0, right: 0, top: 4, bottom: 4 })
-            .width(this.contentWidthAttr())
-            .onChange((v: string) => {
-              if (v !== this.draftTitle) {
-                this.draftTitle = v;
-                if (!this.draftDirty) {
-                  this.draftDirty = true;
-                }
-                if (this.editorHint !== '') {
-                  this.editorHint = '';
-                }
-              }
-            })
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text('色标：')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+              ForEach(NOTE_ACCENT_COLORS, (col: string) => {
+                Circle({ width: 16, height: 16 })
+                  .fill(col === '' ? ThemeStore.navBg(this.themeId) : col)
+                  .border(this.draftColor === col
+                    ? { width: 2, color: ThemeStore.accent(this.themeId) }
+                    : { width: 1, color: $r('app.color.gnx_glass_border') })
+                  .onClick(() => {
+                    if (this.draftColor !== col) {
+                      this.draftColor = col;
+                      this.draftDirty = true;
+                      this.editorHint = '';
+                    }
+                  })
+              }, (col: string) => 'col_' + col)
 
-          Row({ space: 6 }) {
-            ForEach(this.draftTags, (tag: string) => {
-              Row({ space: 4 }) {
-                Text('#' + tag)
-                  .fontSize(11)
-                  .fontColor(ThemeStore.accent(this.themeId))
-                Text('×')
-                  .fontSize(11)
-                  .fontColor(ThemeStore.textTertiary(this.textLight))
-              }
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(8)
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .onClick(() => {
-                this.removeDraftTag(tag);
-              })
-            }, (tag: string) => tag)
+              Blank()
 
-            TextInput({ placeholder: '+ 标签', text: this.draftTagInput })
-              .fontSize(11)
-              .placeholderFont({ size: 11 })
+              Text(this.statusTextLabel())
+                .fontSize(11)
+                .fontColor(this.editorHint !== ''
+                  ? ThemeStore.accent(this.themeId)
+                  : ThemeStore.textTertiary(this.textLight))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: '56%' })
+            }
+            .width('100%')
+
+            TextInput({ placeholder: '输入笔记标题...', text: this.titleSeed })
+              .id('notes_editor_title')
+              .fontSize(20)
+              .fontWeight(FontWeight.Bold)
+              .placeholderFont({ size: 20 })
               .fontColor(ThemeStore.textPrimary(this.textLight))
               .placeholderColor(ThemeStore.textTertiary(this.textLight))
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .borderRadius(8)
-              .width(88)
-              .height(26)
-              .padding({ left: 8, right: 8 })
+              .backgroundColor(Color.Transparent)
+              .padding({ left: 0, right: 0, top: 4, bottom: 4 })
+              .width(this.contentWidthAttr())
               .onChange((v: string) => {
-                this.draftTagInput = v;
-              })
-              .onSubmit(() => {
-                this.addDraftTag();
+                if (v !== this.draftTitle) {
+                  this.draftTitle = v;
+                  this.markDraftDirty();
+                }
               })
 
-            if (this.draftTagInput.trim() !== '') {
-              Text('添加')
-                .fontSize(11)
-                .fontColor(ThemeStore.accent(this.themeId))
-                .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+            Row({ space: 6 }) {
+              ForEach(this.draftTags, (tag: string) => {
+                Row({ space: 4 }) {
+                  Text('#' + tag)
+                    .fontSize(11)
+                    .fontColor(ThemeStore.accent(this.themeId))
+                  Text('×')
+                    .fontSize(11)
+                    .fontColor(ThemeStore.textTertiary(this.textLight))
+                }
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
                 .onClick(() => {
+                  this.removeDraftTag(tag);
+                })
+              }, (tag: string) => tag)
+
+              TextInput({ placeholder: '+ 标签', text: this.draftTagInput })
+                .fontSize(11)
+                .placeholderFont({ size: 11 })
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+                .placeholderColor(ThemeStore.textTertiary(this.textLight))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .borderRadius(8)
+                .width(88)
+                .height(26)
+                .padding({ left: 8, right: 8 })
+                .onChange((v: string) => {
+                  this.draftTagInput = v;
+                })
+                .onSubmit(() => {
                   this.addDraftTag();
                 })
+
+              if (this.draftTagInput.trim() !== '') {
+                Text('添加')
+                  .fontSize(11)
+                  .fontColor(ThemeStore.accent(this.themeId))
+                  .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                  .onClick(() => {
+                    this.addDraftTag();
+                  })
+              }
             }
+            .width('100%')
           }
           .width('100%')
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 24, right: 24, bottom: 10 })
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 24, right: 24, bottom: 8 })
 
-        Column() {
-          Divider()
-            .color($r('app.color.gnx_separator'))
-            .width('100%')
-        }
-        .width('100%')
-        .padding({ left: 24, right: 24 })
-      }
-      .width(this.outerWidthAttr())
-      .alignItems(HorizontalAlign.Start)
-      .onAreaChange((_oldArea: Area, newArea: Area) => {
-        const h: number = Number(newArea.height);
-        if (!isNaN(h) && h > 0 && Math.abs(h - this.headerHeightVp) >= 1) {
-          this.headerHeightVp = h;
-        }
-      })
+          if (this.editorMode === 'markdown') {
+            this.richFormatToolbar()
+          }
 
-      // 正文编辑区：Scroll + 显式宽高，避开 Column.layoutWeight(1) + TextArea 输入态坍缩
-      if (this.editorMode === 'markdown') {
-        Scroll() {
           Column() {
-            TextArea({ placeholder: '开始记录灵感、会议纪要或使用 M-Pencil 手写输入（支持 Markdown）...', text: this.bodySeed })
-              .id('notes_editor_body')
-              .fontSize(15)
-              .lineHeight(23)
+            Divider()
+              .color($r('app.color.gnx_separator'))
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 24, right: 24 })
+        }
+        .width(this.outerWidthAttr())
+        .alignItems(HorizontalAlign.Start)
+        .onAreaChange((_oldArea: Area, newArea: Area) => {
+          const h: number = Number(newArea.height);
+          if (!isNaN(h) && h > 0 && Math.abs(h - this.headerHeightVp) >= 1) {
+            this.headerHeightVp = h;
+          }
+        })
+
+        // 正文富文本编辑区：Scroll + 显式宽高，避开 Column.layoutWeight(1) 输入态坍缩
+        if (this.editorMode === 'markdown') {
+          Scroll() {
+            Column() {
+              RichEditor({ controller: this.bodyController })
+                .id('notes_editor_body')
+                .placeholder('开始记录灵感、会议纪要或选中文字设置加粗、划线与颜色...', {
+                  fontColor: ThemeStore.textTertiary(this.textLight),
+                  font: {
+                    size: DEFAULT_RICH_FONT_SIZE,
+                    weight: FontWeight.Normal,
+                    style: FontStyle.Normal
+                  }
+                })
+                .width(this.contentWidthAttr())
+                .constraintSize({
+                  minWidth: this.contentWidthAttr(),
+                  minHeight: this.textAreaMinHeightAttr()
+                })
+                .padding({ left: 0, right: 0, top: 0, bottom: 0 })
+                .backgroundColor(Color.Transparent)
+                .onReady(() => {
+                  this.richEditorReady = true;
+                  this.populateRichEditorFromDraft();
+                })
+                .onSelectionChange((range: RichEditorRange) => {
+                  this.syncToolbarFromSelection(range);
+                })
+                .onDidChange((_before: TextRange, _after: TextRange) => {
+                  if (!this.suppressDirtyFlag) {
+                    this.markDraftDirty();
+                  }
+                })
+            }
+            .width(this.outerWidthAttr())
+            .alignItems(HorizontalAlign.Start)
+            .padding({ left: 24, right: 24, top: 14, bottom: 24 })
+          }
+          .width(this.outerWidthAttr())
+          .height(this.bodyAreaHeightAttr())
+          .align(Alignment.TopStart)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+        } else {
+          Column({ space: 12 }) {
+            SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+              .fontSize(36)
+              .fontColor([ThemeStore.accent(this.themeId)])
+            Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
-              .placeholderColor(ThemeStore.textTertiary(this.textLight))
-              .placeholderFont({ size: 15 })
-              .backgroundColor(Color.Transparent)
-              .textAlign(TextAlign.Start)
-              .align(Alignment.TopStart)
-              .padding({ left: 0, right: 0, top: 0, bottom: 0 })
-              .width(this.contentWidthAttr())
-              .constraintSize({
-                minWidth: this.contentWidthAttr(),
-                minHeight: this.textAreaMinHeightAttr()
-              })
-              .onChange((v: string) => {
-                if (v !== this.draftContent) {
-                  this.draftContent = v;
-                  if (!this.draftDirty) {
-                    this.draftDirty = true;
-                  }
-                  if (this.editorHint !== '') {
-                    this.editorHint = '';
-                  }
-                }
+            Text(this.editorMode === 'sketch'
+              ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
+              : '节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
+              .fontSize(12)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .textAlign(TextAlign.Center)
+              .padding({ left: 32, right: 32 })
+            Text('切回「文字备忘」继续编辑')
+              .fontSize(12)
+              .fontColor(ThemeStore.accent(this.themeId))
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .borderRadius(8)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.switchEditorMode('markdown');
               })
           }
           .width(this.outerWidthAttr())
-          .alignItems(HorizontalAlign.Start)
-          .padding({ left: 24, right: 24, top: 14, bottom: 24 })
+          .height(this.bodyAreaHeightAttr())
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
         }
-        .width(this.outerWidthAttr())
-        .height(this.bodyAreaHeightAttr())
-        .align(Alignment.TopStart)
-        .scrollBar(BarState.Auto)
-        .edgeEffect(EdgeEffect.Spring)
-      } else {
-        Column({ space: 12 }) {
-          SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
-            .fontSize(36)
-            .fontColor([ThemeStore.accent(this.themeId)])
-          Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
-            .fontSize(17)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-          Text(this.editorMode === 'sketch'
-            ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
-            : '节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
-            .fontSize(12)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-            .textAlign(TextAlign.Center)
-            .padding({ left: 32, right: 32 })
-          Text('切回「文字 Markdown」继续编辑')
-            .fontSize(12)
-            .fontColor(ThemeStore.accent(this.themeId))
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .borderRadius(8)
-            .backgroundColor(ThemeStore.navBg(this.themeId))
-            .onClick(() => {
-              this.switchEditorMode('markdown');
-            })
+      }
+      .width(this.outerWidthAttr())
+      .height(this.outerHeightAttr())
+      .alignItems(HorizontalAlign.Start)
+
+      // 圆形色盘浮层（打开时点击空白处关闭，拖动时不丢失已锁定选区）
+      if (this.showColorPicker) {
+        Column()
+          .width(this.outerWidthAttr())
+          .height(this.outerHeightAttr())
+          .backgroundColor('rgba(0, 0, 0, 0.04)')
+          .onClick(() => {
+            this.showColorPicker = false;
+            this.colorTargetStart = -1;
+            this.colorTargetEnd = -1;
+          })
+
+        Column() {
+          ColorWheelPicker({
+            initialColor: this.activeTextColor,
+            pickerKey: this.colorPickerKey,
+            onColorChange: (hex: string): void => {
+              this.handlePickedTextColor(hex);
+            },
+            onDone: (): void => {
+              this.showColorPicker = false;
+              this.colorTargetStart = -1;
+              this.colorTargetEnd = -1;
+            }
+          })
         }
-        .width(this.outerWidthAttr())
-        .height(this.bodyAreaHeightAttr())
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
+        .margin({
+          top: Math.max(88, (this.headerHeightVp > 0 ? this.headerHeightVp : 206) + 4),
+          right: 24
+        })
       }
     }
     .width(this.outerWidthAttr())
     .height(this.outerHeightAttr())
-    .alignItems(HorizontalAlign.Start)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
       const w: number = Number(newArea.width);
       const h: number = Number(newArea.height);
@@ -709,6 +1384,7 @@ export struct NotesPage {
   @State private editorInitMode: string = 'markdown';
   @State private editorInitTitle: string = '';
   @State private editorInitContent: string = '';
+  @State private editorInitCanvasJson: string = '';
   @State private editorInitTagsJson: string = '[]';
   @State private editorInitColor: string = '';
   @State private editorInitPinned: boolean = false;
@@ -772,6 +1448,7 @@ export struct NotesPage {
     this.editorInitMode = 'markdown';
     this.editorInitTitle = '';
     this.editorInitContent = '';
+    this.editorInitCanvasJson = '';
     this.editorInitTagsJson = '[]';
     this.editorInitColor = '';
     this.editorInitPinned = false;
@@ -784,6 +1461,7 @@ export struct NotesPage {
     this.editorInitMode = note.kind === '' ? 'markdown' : note.kind;
     this.editorInitTitle = note.title;
     this.editorInitContent = note.content;
+    this.editorInitCanvasJson = note.canvasJson;
     this.editorInitTagsJson = JSON.stringify(note.tags);
     this.editorInitColor = note.color;
     this.editorInitPinned = note.pinned;
@@ -1126,7 +1804,7 @@ export struct NotesPage {
                 Column({ space: 12 }) {
                   ForEach(this.leftColumnNotes, (note: LocalNoteItem) => {
                     this.noteWaterfallCard(note)
-                  }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty))
+                  }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty) + '_' + String(n.content.length) + '_' + String(n.canvasJson.length))
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
@@ -1134,7 +1812,7 @@ export struct NotesPage {
                 Column({ space: 12 }) {
                   ForEach(this.rightColumnNotes, (note: LocalNoteItem) => {
                     this.noteWaterfallCard(note)
-                  }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty))
+                  }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty) + '_' + String(n.content.length) + '_' + String(n.canvasJson.length))
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
@@ -1145,7 +1823,7 @@ export struct NotesPage {
               Column({ space: 12 }) {
                 ForEach(this.visibleNotes, (note: LocalNoteItem) => {
                   this.noteWaterfallCard(note)
-                }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty))
+                }, (n: LocalNoteItem) => n.id + '_' + String(n.rev) + '_' + n.updatedAt + '_' + String(n.pinned) + '_' + n.color + '_' + String(n.localDirty) + '_' + String(n.content.length) + '_' + String(n.canvasJson.length))
               }
               .width('100%')
             }
@@ -1169,6 +1847,7 @@ export struct NotesPage {
           initialMode: this.editorInitMode,
           initialTitle: this.editorInitTitle,
           initialContent: this.editorInitContent,
+          initialCanvasJson: this.editorInitCanvasJson,
           initialTagsJson: this.editorInitTagsJson,
           initialColor: this.editorInitColor,
           initialPinned: this.editorInitPinned,

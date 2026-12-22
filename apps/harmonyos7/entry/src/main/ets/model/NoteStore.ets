@@ -294,7 +294,8 @@ export class NoteSyncEngine {
     tags: string[],
     color: string,
     pinned: boolean,
-    kind: string = 'markdown'
+    kind: string = 'markdown',
+    canvasJson?: string
   ): LocalNoteItem {
     const state: PersistedNotesState = NoteSyncEngine.loadState();
     const resolvedId: string = NoteSyncEngine.resolveIdInState(state, existingId);
@@ -337,7 +338,7 @@ export class NoteSyncEngine {
         sourceApp: 'gnx',
         sourceDevice: deviceLabel(),
         externalId: prev.externalId,
-        canvasJson: prev.canvasJson,
+        canvasJson: canvasJson !== undefined ? canvasJson : prev.canvasJson,
         rev: prev.rev,
         deleted: false,
         createdAt: prev.createdAt,
@@ -364,7 +365,7 @@ export class NoteSyncEngine {
         sourceApp: 'gnx',
         sourceDevice: deviceLabel(),
         externalId: '',
-        canvasJson: '',
+        canvasJson: canvasJson !== undefined ? canvasJson : '',
         rev: 0,
         deleted: false,
         createdAt: nowIso,

@@ -1,0 +1,391 @@
+/**
+ * 笔记富文本样式数据模型、canvasData 编解码与 HSV 圆形色盘色彩换算工具。
+ *
+ * 设计约束：
+ * - 纯文本正文始终保存在 `note.content`（兼容搜索、瀑布流摘要、Mac `.md` 导出与 SHA-256 防回环）；
+ * - 样式片段保存在 `canvasData.richText`（与后续手写画板 `strokes`、无限画板 `nodes` 共存不冲突）；
+ * - 严格兼容 ArkTS（无 any、无 indexed signatures、无 untyped object literals）。
+ */
+
+export const DEFAULT_RICH_FONT_SIZE: number = 15;
+export const RICH_FONT_SIZE_SUBTITLE: number = 18;
+export const RICH_FONT_SIZE_TITLE: number = 22;
+
+export const RICH_TEXT_PRESET_COLORS: string[] = [
+  '',
+  '#E03E3E',
+  '#EA580C',
+  '#D97706',
+  '#16A34A',
+  '#0891B2',
+  '#2563EB',
+  '#7C3AED',
+  '#DB2777'
+];
+
+export interface RichTextSpanData {
+  t: string;
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+  s?: boolean;
+  sz?: number;
+  c?: string;
+}
+
+export interface RichTextPayload {
+  v: number;
+  spans: RichTextSpanData[];
+}
+
+export interface CanvasDataContainer {
+  richText?: RichTextPayload;
+  strokes?: Object[];
+  nodes?: Object[];
+  edges?: Object[];
+  viewport?: Object;
+  version?: number;
+}
+
+export interface HsvColor {
+  h: number; // 0..360
+  s: number; // 0..1
+  v: number; // 0..1
+}
+
+export interface RgbColor {
+  r: number; // 0..255
+  g: number; // 0..255
+  b: number; // 0..255
+}
+
+export function normalizeHexColor(raw: string): string {
+  const s: string = raw.trim();
+  if (s === '') {
+    return '';
+  }
+  const lower: string = s.toLowerCase();
+  if (lower.startsWith('rgba(') || lower.startsWith('rgb(')) {
+    const startIdx: number = s.indexOf('(');
+    const endIdx: number = s.indexOf(')');
+    if (startIdx >= 0 && endIdx > startIdx) {
+      const parts: string[] = s.substring(startIdx + 1, endIdx).split(',');
+      if (parts.length >= 3) {
+        const r: number = clampByte(parseFloat(parts[0]));
+        const g: number = clampByte(parseFloat(parts[1]));
+        const b: number = clampByte(parseFloat(parts[2]));
+        return rgbToHex(r, g, b);
+      }
+    }
+    return '';
+  }
+  if (!s.startsWith('#')) {
+    return '';
+  }
+  const hex: string = s.substring(1).toUpperCase();
+  if (!isHexString(hex)) {
+    return '';
+  }
+  if (hex.length === 3) {
+    return '#' + hex.charAt(0) + hex.charAt(0)
+      + hex.charAt(1) + hex.charAt(1)
+      + hex.charAt(2) + hex.charAt(2);
+  }
+  if (hex.length === 6) {
+    return '#' + hex;
+  }
+  if (hex.length === 8) {
+    // HarmonyOS ResourceColor 常见格式为 #AARRGGBB
+    return '#' + hex.substring(2, 8);
+  }
+  return '';
+}
+
+function isHexString(s: string): boolean {
+  if (s.length === 0) {
+    return false;
+  }
+  for (let i = 0; i < s.length; i++) {
+    const code: number = s.charCodeAt(i);
+    const isNum: boolean = code >= 48 && code <= 57;
+    const isUpper: boolean = code >= 65 && code <= 70;
+    if (!isNum && !isUpper) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function clampByte(n: number): number {
+  if (isNaN(n)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function byteToHex(n: number): string {
+  const clamped: number = clampByte(n);
+  const str: string = clamped.toString(16).toUpperCase();
+  return str.length < 2 ? '0' + str : str;
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  return '#' + byteToHex(r) + byteToHex(g) + byteToHex(b);
+}
+
+export function hexToRgb(hexInput: string): RgbColor {
+  const norm: string = normalizeHexColor(hexInput);
+  if (norm === '') {
+    return { r: 0, g: 0, b: 0 };
+  }
+  const r: number = parseInt(norm.substring(1, 3), 16);
+  const g: number = parseInt(norm.substring(3, 5), 16);
+  const b: number = parseInt(norm.substring(5, 7), 16);
+  return { r: r, g: g, b: b };
+}
+
+export function hsvToRgb(hInput: number, sInput: number, vInput: number): RgbColor {
+  let h: number = hInput % 360;
+  if (h < 0) {
+    h += 360;
+  }
+  const s: number = Math.max(0, Math.min(1, sInput));
+  const v: number = Math.max(0, Math.min(1, vInput));
+  const c: number = v * s;
+  const x: number = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m: number = v - c;
+  let r1: number = 0;
+  let g1: number = 0;
+  let b1: number = 0;
+  if (h < 60) {
+    r1 = c;
+    g1 = x;
+  } else if (h < 120) {
+    r1 = x;
+    g1 = c;
+  } else if (h < 180) {
+    g1 = c;
+    b1 = x;
+  } else if (h < 240) {
+    g1 = x;
+    b1 = c;
+  } else if (h < 300) {
+    r1 = x;
+    b1 = c;
+  } else {
+    r1 = c;
+    b1 = x;
+  }
+  return {
+    r: clampByte((r1 + m) * 255),
+    g: clampByte((g1 + m) * 255),
+    b: clampByte((b1 + m) * 255)
+  };
+}
+
+export function hsvToHex(h: number, s: number, v: number): string {
+  const rgb: RgbColor = hsvToRgb(h, s, v);
+  return rgbToHex(rgb.r, rgb.g, rgb.b);
+}
+
+export function hexToHsv(hexInput: string): HsvColor {
+  const norm: string = normalizeHexColor(hexInput);
+  if (norm === '') {
+    return { h: 210, s: 0.75, v: 0.92 };
+  }
+  const rgb: RgbColor = hexToRgb(norm);
+  const r: number = rgb.r / 255;
+  const g: number = rgb.g / 255;
+  const b: number = rgb.b / 255;
+  const maxC: number = Math.max(r, g, b);
+  const minC: number = Math.min(r, g, b);
+  const delta: number = maxC - minC;
+  let h: number = 0;
+  if (delta > 0.00001) {
+    if (maxC === r) {
+      h = 60 * (((g - b) / delta) % 6);
+    } else if (maxC === g) {
+      h = 60 * (((b - r) / delta) + 2);
+    } else {
+      h = 60 * (((r - g) / delta) + 4);
+    }
+    if (h < 0) {
+      h += 360;
+    }
+  }
+  const s: number = maxC <= 0.00001 ? 0 : (delta / maxC);
+  return { h: h, s: s, v: maxC };
+}
+
+export function normalizeRichSpan(raw: RichTextSpanData): RichTextSpanData {
+  const out: RichTextSpanData = {
+    t: raw.t
+  };
+  if (raw.b === true) {
+    out.b = true;
+  }
+  if (raw.i === true) {
+    out.i = true;
+  }
+  if (raw.u === true) {
+    out.u = true;
+  }
+  if (raw.s === true) {
+    out.s = true;
+  }
+  if (raw.sz !== undefined && !isNaN(raw.sz) && raw.sz > 0 && Math.round(raw.sz) !== DEFAULT_RICH_FONT_SIZE) {
+    out.sz = Math.round(raw.sz);
+  }
+  if (raw.c !== undefined && raw.c !== '') {
+    const col: string = normalizeHexColor(raw.c);
+    if (col !== '') {
+      out.c = col;
+    }
+  }
+  return out;
+}
+
+export function sameRichStyle(a: RichTextSpanData, b: RichTextSpanData): boolean {
+  const aBold: boolean = a.b === true;
+  const bBold: boolean = b.b === true;
+  const aItalic: boolean = a.i === true;
+  const bItalic: boolean = b.i === true;
+  const aUnderline: boolean = a.u === true;
+  const bUnderline: boolean = b.u === true;
+  const aStrike: boolean = a.s === true;
+  const bStrike: boolean = b.s === true;
+  const aSize: number = a.sz !== undefined ? Math.round(a.sz) : DEFAULT_RICH_FONT_SIZE;
+  const bSize: number = b.sz !== undefined ? Math.round(b.sz) : DEFAULT_RICH_FONT_SIZE;
+  const aColor: string = a.c !== undefined ? normalizeHexColor(a.c) : '';
+  const bColor: string = b.c !== undefined ? normalizeHexColor(b.c) : '';
+  return aBold === bBold
+    && aItalic === bItalic
+    && aUnderline === bUnderline
+    && aStrike === bStrike
+    && aSize === bSize
+    && aColor === bColor;
+}
+
+export function compactRichSpans(rawSpans: RichTextSpanData[]): RichTextSpanData[] {
+  const out: RichTextSpanData[] = [];
+  for (const raw of rawSpans) {
+    if (raw.t === '') {
+      continue;
+    }
+    const norm: RichTextSpanData = normalizeRichSpan(raw);
+    if (out.length > 0 && sameRichStyle(out[out.length - 1], norm)) {
+      out[out.length - 1].t = out[out.length - 1].t + norm.t;
+    } else {
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+export function plainTextFromSpans(spans: RichTextSpanData[]): string {
+  let out: string = '';
+  for (const sp of spans) {
+    out += sp.t;
+  }
+  return out;
+}
+
+export function hasAnyRichFormatting(spans: RichTextSpanData[]): boolean {
+  for (const sp of spans) {
+    if (sp.b === true || sp.i === true || sp.u === true || sp.s === true) {
+      return true;
+    }
+    if (sp.sz !== undefined && Math.round(sp.sz) !== DEFAULT_RICH_FONT_SIZE) {
+      return true;
+    }
+    if (sp.c !== undefined && normalizeHexColor(sp.c) !== '') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseCanvasContainer(canvasJson: string): CanvasDataContainer {
+  if (canvasJson.trim() === '') {
+    return {};
+  }
+  try {
+    const parsed: CanvasDataContainer = JSON.parse(canvasJson) as CanvasDataContainer;
+    if (parsed !== undefined && parsed !== null && typeof parsed === 'object') {
+      return parsed;
+    }
+  } catch (_e) {
+    // ignore malformed canvasJson
+  }
+  return {};
+}
+
+function hasExtraCanvasFields(container: CanvasDataContainer): boolean {
+  return container.strokes !== undefined
+    || container.nodes !== undefined
+    || container.edges !== undefined
+    || container.viewport !== undefined
+    || container.version !== undefined;
+}
+
+export function embedRichTextInCanvasJson(existingCanvasJson: string, rawSpans: RichTextSpanData[]): string {
+  const container: CanvasDataContainer = parseCanvasContainer(existingCanvasJson);
+  const compacted: RichTextSpanData[] = compactRichSpans(rawSpans);
+  const next: CanvasDataContainer = {};
+  if (container.strokes !== undefined) {
+    next.strokes = container.strokes;
+  }
+  if (container.nodes !== undefined) {
+    next.nodes = container.nodes;
+  }
+  if (container.edges !== undefined) {
+    next.edges = container.edges;
+  }
+  if (container.viewport !== undefined) {
+    next.viewport = container.viewport;
+  }
+  if (container.version !== undefined) {
+    next.version = container.version;
+  }
+  if (compacted.length > 0 && hasAnyRichFormatting(compacted)) {
+    const payload: RichTextPayload = {
+      v: 1,
+      spans: compacted
+    };
+    next.richText = payload;
+  }
+  if (next.richText === undefined && !hasExtraCanvasFields(next)) {
+    return '';
+  }
+  return JSON.stringify(next);
+}
+
+/**
+ * 从 canvasJson 提取富文本 spans。
+ * 若没有富文本样式、解析失败，或者与最新纯文本 `plainContent` 不一致（例如 Mac 端改过 `.md`），
+ * 则安全返回 null，由编辑器回退渲染纯文本 `plainContent`。
+ */
+export function extractRichTextFromCanvasJson(canvasJson: string, plainContent: string): RichTextSpanData[] | null {
+  if (canvasJson.trim() === '') {
+    return null;
+  }
+  const container: CanvasDataContainer = parseCanvasContainer(canvasJson);
+  const rt: RichTextPayload | undefined = container.richText;
+  if (rt === undefined || rt === null || !(rt.spans instanceof Array)) {
+    return null;
+  }
+  const validated: RichTextSpanData[] = [];
+  for (const item of rt.spans) {
+    if (item !== undefined && item !== null && typeof item.t === 'string') {
+      validated.push(normalizeRichSpan(item));
+    }
+  }
+  const compacted: RichTextSpanData[] = compactRichSpans(validated);
+  if (compacted.length === 0) {
+    return null;
+  }
+  if (plainTextFromSpans(compacted) !== plainContent) {
+    return null;
+  }
+  return compacted;
+}
