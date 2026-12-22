@@ -729,21 +729,21 @@ struct Index {
             [ThemeStore.presetById(this.wallpaperUri)!.bottomColor, 1]
           ]
         })
-      // 两个光斑合并进全屏透明 Stack 单次高斯模糊：
-      // 既消除小尺寸 Column（y=80 / y=120）的离屏裁切缝，也避免 radialGradient 的 8-bit 色阶断层
+      // ArkUI 规则：同一组件同时设置 position 与 offset 时 offset 会被忽略！
+      // 必须改用 markAnchor 按圆心定位，配合全屏单次大半径高斯模糊，才能均匀铺开且无裁切缝/无色阶环
       Stack({ alignContent: Alignment.TopStart }) {
         Circle({ width: 420, height: 420 })
           .fill(ThemeStore.presetById(this.wallpaperUri)!.glowA)
           .position({ x: '52%', y: 210 })
-          .offset({ x: -210, y: -210 })
+          .markAnchor({ x: 210, y: 210 })
         Circle({ width: 340, height: 340 })
           .fill(ThemeStore.presetById(this.wallpaperUri)!.glowB)
           .position({ x: '66%', y: 440 })
-          .offset({ x: -170, y: -170 })
+          .markAnchor({ x: 170, y: 170 })
       }
       .width('100%')
       .height('100%')
-      .blur(90)
+      .blur(130)
 
       Column()
         .width('100%')
@@ -761,15 +761,15 @@ struct Index {
         Circle({ width: 360, height: 360 })
           .fill(this.activePalette().blobPrimary)
           .position({ x: '56%', y: 220 })
-          .offset({ x: -180, y: -180 })
+          .markAnchor({ x: 180, y: 180 })
         Circle({ width: 320, height: 320 })
           .fill(this.activePalette().blobSecondary)
           .position({ x: '62%', y: 400 })
-          .offset({ x: -160, y: -160 })
+          .markAnchor({ x: 160, y: 160 })
       }
       .width('100%')
       .height('100%')
-      .blur(80)
+      .blur(120)
     }
   }
 
