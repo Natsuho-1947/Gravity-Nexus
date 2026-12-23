@@ -6,25 +6,34 @@ import {
   clampRichFontSize,
   compactRichSpans,
   computeSketchBounds,
+  countAudioAttachments,
   countDoneTodos,
   countSketchStrokes,
   DEFAULT_RICH_FONT_SIZE,
+  embedAttachmentsInCanvasJson,
   embedRichTextInCanvasJson,
   embedSketchInCanvasJson,
   embedTodosInCanvasJson,
   EraserSplitResult,
+  extractAttachmentsFromCanvasJson,
   extractRichTextPayloadFromCanvasJson,
   extractSketchFromCanvasJson,
   extractTodosFromCanvasJson,
+  formatAudioDuration,
+  formatAudioSize,
   formatTodosAsMarkdown,
+  guessAudioMime,
   hexToHsv,
   hexToRgb,
   HsvColor,
   hsvToHex,
   isPointNearStroke,
+  isSupportedAudioName,
+  newAudioAttachment,
   newSketchStroke,
   normalizeHexColor,
   normalizeTouchPressure,
+  NoteAudioAttachment,
   NoteSketchStroke,
   NoteTodoItem,
   paragraphIndexAtOffset,
@@ -303,6 +312,51 @@ export default function notesRichTextTest() {
       expect(reloaded.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
       expect(reloaded[0]).assertEqual('#34D399');
       expect(reloaded[15]).assertEqual('#2563EB');
+    });
+
+    it('embeds and extracts audio attachments while preserving richText, todos, and strokes', 0, () => {
+      expect(isSupportedAudioName('meeting.m4a')).assertTrue();
+      expect(isSupportedAudioName('voice.MP3')).assertTrue();
+      expect(isSupportedAudioName('doc.pdf')).assertFalse();
+      expect(guessAudioMime('a.wav')).assertEqual('audio/wav');
+      expect(guessAudioMime('a.mp3')).assertEqual('audio/mpeg');
+      expect(formatAudioDuration(125)).assertEqual('02:05');
+      expect(formatAudioSize(2048)).assertEqual('2.0 KB');
+      expect(formatAudioSize(5 * 1024 * 1024)).assertEqual('5.0 MB');
+
+      const att: NoteAudioAttachment = newAudioAttachment('aud_1', '周会录音.m4a', 1536000, 95, '/data/note_audio/aud_1.m4a');
+      att.remoteFileId = 'file_abc';
+      att.status = 'synced';
+      att.transcript = '下周三评审';
+
+      const baseRich: string = embedRichTextInCanvasJson('', [{ t: '会议纪要', b: true }]);
+      const withTodo: string = embedTodosInCanvasJson(baseRich, [{ id: 't1', text: '跟进评审', done: false }]);
+      const s1: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_PEN, '#34D399', 3, 10, 10, 0.5);
+      s1.pts.push(40);
+      s1.pts.push(40);
+      s1.pts.push(0.7);
+      const withSketch: string = embedSketchInCanvasJson(withTodo, [s1], SKETCH_PAPER_GRID);
+      const merged: string = embedAttachmentsInCanvasJson(withSketch, [att]);
+
+      expect(merged.indexOf('"attachments"')).assertLarger(-1);
+      expect(merged.indexOf('"richText"')).assertLarger(-1);
+      expect(merged.indexOf('"todos"')).assertLarger(-1);
+      expect(merged.indexOf('"strokes"')).assertLarger(-1);
+      expect(countAudioAttachments(merged)).assertEqual(1);
+
+      const loaded: NoteAudioAttachment[] = extractAttachmentsFromCanvasJson(merged);
+      expect(loaded.length).assertEqual(1);
+      expect(loaded[0].remoteFileId).assertEqual('file_abc');
+      expect(loaded[0].status).assertEqual('synced');
+      expect(loaded[0].transcript).assertEqual('下周三评审');
+
+      // 反向保存其他字段不丢 attachments
+      const afterRich: string = embedRichTextInCanvasJson(merged, [{ t: '会议纪要', b: true }]);
+      expect(countAudioAttachments(afterRich)).assertEqual(1);
+      const afterTodo: string = embedTodosInCanvasJson(afterRich, [{ id: 't1', text: '跟进评审', done: true }]);
+      expect(countAudioAttachments(afterTodo)).assertEqual(1);
+      const afterSketch: string = embedSketchInCanvasJson(afterTodo, [s1], SKETCH_PAPER_GRID);
+      expect(countAudioAttachments(afterSketch)).assertEqual(1);
     });
   });
 }

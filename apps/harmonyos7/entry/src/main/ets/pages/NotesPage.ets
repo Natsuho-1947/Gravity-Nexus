@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { GlassCard } from '../components/GlassCard';
@@ -5,14 +6,18 @@ import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
 import { RainbowColorButton } from '../components/RainbowColorButton';
 import { SketchCanvasView, SketchThumbnail } from '../components/SketchCanvasView';
+import { NoteAudioSection } from '../components/NoteAudioSection';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   clampRichFontSize,
+  countAudioAttachments,
   countDoneTodos,
   countSketchStrokes,
   DEFAULT_RICH_FONT_SIZE,
+  embedAttachmentsInCanvasJson,
   embedRichTextInCanvasJson,
   embedTodosInCanvasJson,
+  extractAttachmentsFromCanvasJson,
   extractRichTextPayloadFromCanvasJson,
   extractTodosFromCanvasJson,
   MAX_RICH_FONT_SIZE,
@@ -20,6 +25,7 @@ import {
   newNoteTodoItem,
   normalizeBulletLines,
   normalizeHexColor,
+  NoteAudioAttachment,
   NoteTodoItem,
   paragraphIndexAtOffset,
   ParagraphRangeInfo,
@@ -60,6 +66,12 @@ import {
   NOTE_ACCENT_COLORS,
   NoteSyncEngine
 } from '../model/NoteStore';
+import {
+  AudioPlayerListener,
+  NoteAudioPlayer,
+  NoteAudioRecorder,
+  NoteAudioService
+} from '../model/NoteAudioService';
 import { KEY_NOTES_SSE_CONNECTED } from '../net/NoteSseClient';
 
 @Component
@@ -113,12 +125,26 @@ struct NoteEditorSheet {
   @State private colorPickerKey: number = 0;
   @State private showFontSizePicker: boolean = false;
   @State private todoItems: NoteTodoItem[] = [];
+  @State private audioAttachments: NoteAudioAttachment[] = [];
+  @State private showAudioPanel: boolean = false;
+  @State private audioImporting: boolean = false;
+  @State private audioStatusHint: string = '';
+  @State private recordingState: string = 'idle'; // 'idle' | 'recording' | 'paused'
+  @State private recordingSec: number = 0;
+  @State private playingAudioId: string = '';
+  @State private playingAudioState: string = 'idle'; // 'idle' | 'loading' | 'playing' | 'paused'
+  @State private playCurrentMs: number = 0;
+  @State private playDurationMs: number = 0;
 
   // 输入中实时文本不回绑为 @State，避免每次按键触发组件重绘导致布局重算/坍缩
   private draftTitle: string = '';
   private draftContent: string = '';
   private draftCanvasJson: string = '';
   private lastSessionKey: number = -1;
+  private audioPlayer: NoteAudioPlayer = new NoteAudioPlayer();
+  private audioRecorder: NoteAudioRecorder = new NoteAudioRecorder();
+  private recordingTickTimer: number = -1;
+  private audioStatusTimer: number = -1;
 
   private bodyController: RichEditorController = new RichEditorController();
   private richEditorReady: boolean = false;
@@ -137,6 +163,7 @@ struct NoteEditorSheet {
   private sizeTargetEnd: number = -1;
 
   aboutToAppear(): void {
+    this.setupAudioPlayerListener();
     this.syncFromInitialProps();
   }
 
@@ -152,6 +179,16 @@ struct NoteEditorSheet {
     if (this.pendingFocusTodoTimer >= 0) {
       clearTimeout(this.pendingFocusTodoTimer);
       this.pendingFocusTodoTimer = -1;
+    }
+    this.stopRecordingTimer();
+    if (this.audioStatusTimer >= 0) {
+      clearTimeout(this.audioStatusTimer);
+      this.audioStatusTimer = -1;
+    }
+    this.audioPlayer.setListener(null);
+    this.audioPlayer.stopAndRelease().catch(() => {});
+    if (this.audioRecorder.state() !== 'idle') {
+      this.audioRecorder.cancel().catch(() => {});
     }
   }
 
@@ -186,9 +223,340 @@ struct NoteEditorSheet {
     this.lastSelectionEnd = -1;
     this.bulletLines = [];
     this.loadTodosFromCanvasJson(this.initialCanvasJson);
+    this.loadAudioFromCanvasJson(this.initialCanvasJson);
     this.resetToolbarFormatState();
     if (this.editorMode === 'markdown' && this.richEditorReady) {
       this.populateRichEditorFromDraft();
+    }
+  }
+
+  private setupAudioPlayerListener(): void {
+    const listener: AudioPlayerListener = {
+      onStateChange: (attachmentId: string, state: string): void => {
+        if (this.playingAudioId !== attachmentId && attachmentId !== '') {
+          return;
+        }
+        if (state === 'playing') {
+          this.playingAudioState = 'playing';
+        } else if (state === 'paused') {
+          this.playingAudioState = 'paused';
+        } else if (state === 'completed') {
+          this.playingAudioState = 'paused';
+          this.playCurrentMs = 0;
+        } else if (state === 'error') {
+          this.playingAudioState = 'idle';
+        }
+      },
+      onProgress: (attachmentId: string, currentMs: number, durationMs: number): void => {
+        if (this.playingAudioId !== attachmentId) {
+          return;
+        }
+        this.playCurrentMs = currentMs;
+        if (durationMs > 0) {
+          this.playDurationMs = durationMs;
+          const durSec: number = Math.max(1, Math.round(durationMs / 1000));
+          this.updateAudioDurationIfNeeded(attachmentId, durSec);
+        }
+      },
+      onError: (_attachmentId: string, message: string): void => {
+        this.playingAudioState = 'idle';
+        this.showAudioStatus('播放失败：' + message);
+      }
+    };
+    this.audioPlayer.setListener(listener);
+  }
+
+  private loadAudioFromCanvasJson(canvasJson: string): void {
+    this.audioPlayer.stopAndRelease().catch(() => {});
+    this.playingAudioId = '';
+    this.playingAudioState = 'idle';
+    this.playCurrentMs = 0;
+    this.playDurationMs = 0;
+    this.stopRecordingTimer();
+    this.recordingState = 'idle';
+    this.recordingSec = 0;
+    this.audioStatusHint = '';
+    this.audioAttachments = extractAttachmentsFromCanvasJson(canvasJson);
+    this.showAudioPanel = this.audioAttachments.length > 0;
+  }
+
+  private hostContext(): common.Context | undefined {
+    try {
+      return this.getUIContext().getHostContext();
+    } catch (_e) {
+      return undefined;
+    }
+  }
+
+  private showAudioStatus(msg: string): void {
+    this.audioStatusHint = msg;
+    if (this.audioStatusTimer >= 0) {
+      clearTimeout(this.audioStatusTimer);
+    }
+    if (msg !== '') {
+      this.audioStatusTimer = setTimeout(() => {
+        this.audioStatusTimer = -1;
+        this.audioStatusHint = '';
+      }, 3600);
+    }
+  }
+
+  private startRecordingTimer(): void {
+    this.stopRecordingTimer();
+    this.recordingTickTimer = setInterval(() => {
+      this.recordingSec = this.audioRecorder.elapsedSeconds();
+    }, 250);
+  }
+
+  private stopRecordingTimer(): void {
+    if (this.recordingTickTimer >= 0) {
+      clearInterval(this.recordingTickTimer);
+      this.recordingTickTimer = -1;
+    }
+  }
+
+  private updateAudioDurationIfNeeded(attId: string, durSec: number): void {
+    let changed: boolean = false;
+    const next: NoteAudioAttachment[] = [];
+    for (const item of this.audioAttachments) {
+      if (item.id === attId && item.durationSec !== durSec) {
+        changed = true;
+        const copy: NoteAudioAttachment = {
+          id: item.id,
+          name: item.name,
+          mime: item.mime,
+          size: item.size,
+          durationSec: durSec,
+          remoteFileId: item.remoteFileId,
+          localPath: item.localPath,
+          status: item.status,
+          transcript: item.transcript
+        };
+        next.push(copy);
+      } else {
+        next.push(item);
+      }
+    }
+    if (changed) {
+      this.audioAttachments = next;
+      this.draftCanvasJson = embedAttachmentsInCanvasJson(this.draftCanvasJson, next);
+      this.draftDirty = true;
+    }
+  }
+
+  private patchAudioAttachmentStatus(attId: string, status: string, remoteFileId?: string): void {
+    const next: NoteAudioAttachment[] = [];
+    for (const item of this.audioAttachments) {
+      if (item.id === attId) {
+        const updated: NoteAudioAttachment = {
+          id: item.id,
+          name: item.name,
+          mime: item.mime,
+          size: item.size,
+          durationSec: item.durationSec,
+          remoteFileId: remoteFileId !== undefined ? remoteFileId : item.remoteFileId,
+          localPath: item.localPath,
+          status: status,
+          transcript: item.transcript
+        };
+        next.push(updated);
+      } else {
+        next.push(item);
+      }
+    }
+    this.audioAttachments = next;
+    this.draftCanvasJson = embedAttachmentsInCanvasJson(this.draftCanvasJson, next);
+    this.draftDirty = true;
+  }
+
+  private appendAndUploadAudio(att: NoteAudioAttachment): void {
+    const next: NoteAudioAttachment[] = this.audioAttachments.slice();
+    next.push(att);
+    this.audioAttachments = next;
+    this.showAudioPanel = true;
+    this.draftCanvasJson = embedAttachmentsInCanvasJson(this.draftCanvasJson, next);
+    this.draftDirty = true;
+    this.editorHint = '';
+    this.startAudioUpload(att);
+  }
+
+  private startAudioUpload(att: NoteAudioAttachment): void {
+    this.patchAudioAttachmentStatus(att.id, 'uploading');
+    NoteAudioService.uploadAttachmentToServer(att)
+      .then((meta) => {
+        this.patchAudioAttachmentStatus(att.id, 'synced', meta.id);
+        this.showAudioStatus('音频已同步至文件库');
+      })
+      .catch((err: Error) => {
+        this.patchAudioAttachmentStatus(att.id, 'error');
+        this.showAudioStatus('已存本地，上传失败：' + (err.message !== '' ? err.message : '网络异常'));
+      });
+  }
+
+  private handleImportAudioClick(): void {
+    if (this.audioImporting) {
+      return;
+    }
+    this.showAudioPanel = true;
+    this.audioImporting = true;
+    NoteAudioService.importAudioFile(this.hostContext())
+      .then((att: NoteAudioAttachment | null) => {
+        if (att !== null) {
+          this.appendAndUploadAudio(att);
+        } else if (this.audioAttachments.length === 0 && this.recordingState === 'idle') {
+          this.showAudioPanel = false;
+        }
+      })
+      .catch((err: Error) => {
+        this.showAudioStatus(err.message !== '' ? err.message : '导入音频失败');
+      })
+      .finally(() => {
+        this.audioImporting = false;
+      });
+  }
+
+  private handleStartRecordClick(): void {
+    if (this.recordingState !== 'idle') {
+      return;
+    }
+    this.showAudioPanel = true;
+    this.audioPlayer.stopAndRelease().catch(() => {});
+    this.playingAudioId = '';
+    this.playingAudioState = 'idle';
+    this.audioRecorder.start(this.hostContext())
+      .then(() => {
+        this.recordingState = 'recording';
+        this.recordingSec = 0;
+        this.startRecordingTimer();
+      })
+      .catch((err: Error) => {
+        this.showAudioStatus(err.message !== '' ? err.message : '启动录音失败');
+      });
+  }
+
+  private handlePauseRecord(): void {
+    this.audioRecorder.pause()
+      .then(() => {
+        this.recordingState = 'paused';
+      })
+      .catch(() => {
+        this.showAudioStatus('暂停录音失败');
+      });
+  }
+
+  private handleResumeRecord(): void {
+    this.audioRecorder.resume()
+      .then(() => {
+        this.recordingState = 'recording';
+      })
+      .catch(() => {
+        this.showAudioStatus('继续录音失败');
+      });
+  }
+
+  private handleStopRecord(): void {
+    this.stopRecordingTimer();
+    this.audioRecorder.stopAndSave()
+      .then((att: NoteAudioAttachment | null) => {
+        this.recordingState = 'idle';
+        this.recordingSec = 0;
+        if (att !== null) {
+          this.appendAndUploadAudio(att);
+        }
+      })
+      .catch((err: Error) => {
+        this.recordingState = 'idle';
+        this.recordingSec = 0;
+        this.showAudioStatus(err.message !== '' ? err.message : '保存录音失败');
+      });
+  }
+
+  private handleCancelRecord(): void {
+    this.stopRecordingTimer();
+    this.audioRecorder.cancel()
+      .then(() => {
+        this.recordingState = 'idle';
+        this.recordingSec = 0;
+        if (this.audioAttachments.length === 0) {
+          this.showAudioPanel = false;
+        }
+      })
+      .catch(() => {
+        this.recordingState = 'idle';
+        this.recordingSec = 0;
+      });
+  }
+
+  private handleToggleAudioPlay(att: NoteAudioAttachment): void {
+    if (this.playingAudioId === att.id && this.playingAudioState === 'playing') {
+      this.audioPlayer.pause();
+      return;
+    }
+    if (this.playingAudioId === att.id && this.playingAudioState === 'paused') {
+      this.audioPlayer.resume();
+      return;
+    }
+    if (this.recordingState !== 'idle') {
+      this.showAudioStatus('录音进行中，请先停止保存后再播放');
+      return;
+    }
+    this.playingAudioId = att.id;
+    this.playingAudioState = 'loading';
+    this.playCurrentMs = 0;
+    this.playDurationMs = att.durationSec * 1000;
+    NoteAudioService.ensureLocalAudioPath(this.hostContext(), att)
+      .then((localPath: string) => {
+        if (att.localPath !== localPath) {
+          const updatedList: NoteAudioAttachment[] = [];
+          for (const item of this.audioAttachments) {
+            if (item.id === att.id) {
+              updatedList.push({
+                id: item.id,
+                name: item.name,
+                mime: item.mime,
+                size: item.size,
+                durationSec: item.durationSec,
+                remoteFileId: item.remoteFileId,
+                localPath: localPath,
+                status: item.status,
+                transcript: item.transcript
+              });
+            } else {
+              updatedList.push(item);
+            }
+          }
+          this.audioAttachments = updatedList;
+          this.draftCanvasJson = embedAttachmentsInCanvasJson(this.draftCanvasJson, updatedList);
+        }
+        return this.audioPlayer.playLocalFile(att.id, localPath);
+      })
+      .catch((err: Error) => {
+        this.playingAudioState = 'idle';
+        this.showAudioStatus('无法播放：' + (err.message !== '' ? err.message : '音频文件不可用'));
+      });
+  }
+
+  private handleRemoveAudioAttachment(attId: string): void {
+    if (this.playingAudioId === attId) {
+      this.audioPlayer.stopAndRelease().catch(() => {});
+      this.playingAudioId = '';
+      this.playingAudioState = 'idle';
+      this.playCurrentMs = 0;
+      this.playDurationMs = 0;
+    }
+    const next: NoteAudioAttachment[] = [];
+    for (const item of this.audioAttachments) {
+      if (item.id === attId) {
+        NoteAudioService.removeLocalCache(item.localPath);
+      } else {
+        next.push(item);
+      }
+    }
+    this.audioAttachments = next;
+    this.draftCanvasJson = embedAttachmentsInCanvasJson(this.draftCanvasJson, next);
+    this.draftDirty = true;
+    if (next.length === 0 && this.recordingState === 'idle') {
+      this.showAudioPanel = false;
     }
   }
 
@@ -1030,6 +1398,7 @@ struct NoteEditorSheet {
       // keep existing draftContent/draftCanvasJson if spans cannot be read
     }
     this.draftCanvasJson = embedTodosInCanvasJson(this.draftCanvasJson, this.flushTodoTextsIntoItems());
+    this.draftCanvasJson = embedAttachmentsInCanvasJson(this.draftCanvasJson, this.audioAttachments);
   }
 
   private syncToolbarFromSelection(range: RichEditorRange): void {
@@ -1409,6 +1778,7 @@ struct NoteEditorSheet {
       || this.draftContent.trim() !== ''
       || this.draftCanvasJson !== ''
       || this.hasNonEmptyTodo()
+      || this.audioAttachments.length > 0
       || this.draftTags.length > 0
       || this.draftColor !== ''
       || this.draftPinned;
@@ -1555,6 +1925,24 @@ struct NoteEditorSheet {
     }
     if (this.editorMode === 'markdown') {
       this.captureEditorSnapshot();
+      this.audioPlayer.stopAndRelease().catch(() => {});
+      this.playingAudioId = '';
+      this.playingAudioState = 'idle';
+      this.stopRecordingTimer();
+      if (this.audioRecorder.state() !== 'idle') {
+        this.audioRecorder.stopAndSave()
+          .then((att: NoteAudioAttachment | null) => {
+            this.recordingState = 'idle';
+            this.recordingSec = 0;
+            if (att !== null) {
+              this.appendAndUploadAudio(att);
+            }
+          })
+          .catch(() => {
+            this.recordingState = 'idle';
+            this.recordingSec = 0;
+          });
+      }
       this.richEditorReady = false;
       this.showColorPicker = false;
       this.showFontSizePicker = false;
@@ -1919,10 +2307,51 @@ struct NoteEditorSheet {
           })
         }
 
+        MacFloat({ radius: 8 }) {
+          Row({ space: 5 }) {
+            Circle({ width: 7, height: 7 })
+              .fill($r('app.color.gnx_error'))
+            Text('录音')
+              .fontSize(12)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+          }
+          .height(28)
+          .padding({ left: 9, right: 9 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.handleStartRecordClick();
+          })
+        }
+
+        MacFloat({ radius: 8 }) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.music_fill'))
+              .fontSize(12)
+              .fontColor([ThemeStore.textPrimary(this.textLight)])
+            Text('音频')
+              .fontSize(12)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+          }
+          .height(28)
+          .padding({ left: 9, right: 9 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.handleImportAudioClick();
+          })
+        }
+
         this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
       }
       .alignItems(VerticalAlign.Center)
-      .padding({ left: 24, right: 24, top: 2, bottom: 8 })
+      .padding({ left: 24, right: 24, top: 6, bottom: 8 })
     }
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
@@ -2367,7 +2796,7 @@ struct NoteEditorSheet {
                 .width(this.contentWidthAttr())
                 .constraintSize({
                   minWidth: this.contentWidthAttr(),
-                  minHeight: this.todoItems.length > 0 ? 120 : this.textAreaMinHeightAttr()
+                  minHeight: (this.todoItems.length > 0 || this.showAudioPanel) ? 120 : this.textAreaMinHeightAttr()
                 })
                 .padding({ left: 0, right: 0, top: 0, bottom: 0 })
                 .backgroundColor(Color.Transparent)
@@ -2389,6 +2818,53 @@ struct NoteEditorSheet {
                     this.markDraftDirty();
                   }
                 })
+
+              if (this.showAudioPanel || this.audioAttachments.length > 0 || this.recordingState !== 'idle') {
+                NoteAudioSection({
+                  attachments: this.audioAttachments,
+                  recordingState: this.recordingState,
+                  recordingSec: this.recordingSec,
+                  playingId: this.playingAudioId,
+                  playingState: this.playingAudioState,
+                  playCurrentMs: this.playCurrentMs,
+                  playDurationMs: this.playDurationMs,
+                  importing: this.audioImporting,
+                  statusHint: this.audioStatusHint,
+                  onImportAudio: (): void => {
+                    this.handleImportAudioClick();
+                  },
+                  onStartRecord: (): void => {
+                    this.handleStartRecordClick();
+                  },
+                  onPauseRecord: (): void => {
+                    this.handlePauseRecord();
+                  },
+                  onResumeRecord: (): void => {
+                    this.handleResumeRecord();
+                  },
+                  onStopRecord: (): void => {
+                    this.handleStopRecord();
+                  },
+                  onCancelRecord: (): void => {
+                    this.handleCancelRecord();
+                  },
+                  onTogglePlay: (att: NoteAudioAttachment): void => {
+                    this.handleToggleAudioPlay(att);
+                  },
+                  onSeek: (_attId: string, targetMs: number): void => {
+                    this.audioPlayer.seekToMs(targetMs);
+                  },
+                  onRetryUpload: (att: NoteAudioAttachment): void => {
+                    this.startAudioUpload(att);
+                  },
+                  onRemoveAttachment: (attId: string): void => {
+                    this.handleRemoveAudioAttachment(attId);
+                  },
+                  onTranscribePlaceholder: (_att: NoteAudioAttachment): void => {
+                    this.showAudioStatus('转写功能将在 Agent 接入后开放，音频已就绪');
+                  }
+                })
+              }
 
               if (this.todoItems.length > 0) {
                 this.todoChecklistSection()
@@ -2894,11 +3370,16 @@ export struct NotesPage {
 
   @Builder
   noteWaterfallCard(note: LocalNoteItem) {
-    this.noteWaterfallCardWithTodos(note, this.todosOf(note), countSketchStrokes(note.canvasJson))
+    this.noteWaterfallCardWithTodos(
+      note,
+      this.todosOf(note),
+      countSketchStrokes(note.canvasJson),
+      countAudioAttachments(note.canvasJson)
+    )
   }
 
   @Builder
-  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[], sketchCount: number) {
+  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[], sketchCount: number, audioCount: number) {
     MacFloat({ lift: -1.5, radius: 16 }) {
       GlassCard({ interactive: true }) {
         Column({ space: 8 }) {
@@ -2923,6 +3404,16 @@ export struct NotesPage {
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
+
+            if (audioCount > 0) {
+              Text('♪ ' + String(audioCount))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.accent(this.themeId))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
 
             if (sketchCount > 0) {
               Text(String(sketchCount) + ' 笔')
@@ -2966,7 +3457,7 @@ export struct NotesPage {
               .maxLines((todos.length > 0 || sketchCount > 0) ? 3 : 7)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-          } else if (todos.length === 0 && sketchCount === 0) {
+          } else if (todos.length === 0 && sketchCount === 0 && audioCount === 0) {
             Text('（' + this.kindLabel(note.kind) + '，点击打开编辑）')
               .fontSize(12)
               .fontColor(ThemeStore.textTertiary(this.textLight))

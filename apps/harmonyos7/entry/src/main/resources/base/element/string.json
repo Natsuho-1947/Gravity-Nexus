@@ -21,6 +21,10 @@
       "value": "在前台或回到窗口时读取本机新复制的文本并双向同步至跨端设备"
     },
     {
+      "name": "microphone_permission_reason",
+      "value": "在笔记中录制会议音频并保存为笔记附件，便于后续转写纪要"
+    },
+    {
       "name": "StatusBarAbility_label",
       "value": "GNX 剪贴板"
     },
