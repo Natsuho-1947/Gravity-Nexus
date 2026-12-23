@@ -2,7 +2,6 @@
  * 无限思维画板 Canvas 2D 绘制辅助模块（主画布、缩略图、小地图共用）。
  * 严格兼容 ArkTS，所有字体使用 `vp` 单位对齐画布逻辑坐标。
  */
-import { image } from '@kit.ImageKit';
 import {
   BOARD_EDGE_STYLE_DASHED,
   BOARD_EDGE_STYLE_STEP,
@@ -30,6 +29,7 @@ import {
   normalizeBoardShape
 } from '../model/NoteBoardModel';
 import { formatFileSize } from '../model/FileWorkspace';
+import { BoardImageThumb } from '../model/NoteBoardFileService';
 
 export const PORT_BTN_RADIUS: number = 11;
 export const RESIZE_HANDLE_SIZE: number = 16;
@@ -78,12 +78,11 @@ export function drawBoardDotGrid(
 
   ctx.save();
   ctx.fillStyle = darkSurface ? 'rgba(255, 255, 255, 0.11)' : 'rgba(0, 0, 0, 0.12)';
-  const r: number = Math.max(0.85, Math.min(1.5, 1.15 * Math.sqrt(vp.scale)));
+  const d: number = Math.max(1.6, Math.min(2.8, 2.1 * Math.sqrt(vp.scale)));
+  const half: number = d / 2;
   for (let y: number = startY; y < h; y += stepScreen) {
     for (let x: number = startX; x < w; x += stepScreen) {
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(x - half, y - half, d, d);
     }
   }
   ctx.restore();
@@ -259,7 +258,8 @@ export function drawBoardNode(
   accentHex: string,
   darkSurface: boolean,
   showHandles: boolean,
-  imageThumbs?: Map<string, image.PixelMap>
+  imageThumbs?: Map<string, BoardImageThumb>,
+  fastMode: boolean = false
 ): void {
   const kind: string = normalizeBoardNodeKind(node.kind);
   const shape: string = normalizeBoardShape(node.shape);
@@ -277,14 +277,16 @@ export function drawBoardNode(
       ? (darkSurface ? 'rgba(54, 48, 30, 0.90)' : 'rgba(255, 248, 210, 0.96)')
       : (darkSurface ? 'rgba(28, 38, 34, 0.92)' : 'rgba(255, 255, 255, 0.95)'));
 
-  if (selected || connectHighlight) {
-    ctx.shadowColor = connectHighlight ? accentHex : 'rgba(0, 0, 0, 0.28)';
-    ctx.shadowBlur = connectHighlight ? 14 : 12;
-    ctx.shadowOffsetY = 3;
-  } else {
-    ctx.shadowColor = darkSurface ? 'rgba(0, 0, 0, 0.30)' : 'rgba(0, 0, 0, 0.10)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 2;
+  if (!fastMode) {
+    if (selected || connectHighlight) {
+      ctx.shadowColor = connectHighlight ? accentHex : 'rgba(0, 0, 0, 0.28)';
+      ctx.shadowBlur = connectHighlight ? 14 : 12;
+      ctx.shadowOffsetY = 3;
+    } else {
+      ctx.shadowColor = darkSurface ? 'rgba(0, 0, 0, 0.30)' : 'rgba(0, 0, 0, 0.10)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+    }
   }
 
   if (kind === BOARD_NODE_KIND_TEXT && shape === BOARD_NODE_SHAPE_DIAMOND) {
@@ -329,7 +331,7 @@ export function drawBoardNode(
     const fileName: string = node.fileRef !== undefined ? node.fileRef.name : node.text;
     const fileMime: string = node.fileRef !== undefined ? node.fileRef.mime : '';
     const isImg: boolean = isBoardImageName(fileName, fileMime);
-    const thumbPm: image.PixelMap | undefined = (isImg && imageThumbs !== undefined && node.fileRef !== undefined)
+    const thumb: BoardImageThumb | undefined = (isImg && imageThumbs !== undefined && node.fileRef !== undefined)
       ? imageThumbs.get(node.fileRef.fileId)
       : undefined;
     if (isImg && h >= 100) {
@@ -340,20 +342,25 @@ export function drawBoardNode(
       const imgH: number = Math.max(40, h - 38);
       ctx.save();
       pathRoundedRect(ctx, imgX, imgY, imgW, imgH, 8);
-      ctx.fillStyle = darkSurface ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+      ctx.fillStyle = '#FFFFFF';
       ctx.fill();
       ctx.clip();
-      if (thumbPm !== undefined) {
+      if (thumb !== undefined && thumb.w > 0 && thumb.h > 0) {
         try {
-          ctx.drawImage(thumbPm, imgX, imgY, imgW, imgH);
+          const fitScale: number = Math.min(imgW / thumb.w, imgH / thumb.h);
+          const drawW: number = thumb.w * fitScale;
+          const drawH: number = thumb.h * fitScale;
+          const drawX: number = imgX + (imgW - drawW) / 2;
+          const drawY: number = imgY + (imgH - drawH) / 2;
+          ctx.drawImage(thumb.pm, drawX, drawY, drawW, drawH);
         } catch (_e) {
-          ctx.fillStyle = secondaryText;
+          ctx.fillStyle = '#6B7280';
           ctx.font = '11vp sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText('图片', imgX + imgW / 2, imgY + imgH / 2);
         }
       } else {
-        ctx.fillStyle = secondaryText;
+        ctx.fillStyle = '#6B7280';
         ctx.font = '11vp sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('加载缩略图…', imgX + imgW / 2, imgY + imgH / 2);

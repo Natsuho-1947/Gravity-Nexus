@@ -83,12 +83,18 @@ export struct FileThumbnailView {
 
   build() {
     if (this.loadedPm !== null) {
-      Image(this.loadedPm)
-        .width(this.thumbW)
-        .height(this.thumbH)
-        .borderRadius(this.cornerRadius)
-        .objectFit(ImageFit.Cover)
-        .clip(true)
+      Stack({ alignContent: Alignment.Center }) {
+        Image(this.loadedPm)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Contain)
+      }
+      .width(this.thumbW)
+      .height(this.thumbH)
+      .padding(2)
+      .borderRadius(this.cornerRadius)
+      .backgroundColor('#FFFFFF')
+      .clip(true)
     } else {
       SymbolGlyph(this.fallbackIcon)
         .fontSize(this.fallbackSize)

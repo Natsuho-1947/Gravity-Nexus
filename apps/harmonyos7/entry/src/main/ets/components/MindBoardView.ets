@@ -9,7 +9,6 @@
  * - 零系统弹窗崩溃风险：所有浮层均为 sibling scrim 玻璃卡片。
  */
 import { common } from '@kit.AbilityKit';
-import { image } from '@kit.ImageKit';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import {
   DEFAULT_TEXT_LIGHT,
@@ -93,7 +92,7 @@ import {
   snapBoardCoord,
   zoomViewportAroundPoint
 } from '../model/NoteBoardModel';
-import { NoteBoardFileService } from '../model/NoteBoardFileService';
+import { BoardImageThumb, NoteBoardFileService } from '../model/NoteBoardFileService';
 import {
   drawBoardDotGrid,
   drawBoardEdge,
@@ -206,8 +205,11 @@ export struct MindBoardView {
   private insertAtWX: number = 0;
   private insertAtWY: number = 0;
   private hasInsertTarget: boolean = false;
-  private imageThumbs: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();
+  private imageThumbs: Map<string, BoardImageThumb> = new Map<string, BoardImageThumb>();
   private imageThumbLoading: Set<string> = new Set<string>();
+  private drawTimerId: number = -1;
+  private pendingBaseDraw: boolean = false;
+  private settleTimerId: number = -1;
 
   private baseSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private baseCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.baseSettings);
@@ -256,6 +258,14 @@ export struct MindBoardView {
     if (this.toastTimerId >= 0) {
       clearTimeout(this.toastTimerId);
       this.toastTimerId = -1;
+    }
+    if (this.drawTimerId >= 0) {
+      clearTimeout(this.drawTimerId);
+      this.drawTimerId = -1;
+    }
+    if (this.settleTimerId >= 0) {
+      clearTimeout(this.settleTimerId);
+      this.settleTimerId = -1;
     }
   }
 
@@ -378,13 +388,41 @@ export struct MindBoardView {
     }
   }
 
-  private redrawAll(): void {
-    this.redrawBase();
+  private redrawAll(fastMode: boolean = false): void {
+    this.redrawBase(fastMode);
     this.redrawLive();
-    this.redrawMini();
+    if (!fastMode) {
+      this.redrawMini();
+    }
   }
 
-  private redrawBase(): void {
+  private scheduleInteractiveDraw(): void {
+    this.pendingBaseDraw = true;
+    if (this.drawTimerId >= 0) {
+      return;
+    }
+    this.drawTimerId = setTimeout(() => {
+      this.drawTimerId = -1;
+      if (this.pendingBaseDraw) {
+        this.pendingBaseDraw = false;
+        this.redrawBase(true);
+      }
+    }, 16);
+  }
+
+  private scheduleViewSettle(): void {
+    if (this.settleTimerId >= 0) {
+      clearTimeout(this.settleTimerId);
+    }
+    this.settleTimerId = setTimeout(() => {
+      this.settleTimerId = -1;
+      this.zoomPct = Math.round(this.viewport.scale * 100);
+      this.redrawBase(false);
+      this.redrawMini();
+    }, 120);
+  }
+
+  private redrawBase(fastMode: boolean = false): void {
     if (!this.baseReady || this.canvasW <= 0 || this.canvasH <= 0) {
       return;
     }
@@ -404,7 +442,7 @@ export struct MindBoardView {
     for (const n of this.nodes) {
       const sel: boolean = this.selectedIds.indexOf(n.id) >= 0;
       const hi: boolean = this.dragKind === 'connect' && this.connectHoverId === n.id;
-      drawBoardNode(ctx, n, sel, sel && singleSel, hi, accent, dark, this.toolMode === 'select', this.imageThumbs);
+      drawBoardNode(ctx, n, sel, sel && singleSel, hi, accent, dark, this.toolMode === 'select', this.imageThumbs, fastMode);
     }
     ctx.restore();
   }
@@ -580,10 +618,10 @@ export struct MindBoardView {
       const ref: MindBoardFileRef = n.fileRef;
       NoteBoardFileService.downloadAndCacheFile(ctx, ref)
         .then(async (localPath: string) => {
-          const pm: image.PixelMap | null = await NoteBoardFileService.loadImagePixelMap(localPath, 360, 220);
-          if (pm !== null) {
-            this.imageThumbs.set(fid, pm);
-            this.redrawBase();
+          const thumb: BoardImageThumb | null = await NoteBoardFileService.loadImageThumb(localPath, 380, 240);
+          if (thumb !== null) {
+            this.imageThumbs.set(fid, thumb);
+            this.redrawBase(false);
           }
         })
         .catch(() => {
@@ -1170,14 +1208,16 @@ export struct MindBoardView {
       } else if (dist > 10) {
         const nextScale: number = this.pinchStartVp.scale * (dist / this.pinchStartDist);
         this.viewport = zoomViewportAroundPoint(this.pinchStartVp, nextScale, midX, midY);
-        this.zoomPct = Math.round(this.viewport.scale * 100);
-        this.redrawAll();
+        this.scheduleInteractiveDraw();
+        this.scheduleViewSettle();
       }
       return;
     }
     if (this.pinchActive) {
       if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
         this.pinchActive = false;
+        this.zoomPct = Math.round(this.viewport.scale * 100);
+        this.redrawAll(false);
       }
       return;
     }
@@ -1292,7 +1332,7 @@ export struct MindBoardView {
           ty: roundBoardNum(this.panOriginTy + dyS),
           scale: this.viewport.scale
         };
-        this.redrawAll();
+        this.scheduleInteractiveDraw();
       } else if (this.dragKind === 'dragNodes') {
         const dxW: number = dxS / this.viewport.scale;
         const dyW: number = dyS / this.viewport.scale;
@@ -1303,7 +1343,7 @@ export struct MindBoardView {
             target.y = snapBoardCoord(orig.y + dyW, this.snapGrid);
           }
         }
-        this.redrawAll();
+        this.scheduleInteractiveDraw();
       } else if (this.dragKind === 'resizeNode') {
         const target: MindBoardNode | null = findBoardNodeById(this.nodes, this.resizeTargetId);
         if (target !== null) {
@@ -1311,14 +1351,14 @@ export struct MindBoardView {
           const nextH: number = this.resizeOriginH + dyS / this.viewport.scale;
           target.w = Math.max(BOARD_MIN_NODE_W, Math.min(BOARD_MAX_NODE_W, roundBoardNum(nextW)));
           target.h = Math.max(BOARD_MIN_NODE_H, Math.min(BOARD_MAX_NODE_H, roundBoardNum(nextH)));
-          this.redrawAll();
+          this.scheduleInteractiveDraw();
         }
       } else if (this.dragKind === 'connect') {
         const hover: MindBoardNode | null = this.hitNode(wp.x, wp.y);
         const nextHover: string = (hover !== null && hover.id !== this.connectFromId) ? hover.id : '';
         if (nextHover !== this.connectHoverId) {
           this.connectHoverId = nextHover;
-          this.redrawBase();
+          this.redrawBase(true);
         }
         this.redrawLive();
       } else if (this.dragKind === 'marquee') {
@@ -1328,6 +1368,11 @@ export struct MindBoardView {
     }
 
     if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      if (this.drawTimerId >= 0) {
+        clearTimeout(this.drawTimerId);
+        this.drawTimerId = -1;
+      }
+      this.pendingBaseDraw = false;
       if (this.dragKind === 'dragNodes' || this.dragKind === 'resizeNode') {
         if (this.dragMoved && this.dragUndoSnapshot !== null) {
           this.pushUndo(this.dragUndoSnapshot);
@@ -1335,6 +1380,8 @@ export struct MindBoardView {
         } else if (!this.dragMoved && this.dragKind === 'dragNodes' && this.selectedIds.length === 1) {
           this.handleTapOnNode(this.selectedIds[0], sx, sy);
         }
+      } else if (this.dragKind === 'pan' && this.dragMoved) {
+        this.redrawAll(false);
       } else if (this.dragKind === 'connect') {
         if (this.connectFromId !== '' && this.connectHoverId !== '') {
           let dup: boolean = false;
@@ -1894,18 +1941,41 @@ export struct MindBoardView {
           .onTouch((ev: TouchEvent) => {
             this.handleCanvasTouch(ev);
           })
+          .onAxisEvent((ev?: AxisEvent) => {
+            if (ev === undefined) {
+              return;
+            }
+            const vertical: number = ev.getVerticalAxisValue();
+            if (vertical === 0 || isNaN(vertical)) {
+              return;
+            }
+            ev.stopPropagation();
+            const factorRaw: number = Math.pow(0.994, vertical);
+            const factor: number = Math.max(0.76, Math.min(1.32, factorRaw));
+            const anchorX: number = !isNaN(ev.x) ? ev.x : (this.canvasW / 2);
+            const anchorY: number = !isNaN(ev.y) ? ev.y : (this.canvasH / 2);
+            this.viewport = zoomViewportAroundPoint(this.viewport, this.viewport.scale * factor, anchorX, anchorY);
+            this.scheduleInteractiveDraw();
+            this.scheduleViewSettle();
+          })
           .onMouse((ev: MouseEvent) => {
-            if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
-              this.dragKind = 'none';
-              this.openContextMenuAt(ev.x, ev.y);
+            if (ev.button === MouseButton.Right) {
+              ev.stopPropagation();
+              if (ev.action === MouseAction.Press) {
+                this.dragKind = 'none';
+              } else if (ev.action === MouseAction.Release) {
+                this.dragKind = 'none';
+                this.openContextMenuAt(ev.x, ev.y);
+              }
             }
           })
           .gesture(LongPressGesture({ repeat: false }).onAction((ev: GestureEvent) => {
-            if (ev.fingerList.length > 0 && !this.dragMoved) {
-              const f: FingerInfo = ev.fingerList[0];
-              this.dragKind = 'none';
-              this.openContextMenuAt(f.localX, f.localY);
+            if (this.showContextMenu || ev.fingerList.length === 0 || this.dragMoved) {
+              return;
             }
+            const f: FingerInfo = ev.fingerList[0];
+            this.dragKind = 'none';
+            this.openContextMenuAt(f.localX, f.localY);
           }))
 
         if (this.nodeCount === 0) {

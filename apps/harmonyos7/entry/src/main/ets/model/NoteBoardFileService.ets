@@ -68,6 +68,12 @@ function ensureCacheDir(context: common.Context): string {
   return dir;
 }
 
+export interface BoardImageThumb {
+  pm: image.PixelMap;
+  w: number;
+  h: number;
+}
+
 export class NoteBoardFileService {
   static isBoardPackFile(name: string): boolean {
     return name.trim().toLowerCase().endsWith(BOARD_PACK_EXT);
@@ -77,7 +83,7 @@ export class NoteBoardFileService {
     return isBoardImageName(name, mime);
   }
 
-  static async loadImagePixelMap(localPath: string, targetW: number, targetH: number): Promise<image.PixelMap | null> {
+  static async loadImageThumb(localPath: string, maxW: number, maxH: number): Promise<BoardImageThumb | null> {
     if (!NoteBoardFileService.fileExists(localPath)) {
       return null;
     }
@@ -86,13 +92,27 @@ export class NoteBoardFileService {
     try {
       f = fileIo.openSync(localPath, fileIo.OpenMode.READ_ONLY);
       src = image.createImageSource(f.fd);
+      let targetW: number = Math.max(24, Math.round(maxW));
+      let targetH: number = Math.max(24, Math.round(maxH));
+      try {
+        const info: image.ImageInfo = await src.getImageInfo();
+        const origW: number = info.size.width;
+        const origH: number = info.size.height;
+        if (origW > 0 && origH > 0) {
+          const scale: number = Math.min(maxW / origW, maxH / origH, 1.0);
+          targetW = Math.max(16, Math.round(origW * scale));
+          targetH = Math.max(16, Math.round(origH * scale));
+        }
+      } catch (_infoErr) {
+        // fallback to max bounds if header metadata unavailable
+      }
       const pm: image.PixelMap = await src.createPixelMap({
         desiredSize: {
-          width: Math.max(24, Math.round(targetW)),
-          height: Math.max(24, Math.round(targetH))
+          width: targetW,
+          height: targetH
         }
       });
-      return pm;
+      return { pm: pm, w: targetW, h: targetH };
     } catch (_e) {
       return null;
     } finally {
@@ -111,6 +131,11 @@ export class NoteBoardFileService {
         }
       }
     }
+  }
+
+  static async loadImagePixelMap(localPath: string, targetW: number, targetH: number): Promise<image.PixelMap | null> {
+    const thumb: BoardImageThumb | null = await NoteBoardFileService.loadImageThumb(localPath, targetW, targetH);
+    return thumb !== null ? thumb.pm : null;
   }
 
   static async openWebUrl(context: common.UIAbilityContext | undefined, rawUrl: string): Promise<boolean> {
