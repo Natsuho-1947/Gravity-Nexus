@@ -19,6 +19,7 @@ import {
 import { NoteClient, NoteMutationResult, NoteRecord } from '../net/NoteClient';
 import { NoteSseEvent, NoteSseManager } from '../net/NoteSseClient';
 import { extractTodosFromCanvasJson, formatTodosAsMarkdown, todoSearchText } from './NoteRichText';
+import { boardSearchText, extractBoardFromCanvasJson, formatBoardAsMarkdown } from './NoteBoardModel';
 
 const DOMAIN = 0x0011;
 const TAG = 'GNX';
@@ -259,7 +260,8 @@ export class NoteSyncEngine {
       }
       if (q !== '') {
         const todoText: string = todoSearchText(n.canvasJson);
-        const hay: string = (n.title + '\n' + n.content + '\n' + todoText + '\n' + n.tags.join(' ')).toLowerCase();
+        const boardText: string = boardSearchText(n.canvasJson);
+        const hay: string = (n.title + '\n' + n.content + '\n' + todoText + '\n' + boardText + '\n' + n.tags.join(' ')).toLowerCase();
         if (hay.indexOf(q) < 0) {
           continue;
         }
@@ -432,12 +434,16 @@ export class NoteSyncEngine {
   static async exportNoteToPasteboard(note: LocalNoteItem): Promise<void> {
     const header: string = note.title.trim() !== '' ? '# ' + note.title.trim() + '\n\n' : '';
     const todoMd: string = formatTodosAsMarkdown(extractTodosFromCanvasJson(note.canvasJson));
+    const boardMd: string = formatBoardAsMarkdown(extractBoardFromCanvasJson(note.canvasJson));
     const bodyParts: string[] = [];
     if (note.content.trim() !== '') {
       bodyParts.push(note.content.trim());
     }
     if (todoMd !== '') {
       bodyParts.push(todoMd);
+    }
+    if (boardMd !== '') {
+      bodyParts.push(boardMd);
     }
     const fullText: string = (header + bodyParts.join('\n\n')).trim();
     const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();

@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
@@ -561,9 +562,31 @@ export struct TeamPage {
     .backgroundColor(ThemeStore.navBg(this.themeId))
   }
 
+  private pastePlainTextFromBoard(): void {
+    try {
+      const board: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+      board.getData().then((data: pasteboard.PasteData) => {
+        const txt: string = data.getPrimaryText();
+        if (txt !== undefined && txt !== '') {
+          this.inputText = this.inputText + txt;
+        }
+      }).catch(() => {});
+    } catch (_e) {
+      // ignore
+    }
+  }
+
   @Builder
   inputPasteMenu() {
     Menu() {
+      MenuItem({ content: '粘贴' })
+        .onClick(() => this.pastePlainTextFromBoard())
+      if (this.inputText !== '') {
+        MenuItem({ content: '清空输入' })
+          .onClick(() => {
+            this.inputText = '';
+          })
+      }
       if (this.pendingClip !== null) {
         MenuItem({ content: '粘贴并发送「' + this.pendingClip.name + '」' })
           .contentFontColor(ThemeStore.accent(this.themeId))

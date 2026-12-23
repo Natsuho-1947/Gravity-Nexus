@@ -541,7 +541,7 @@ export function hasAnyRichFormatting(spans: RichTextSpanData[], bulletLines?: nu
   return false;
 }
 
-function parseCanvasContainer(canvasJson: string): CanvasDataContainer {
+export function parseCanvasContainer(canvasJson: string): CanvasDataContainer {
   if (canvasJson.trim() === '') {
     return {};
   }
@@ -556,7 +556,7 @@ function parseCanvasContainer(canvasJson: string): CanvasDataContainer {
   return {};
 }
 
-function hasExtraCanvasFields(container: CanvasDataContainer): boolean {
+export function hasExtraCanvasFields(container: CanvasDataContainer): boolean {
   return container.strokes !== undefined
     || container.sketchBg !== undefined
     || container.attachments !== undefined

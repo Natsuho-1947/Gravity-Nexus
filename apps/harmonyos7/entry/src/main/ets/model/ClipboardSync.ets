@@ -407,6 +407,7 @@ export class ClipboardSyncEngine {
       state.lastAppliedId = res.latest.id;
     }
     state.lastPushedSha256 = sha;
+    state.lastAppliedSha256 = '';
     state.lastSyncAt = new Date().toISOString();
     state.statusIsError = false;
     state.statusMsg = res.deduplicated
@@ -457,10 +458,16 @@ export class ClipboardSyncEngine {
 
     if (snap.latest === null) {
       state.lastAppliedId = '';
+      state.lastPushedSha256 = '';
+      state.lastAppliedSha256 = '';
     } else if (applyToPasteboard && hadNewEntry) {
       const remote: ClipboardEntry = snap.latest;
       const fromOtherDevice: boolean = remote.sourceDevice !== ClipboardSyncEngine.deviceLabel()
         || remote.sourcePlatform !== 'harmonyos';
+      if (fromOtherDevice && remote.sha256 !== state.lastPushedSha256) {
+        // 远端已覆盖最新内容：清除旧推送指纹，确保本机重新复制同一旧文本仍会再次上传
+        state.lastPushedSha256 = '';
+      }
       const unseenSha: boolean = remote.sha256 !== state.lastPushedSha256
         && remote.sha256 !== state.lastAppliedSha256;
       state.lastAppliedId = remote.id;
@@ -479,6 +486,7 @@ export class ClipboardSyncEngine {
           }
           state = ClipboardSyncEngine.loadState();
           state.lastAppliedSha256 = remote.sha256;
+          state.lastPushedSha256 = '';
           state.lastAppliedId = remote.id;
           state.statusMsg = '已将来自 ' + remote.sourceDevice + ' 的内容写入本机剪贴板';
           ClipboardSyncEngine.saveState(state);

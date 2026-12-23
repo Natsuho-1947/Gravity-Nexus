@@ -3,6 +3,46 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
 import {
+  autoLayoutMindTree,
+  BOARD_EDGE_STYLE_STEP,
+  BOARD_EDGE_STYLE_STRAIGHT,
+  BOARD_NODE_SHAPE_DIAMOND,
+  BOARD_PACK_FORMAT,
+  BoardPoint,
+  boardSearchText,
+  buildBoardPack,
+  computeFitViewport,
+  countBoardEdges,
+  countBoardNodes,
+  embedBoardInCanvasJson,
+  extractBoardFromCanvasJson,
+  findNodesInRect,
+  formatBoardAsMarkdown,
+  hitTestBoardEdge,
+  isBoardImageName,
+  MergedSubgraphResult,
+  mergeSubgraphIntoDocument,
+  MindBoardDocument,
+  MindBoardEdge,
+  MindBoardNode,
+  MindBoardPack,
+  MindBoardViewport,
+  newBoardEdge,
+  newBoardNode,
+  newContactBoardNode,
+  newExcerptBoardNode,
+  newFileBoardNode,
+  newLinkBoardNode,
+  newMapBoardNode,
+  normalizeBoardUrl,
+  parseBoardPack,
+  screenToWorld,
+  serializeBoardPack,
+  snapBoardCoord,
+  worldToScreen,
+  zoomViewportAroundPoint
+} from '../../../main/ets/model/NoteBoardModel';
+import {
   clampRichFontSize,
   compactRichSpans,
   computeSketchBounds,
@@ -357,6 +397,133 @@ export default function notesRichTextTest() {
       expect(countAudioAttachments(afterTodo)).assertEqual(1);
       const afterSketch: string = embedSketchInCanvasJson(afterTodo, [s1], SKETCH_PAPER_GRID);
       expect(countAudioAttachments(afterSketch)).assertEqual(1);
+    });
+
+    it('embeds mind-map board with 6-way coexistence, layout, marquee pack, and markdown export', 0, () => {
+      const root: MindBoardNode = newBoardNode('中心主题', 0, 0, '#34D399');
+      const childA: MindBoardNode = newBoardNode('判断分支', 280, 0, '#60A5FA', BOARD_NODE_SHAPE_DIAMOND);
+      const fileNode: MindBoardNode = newFileBoardNode(
+        { fileId: 'file_spec', name: '方案.md', mime: 'text/markdown', size: 4096 },
+        280,
+        140
+      );
+      const excerptNode: MindBoardNode = newExcerptBoardNode(
+        { sourceFileId: 'file_spec', sourceName: '方案.md', sourceMime: 'text/markdown', text: '关键结论：先做精简 V1' },
+        580,
+        140
+      );
+      const e1: MindBoardEdge = newBoardEdge(root.id, childA.id, '路线', '', BOARD_EDGE_STYLE_STRAIGHT);
+      const e2: MindBoardEdge = newBoardEdge(root.id, fileNode.id, '', '', BOARD_EDGE_STYLE_STEP);
+      const e3: MindBoardEdge = newBoardEdge(fileNode.id, excerptNode.id, '节选');
+      const vp: MindBoardViewport = { tx: 120, ty: 80, scale: 1.25 };
+
+      const baseRich: string = embedRichTextInCanvasJson('', [{ t: '画板备注', b: true }]);
+      const withTodo: string = embedTodosInCanvasJson(baseRich, [{ id: 't1', text: '验证画板', done: false }]);
+      const s1: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_PEN, '#34D399', 3, 10, 10, 0.5);
+      s1.pts.push(40);
+      s1.pts.push(40);
+      s1.pts.push(0.7);
+      const withSketch: string = embedSketchInCanvasJson(withTodo, [s1], SKETCH_PAPER_GRID);
+      const att: NoteAudioAttachment = newAudioAttachment('aud_b', '讨论.m4a', 1024, 12, '/data/aud_b.m4a');
+      const withAudio: string = embedAttachmentsInCanvasJson(withSketch, [att]);
+      const merged: string = embedBoardInCanvasJson(withAudio, [root, childA, fileNode, excerptNode], [e1, e2, e3], vp);
+
+      expect(countBoardNodes(merged)).assertEqual(4);
+      expect(countBoardEdges(merged)).assertEqual(3);
+      expect(countSketchStrokes(merged)).assertEqual(1);
+      expect(countAudioAttachments(merged)).assertEqual(1);
+
+      // 反向保存其他 4 类数据不丢 board
+      const afterRich: string = embedRichTextInCanvasJson(merged, [{ t: '画板备注', b: true }]);
+      expect(countBoardNodes(afterRich)).assertEqual(4);
+      const afterTodo: string = embedTodosInCanvasJson(afterRich, [{ id: 't1', text: '验证画板', done: true }]);
+      expect(countBoardNodes(afterTodo)).assertEqual(4);
+      const afterSketch: string = embedSketchInCanvasJson(afterTodo, [s1], SKETCH_PAPER_GRID);
+      expect(countBoardNodes(afterSketch)).assertEqual(4);
+      const afterAudio: string = embedAttachmentsInCanvasJson(afterSketch, [att]);
+      expect(countBoardNodes(afterAudio)).assertEqual(4);
+      expect(countBoardEdges(afterAudio)).assertEqual(3);
+
+      // 搜索索引与 Markdown 大纲
+      const searchStr: string = boardSearchText(merged);
+      expect(searchStr.indexOf('中心主题')).assertLarger(-1);
+      expect(searchStr.indexOf('方案.md')).assertLarger(-1);
+      expect(searchStr.indexOf('先做精简 V1')).assertLarger(-1);
+      expect(searchStr.indexOf('路线')).assertLarger(-1);
+
+      const loaded: MindBoardDocument = extractBoardFromCanvasJson(merged);
+      const md: string = formatBoardAsMarkdown(loaded);
+      expect(md.indexOf('- 中心主题')).assertLarger(-1);
+      expect(md.indexOf('[文件] 方案.md')).assertLarger(-1);
+      expect(md.indexOf('节选自 方案.md')).assertLarger(-1);
+
+      // 框选 + 子图打包 + 解析导入 ID 重映射
+      const pickedIds: string[] = findNodesInRect(loaded.nodes, 250, 120, 850, 260);
+      expect(pickedIds.length).assertEqual(2);
+      const pack: MindBoardPack = buildBoardPack('我的分享', loaded.nodes, loaded.edges, pickedIds);
+      expect(pack.format).assertEqual(BOARD_PACK_FORMAT);
+      expect(pack.nodes.length).assertEqual(2);
+      expect(pack.edges.length).assertEqual(1); // 仅保留内部边 fileNode -> excerptNode
+      expect(pack.fileRefs.length).assertEqual(1); // 按 fileId 去重
+      const parsedPack: MindBoardPack | null = parseBoardPack(serializeBoardPack(pack));
+      expect(parsedPack !== null).assertTrue();
+      if (parsedPack !== null) {
+        const imported: MergedSubgraphResult = mergeSubgraphIntoDocument(
+          loaded.nodes,
+          loaded.edges,
+          parsedPack.nodes,
+          parsedPack.edges,
+          60,
+          60
+        );
+        expect(imported.nodes.length).assertEqual(6);
+        expect(imported.edges.length).assertEqual(4);
+        expect(imported.addedNodeIds.length).assertEqual(2);
+      }
+
+      // 坐标换算、缩放中心锚点、吸附与适配
+      const worldPt: BoardPoint = screenToWorld(220, 180, vp);
+      const roundTrip: BoardPoint = worldToScreen(worldPt.x, worldPt.y, vp);
+      expect(Math.abs(roundTrip.x - 220) < 0.5).assertTrue();
+      expect(Math.abs(roundTrip.y - 180) < 0.5).assertTrue();
+      const zoomed: MindBoardViewport = zoomViewportAroundPoint(vp, 2.0, 300, 200);
+      const beforeZoomWorld: BoardPoint = screenToWorld(300, 200, vp);
+      const afterZoomWorld: BoardPoint = screenToWorld(300, 200, zoomed);
+      expect(Math.abs(beforeZoomWorld.x - afterZoomWorld.x) < 1).assertTrue();
+      expect(snapBoardCoord(31, true)).assertEqual(40);
+      expect(computeFitViewport(loaded.nodes, 800, 600).scale > 0.25).assertTrue();
+
+      // 树形自动整理与连线命中检测
+      const laidOut: MindBoardNode[] = autoLayoutMindTree(loaded.nodes, loaded.edges);
+      expect(laidOut.length).assertEqual(4);
+      const straightHit: string = hitTestBoardEdge(254, 40, loaded.nodes, loaded.edges, 6);
+      expect(straightHit).assertEqual(e1.id);
+
+      // 删除所有节点后应清空 board 字段且保留其他数据
+      const cleared: string = embedBoardInCanvasJson(merged, [], []);
+      expect(countBoardNodes(cleared)).assertEqual(0);
+      expect(cleared.indexOf('"viewport"')).assertEqual(-1);
+      expect(countAudioAttachments(cleared)).assertEqual(1);
+
+      // 网页超链接 / 地图导航标 / 联系人关系人 / 图片缩略图尺寸
+      expect(isBoardImageName('demo.PNG', '')).assertTrue();
+      expect(isBoardImageName('note.md', 'text/markdown')).assertFalse();
+      expect(normalizeBoardUrl('example.com')).assertEqual('https://example.com');
+      const imgNode: MindBoardNode = newFileBoardNode(
+        { fileId: 'img_1', name: '白板.jpg', mime: 'image/jpeg', size: 20480 },
+        0,
+        0
+      );
+      expect(imgNode.h > 100).assertTrue();
+      const linkNode: MindBoardNode = newLinkBoardNode({ url: 'gravity.local', title: '文档' }, 10, 20);
+      const mapNode: MindBoardNode = newMapBoardNode({ label: '公司', address: '深圳湾科技生态园' }, 40, 60);
+      const contactNode: MindBoardNode = newContactBoardNode({ contactId: 'c1', name: '王总', title: '负责人' }, 80, 100);
+      const extJson: string = embedBoardInCanvasJson('', [imgNode, linkNode, mapNode, contactNode], []);
+      const extMd: string = formatBoardAsMarkdown(extractBoardFromCanvasJson(extJson));
+      expect(extMd.indexOf('https://gravity.local')).assertLarger(-1);
+      expect(extMd.indexOf('[地图] 公司')).assertLarger(-1);
+      expect(extMd.indexOf('[联系人] 王总')).assertLarger(-1);
+      expect(boardSearchText(extJson).indexOf('深圳湾科技生态园')).assertLarger(-1);
     });
   });
 }
