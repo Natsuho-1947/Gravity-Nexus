@@ -557,8 +557,18 @@ struct GNXSyncCoreTests {
         let repeatPull = try await coordinator.pullRemote(config: cfg, deviceLabel: "Mac mini", client: client)
         #expect(repeatPull.textToApplyLocally == nil)
 
+        // Re-copying previously pushed local text AFTER remote overwrote latest must push again!
+        let rePushed = try await coordinator.pushIfChanged(
+            text: "Hello Fold S",
+            config: cfg,
+            deviceLabel: "Mac mini",
+            client: client
+        )
+        #expect(rePushed != nil)
+        #expect(rePushed?.rev == 3)
+
         let cleared = try await client.clearClipboard()
-        #expect(cleared.rev == 3)
+        #expect(cleared.rev == 4)
         #expect(cleared.latest == nil)
 
         // Switching to a fresh backend starting at rev=1 must still auto-apply!

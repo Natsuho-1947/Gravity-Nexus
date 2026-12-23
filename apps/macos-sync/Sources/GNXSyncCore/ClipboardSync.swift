@@ -365,6 +365,7 @@ public actor ClipboardSyncCoordinator {
             retentionMinutes: config.retentionMinutes
         )
         lastPushedSha256 = sha
+        lastAppliedRemoteSha256 = ""
         lastRemoteRev = result.rev
         if let latest = result.latest {
             lastRemoteEntryId = latest.id
@@ -394,6 +395,10 @@ public actor ClipboardSyncCoordinator {
                 lastRemoteRev = snapshot.rev
                 lastRemoteEntryId = latest.id
                 let fromOtherEndpoint = (latest.sourcePlatform != "macos" || latest.sourceDevice != deviceLabel)
+                if fromOtherEndpoint && latest.sha256 != lastPushedSha256 {
+                    // 远端已覆盖最新内容：清除旧推送指纹，确保本机之后重新复制同一旧文本仍会再次上传
+                    lastPushedSha256 = ""
+                }
                 if config.autoWriteToPasteboard,
                    latest.sha256 != lastPushedSha256,
                    latest.sha256 != lastAppliedRemoteSha256,
@@ -405,6 +410,8 @@ public actor ClipboardSyncCoordinator {
         } else {
             lastRemoteRev = snapshot.rev
             lastRemoteEntryId = ""
+            lastPushedSha256 = ""
+            lastAppliedRemoteSha256 = ""
         }
 
         return ClipboardPullOutcome(snapshot: snapshot, textToApplyLocally: applyText)
