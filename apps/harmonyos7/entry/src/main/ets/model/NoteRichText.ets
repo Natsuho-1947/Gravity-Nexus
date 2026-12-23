@@ -156,6 +156,21 @@ export interface NoteTodoItem {
   done: boolean;
 }
 
+export const AUDIO_MAX_BYTES: number = 64 * 1024 * 1024;
+export const AUDIO_SUPPORTED_EXTS: string[] = ['.m4a', '.mp3', '.wav', '.aac', '.ogg', '.flac', '.amr'];
+
+export interface NoteAudioAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  durationSec: number;
+  remoteFileId?: string;
+  localPath?: string;
+  status?: string; // 'local' | 'uploading' | 'synced' | 'error'
+  transcript?: string; // 预留后续 Agent / Whisper 转文字结果
+}
+
 export const SKETCH_PAPER_BLANK: string = 'blank';
 export const SKETCH_PAPER_LINED: string = 'lined';
 export const SKETCH_PAPER_GRID: string = 'grid';
@@ -243,6 +258,7 @@ export interface SketchDocument {
 export interface CanvasDataContainer {
   richText?: RichTextPayload;
   todos?: NoteTodoItem[];
+  attachments?: NoteAudioAttachment[];
   strokes?: Object[];
   sketchBg?: string;
   nodes?: Object[];
@@ -543,6 +559,7 @@ function parseCanvasContainer(canvasJson: string): CanvasDataContainer {
 function hasExtraCanvasFields(container: CanvasDataContainer): boolean {
   return container.strokes !== undefined
     || container.sketchBg !== undefined
+    || container.attachments !== undefined
     || container.nodes !== undefined
     || container.edges !== undefined
     || container.viewport !== undefined
@@ -569,6 +586,9 @@ export function embedRichTextInCanvasJson(
   }
   if (container.sketchBg !== undefined) {
     next.sketchBg = container.sketchBg;
+  }
+  if (container.attachments !== undefined) {
+    next.attachments = container.attachments;
   }
   if (container.nodes !== undefined) {
     next.nodes = container.nodes;
@@ -653,6 +673,9 @@ export function embedTodosInCanvasJson(existingCanvasJson: string, rawTodos: Not
   }
   if (container.sketchBg !== undefined) {
     next.sketchBg = container.sketchBg;
+  }
+  if (container.attachments !== undefined) {
+    next.attachments = container.attachments;
   }
   if (container.nodes !== undefined) {
     next.nodes = container.nodes;
@@ -1214,6 +1237,9 @@ export function embedSketchInCanvasJson(
   if (container.todos !== undefined) {
     next.todos = container.todos;
   }
+  if (container.attachments !== undefined) {
+    next.attachments = container.attachments;
+  }
   if (container.nodes !== undefined) {
     next.nodes = container.nodes;
   }
@@ -1261,4 +1287,181 @@ export function extractSketchFromCanvasJson(canvasJson: string): SketchDocument 
 
 export function countSketchStrokes(canvasJson: string): number {
   return extractSketchFromCanvasJson(canvasJson).strokes.length;
+}
+
+let audioSeqCounter: number = 0;
+
+export function audioFileExt(name: string): string {
+  const clean: string = name.trim().toLowerCase();
+  const dot: number = clean.lastIndexOf('.');
+  if (dot < 0 || dot >= clean.length - 1) {
+    return '';
+  }
+  return clean.substring(dot);
+}
+
+export function isSupportedAudioName(name: string): boolean {
+  const ext: string = audioFileExt(name);
+  return AUDIO_SUPPORTED_EXTS.indexOf(ext) >= 0;
+}
+
+export function guessAudioMime(name: string): string {
+  const ext: string = audioFileExt(name);
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.ogg') return 'audio/ogg';
+  if (ext === '.flac') return 'audio/flac';
+  if (ext === '.amr') return 'audio/amr';
+  if (ext === '.aac') return 'audio/aac';
+  return 'audio/mp4';
+}
+
+export function formatAudioDuration(seconds: number): string {
+  const safe: number = (isNaN(seconds) || seconds < 0) ? 0 : Math.floor(seconds);
+  const mins: number = Math.floor(safe / 60);
+  const secs: number = safe % 60;
+  const mm: string = mins < 10 ? ('0' + String(mins)) : String(mins);
+  const ss: string = secs < 10 ? ('0' + String(secs)) : String(secs);
+  return mm + ':' + ss;
+}
+
+export function formatAudioSize(bytes: number): string {
+  if (isNaN(bytes) || bytes <= 0) {
+    return '0 KB';
+  }
+  if (bytes < 1024) {
+    return String(Math.round(bytes)) + ' B';
+  }
+  if (bytes < 1024 * 1024) {
+    return (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KB';
+  }
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+export function newAudioAttachmentId(): string {
+  audioSeqCounter += 1;
+  return 'aud_' + Date.now().toString(36) + '_' + audioSeqCounter.toString(36);
+}
+
+export function newAudioAttachment(
+  id: string,
+  name: string,
+  size: number,
+  durationSec: number,
+  localPath: string
+): NoteAudioAttachment {
+  const safeName: string = name.trim() === '' ? '录音.m4a' : name.trim();
+  return {
+    id: id.trim() === '' ? newAudioAttachmentId() : id.trim(),
+    name: safeName,
+    mime: guessAudioMime(safeName),
+    size: Math.max(0, Math.round(size)),
+    durationSec: Math.max(0, Math.round(durationSec)),
+    localPath: localPath,
+    status: 'local'
+  };
+}
+
+export function normalizeNoteAttachments(raw: NoteAudioAttachment[] | undefined): NoteAudioAttachment[] {
+  if (raw === undefined || !(raw instanceof Array)) {
+    return [];
+  }
+  const out: NoteAudioAttachment[] = [];
+  for (const item of raw) {
+    if (item === undefined || item === null || typeof item !== 'object') {
+      continue;
+    }
+    const idStr: string = typeof item.id === 'string' && item.id.trim() !== ''
+      ? item.id.trim()
+      : newAudioAttachmentId();
+    const nameStr: string = typeof item.name === 'string' && item.name.trim() !== ''
+      ? item.name.trim()
+      : '录音.m4a';
+    const mimeStr: string = typeof item.mime === 'string' && item.mime.trim() !== ''
+      ? item.mime.trim()
+      : guessAudioMime(nameStr);
+    const sizeNum: number = (typeof item.size === 'number' && !isNaN(item.size) && item.size >= 0)
+      ? Math.round(item.size)
+      : 0;
+    const durNum: number = (typeof item.durationSec === 'number' && !isNaN(item.durationSec) && item.durationSec >= 0)
+      ? Math.round(item.durationSec)
+      : 0;
+    const clean: NoteAudioAttachment = {
+      id: idStr,
+      name: nameStr,
+      mime: mimeStr,
+      size: sizeNum,
+      durationSec: durNum
+    };
+    if (typeof item.remoteFileId === 'string' && item.remoteFileId.trim() !== '') {
+      clean.remoteFileId = item.remoteFileId.trim();
+    }
+    if (typeof item.localPath === 'string' && item.localPath.trim() !== '') {
+      clean.localPath = item.localPath.trim();
+    }
+    if (typeof item.status === 'string' && item.status.trim() !== '') {
+      clean.status = item.status.trim();
+    } else if (clean.remoteFileId !== undefined) {
+      clean.status = 'synced';
+    } else {
+      clean.status = 'local';
+    }
+    if (typeof item.transcript === 'string' && item.transcript.trim() !== '') {
+      clean.transcript = item.transcript;
+    }
+    out.push(clean);
+  }
+  return out;
+}
+
+export function embedAttachmentsInCanvasJson(
+  existingCanvasJson: string,
+  rawAttachments: NoteAudioAttachment[]
+): string {
+  const container: CanvasDataContainer = parseCanvasContainer(existingCanvasJson);
+  const next: CanvasDataContainer = {};
+  if (container.richText !== undefined) {
+    next.richText = container.richText;
+  }
+  if (container.todos !== undefined) {
+    next.todos = container.todos;
+  }
+  if (container.strokes !== undefined) {
+    next.strokes = container.strokes;
+  }
+  if (container.sketchBg !== undefined) {
+    next.sketchBg = container.sketchBg;
+  }
+  if (container.nodes !== undefined) {
+    next.nodes = container.nodes;
+  }
+  if (container.edges !== undefined) {
+    next.edges = container.edges;
+  }
+  if (container.viewport !== undefined) {
+    next.viewport = container.viewport;
+  }
+  if (container.version !== undefined) {
+    next.version = container.version;
+  }
+  const cleanList: NoteAudioAttachment[] = normalizeNoteAttachments(rawAttachments);
+  if (cleanList.length > 0) {
+    next.attachments = cleanList;
+  }
+  if (next.richText === undefined && next.todos === undefined && !hasExtraCanvasFields(next)) {
+    return '';
+  }
+  return JSON.stringify(next);
+}
+
+export function extractAttachmentsFromCanvasJson(canvasJson: string): NoteAudioAttachment[] {
+  if (canvasJson.trim() === '') {
+    return [];
+  }
+  const container: CanvasDataContainer = parseCanvasContainer(canvasJson);
+  return normalizeNoteAttachments(container.attachments);
+}
+
+export function countAudioAttachments(canvasJson: string): number {
+  return extractAttachmentsFromCanvasJson(canvasJson).length;
 }
