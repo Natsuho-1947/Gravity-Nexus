@@ -1949,7 +1949,6 @@ export struct MindBoardView {
             if (vertical === 0 || isNaN(vertical)) {
               return;
             }
-            ev.stopPropagation();
             const factorRaw: number = Math.pow(0.994, vertical);
             const factor: number = Math.max(0.76, Math.min(1.32, factorRaw));
             const anchorX: number = !isNaN(ev.x) ? ev.x : (this.canvasW / 2);
@@ -2120,8 +2119,7 @@ export struct MindBoardView {
                 NoteBoardFileService.openFileExternally(
                   this.getHostCtx(),
                   this.previewLocalPath,
-                  this.previewRef.name,
-                  this.previewRef.mime
+                  this.previewRef.name
                 ).catch(() => {
                   this.previewError = '系统打开失败，请确认设备已安装对应应用';
                 });

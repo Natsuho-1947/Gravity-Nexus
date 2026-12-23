@@ -249,10 +249,9 @@ export class NoteBoardFileService {
   static async openFileExternally(
     context: common.Context | undefined,
     filePath: string,
-    name: string,
-    mime: string
+    name: string
   ): Promise<FileOpenResult> {
-    return await FileOpener.openPathOrUri(context, filePath, name, mime);
+    return await FileOpener.openPathOrUri(context, filePath, name);
   }
 
   static async copyTextToClipboard(text: string): Promise<void> {
