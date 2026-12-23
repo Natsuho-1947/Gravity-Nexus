@@ -3172,7 +3172,7 @@ export struct NotesPage {
               .fontSize(12)
               .fontColor(ThemeStore.textTertiary(this.textLight))
           }
-          Text('跨端实时同步 Markdown · 预留 M-Pencil 手写画板与无限思维画板')
+          Text('跨端实时同步Markdown')
             .fontSize(11)
             .fontColor(ThemeStore.textSecondary(this.textLight))
             .maxLines(1)
