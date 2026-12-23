@@ -3125,47 +3125,6 @@ export struct NotesPage {
             .width('100%')
         }
 
-        if (this.confirmDeleteNoteId !== '') {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(14)
-              .fontColor([$r('app.color.gnx_error')])
-            Text('删除「' + this.confirmDeleteNoteTitle + '」？')
-              .fontSize(12)
-              .fontColor(ThemeStore.textPrimary(this.textLight))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            MacFloat({ radius: 8 }) {
-              Text('取消')
-                .fontSize(11)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .borderRadius(8)
-                .backgroundColor(ThemeStore.navBg(this.themeId))
-                .onClick(() => {
-                  this.confirmDeleteNoteId = '';
-                  this.confirmDeleteNoteTitle = '';
-                })
-            }
-            MacFloat({ radius: 8 }) {
-              Text('确认删除')
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFF')
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .borderRadius(8)
-                .backgroundColor($r('app.color.gnx_error'))
-                .onClick(() => {
-                  this.executeConfirmedDelete();
-                })
-            }
-          }
-          .width('100%')
-          .padding({ left: 24, right: 24, top: 6, bottom: 6 })
-          .alignItems(VerticalAlign.Center)
-        }
-
         Scroll() {
           Column({ space: 12 }) {
             if (this.visibleNotes.length === 0) {
@@ -3209,6 +3168,100 @@ export struct NotesPage {
       }
       .width('100%')
       .height('100%')
+
+      if (this.confirmDeleteNoteId !== '') {
+        // 居中卡片二次确认弹窗（scrim 与卡片为兄弟节点，点击空白处关闭，零系统模态崩溃风险）
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('rgba(0, 0, 0, 0.36)')
+          .backdropBlur(10)
+          .onClick(() => {
+            this.confirmDeleteNoteId = '';
+            this.confirmDeleteNoteTitle = '';
+          })
+
+        Column({ space: 14 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Circle({ width: 34, height: 34 })
+                .fill('rgba(217, 48, 37, 0.14)')
+              SymbolGlyph($r('sys.symbol.trash'))
+                .fontSize(16)
+                .fontColor([$r('app.color.gnx_error')])
+            }
+            .width(34)
+            .height(34)
+
+            Column({ space: 2 }) {
+              Text('删除笔记')
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('删除后将同步到各设备')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+
+          Text('确定要删除「' + this.confirmDeleteNoteTitle + '」吗？此操作无法撤销。')
+            .fontSize(13)
+            .lineHeight(20)
+            .fontColor(ThemeStore.textSecondary(this.textLight))
+            .width('100%')
+
+          Row({ space: 10 }) {
+            Column() {
+              MacFloat({ radius: 10 }) {
+                Text('取消')
+                  .fontSize(13)
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+                  .padding({ top: 9, bottom: 9 })
+                  .borderRadius(10)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    this.confirmDeleteNoteId = '';
+                    this.confirmDeleteNoteTitle = '';
+                  })
+              }
+            }
+            .layoutWeight(1)
+
+            Column() {
+              MacFloat({ radius: 10 }) {
+                Text('确认删除')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+                  .padding({ top: 9, bottom: 9 })
+                  .borderRadius(10)
+                  .backgroundColor($r('app.color.gnx_error'))
+                  .onClick(() => {
+                    this.executeConfirmedDelete();
+                  })
+              }
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+        }
+        .width(320)
+        .padding(20)
+        .borderRadius(18)
+        .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+        .border(ThemeStore.glassBorder(this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+        .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.28)', offsetY: 10 })
+        .onClick(() => {
+          // 阻止卡片内点击穿透至背景 scrim
+        })
+      }
 
       if (this.editorOpen) {
         NoteEditorSheet({
