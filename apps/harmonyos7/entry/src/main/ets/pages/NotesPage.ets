@@ -6,6 +6,8 @@ import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
 import { RainbowColorButton } from '../components/RainbowColorButton';
 import { SketchCanvasView, SketchThumbnail } from '../components/SketchCanvasView';
+import { MindBoardThumbnail, MindBoardView } from '../components/MindBoardView';
+import { countBoardNodes } from '../model/NoteBoardModel';
 import { NoteAudioSection } from '../components/NoteAudioSection';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
@@ -2892,33 +2894,18 @@ struct NoteEditorSheet {
             }
           })
         } else {
-          Column({ space: 12 }) {
-            SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-              .fontSize(36)
-              .fontColor([ThemeStore.accent(this.themeId)])
-            Text('思维路线无限画板（阶段 3 开发）')
-              .fontSize(17)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeStore.textPrimary(this.textLight))
-            Text('节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
-              .fontSize(12)
-              .fontColor(ThemeStore.textSecondary(this.textLight))
-              .textAlign(TextAlign.Center)
-              .padding({ left: 32, right: 32 })
-            Text('切回「文字备忘」继续编辑')
-              .fontSize(12)
-              .fontColor(ThemeStore.accent(this.themeId))
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .borderRadius(8)
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .onClick(() => {
-                this.switchEditorMode('markdown');
-              })
-          }
-          .width(this.outerWidthAttr())
-          .height(this.bodyAreaHeightAttr())
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
+          MindBoardView({
+            sessionKey: String(this.editorSessionKey),
+            initialCanvasJson: this.draftCanvasJson,
+            noteTitle: this.draftTitle,
+            viewWidth: this.activePaneWidth(),
+            viewHeight: this.bodyAreaHeightVp(),
+            onCanvasJsonChange: (nextJson: string): void => {
+              this.draftCanvasJson = nextJson;
+              this.draftDirty = true;
+              this.editorHint = '';
+            }
+          })
         }
       }
       .width(this.outerWidthAttr())
@@ -3374,12 +3361,13 @@ export struct NotesPage {
       note,
       this.todosOf(note),
       countSketchStrokes(note.canvasJson),
-      countAudioAttachments(note.canvasJson)
+      countAudioAttachments(note.canvasJson),
+      countBoardNodes(note.canvasJson)
     )
   }
 
   @Builder
-  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[], sketchCount: number, audioCount: number) {
+  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[], sketchCount: number, audioCount: number, boardCount: number) {
     MacFloat({ lift: -1.5, radius: 16 }) {
       GlassCard({ interactive: true }) {
         Column({ space: 8 }) {
@@ -3407,6 +3395,16 @@ export struct NotesPage {
 
             if (audioCount > 0) {
               Text('♪ ' + String(audioCount))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.accent(this.themeId))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+
+            if (boardCount > 0) {
+              Text(String(boardCount) + ' 节点')
                 .fontSize(10)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeStore.accent(this.themeId))
@@ -3449,15 +3447,22 @@ export struct NotesPage {
             })
           }
 
+          if (boardCount > 0) {
+            MindBoardThumbnail({
+              canvasJson: note.canvasJson,
+              thumbHeight: 96
+            })
+          }
+
           if (note.content.trim() !== '') {
             Text(note.content)
               .fontSize(13)
               .lineHeight(19)
               .fontColor(ThemeStore.textSecondary(this.textLight))
-              .maxLines((todos.length > 0 || sketchCount > 0) ? 3 : 7)
+              .maxLines((todos.length > 0 || sketchCount > 0 || boardCount > 0) ? 3 : 7)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-          } else if (todos.length === 0 && sketchCount === 0 && audioCount === 0) {
+          } else if (todos.length === 0 && sketchCount === 0 && audioCount === 0 && boardCount === 0) {
             Text('（' + this.kindLabel(note.kind) + '，点击打开编辑）')
               .fontSize(12)
               .fontColor(ThemeStore.textTertiary(this.textLight))
