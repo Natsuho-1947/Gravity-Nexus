@@ -8,6 +8,9 @@
  * - 防误触：支持一键开启「仅笔」（忽略 `SourceTool.Finger`，保留 `SourceTool.Pen` 与鼠标）；
  * - 颜色复用既有 `RainbowColorButton`（HSV 圆形色盘），所有按钮统一使用 `MacFloat`，圆形色标均使用 `stroke()`。
  */
+import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { stylusInteraction } from '@kit.Penkit';
 import {
   DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
@@ -26,6 +29,7 @@ import {
   computeSketchBounds,
   embedSketchInCanvasJson,
   extractSketchFromCanvasJson,
+  isPenFamilyTool,
   isPointNearStroke,
   newSketchStroke,
   normalizeHexColor,
@@ -41,12 +45,17 @@ import {
   SKETCH_PAPER_LINED,
   SKETCH_PRESET_COLORS_DARK,
   SKETCH_PRESET_COLORS_LIGHT,
+  SKETCH_TOOL_BALLPOINT,
+  SKETCH_TOOL_BRUSH,
   SKETCH_TOOL_ERASER,
   SKETCH_TOOL_HIGHLIGHTER,
   SKETCH_TOOL_PEN,
+  SKETCH_TOOL_PENCIL,
   SketchBounds,
   SketchDocument,
   sketchStrokeWidthAt,
+  sketchToolAlpha,
+  sketchToolLabel,
   utf8ByteLength
 } from '../model/NoteRichText';
 import { MacFloat } from './MacFloat';
@@ -55,7 +64,31 @@ import { RainbowColorButton } from './RainbowColorButton';
 const MAX_UNDO_DEPTH: number = 40;
 const MIN_POINT_DIST_VP: number = 1.6;
 const TOOLBAR_HEIGHT_EST_VP: number = 52;
-const HIGHLIGHTER_ALPHA: number = 0.30;
+const STYLUS_DOMAIN: number = 0x0013;
+const STYLUS_TAG: string = 'GNXSketch';
+
+class BrushOption {
+  key: string;
+  label: string;
+  desc: string;
+  defaultWidth: number;
+  sampleAlpha: number;
+
+  constructor(key: string, label: string, desc: string, defaultWidth: number, sampleAlpha: number) {
+    this.key = key;
+    this.label = label;
+    this.desc = desc;
+    this.defaultWidth = defaultWidth;
+    this.sampleAlpha = sampleAlpha;
+  }
+}
+
+const PEN_BRUSH_OPTIONS: BrushOption[] = [
+  new BrushOption(SKETCH_TOOL_PEN, '钢笔', '压感收锋 · 适合写字与签名', 3.5, 1.0),
+  new BrushOption(SKETCH_TOOL_BALLPOINT, '圆珠笔', '均匀顺滑 · 适合记小字与速记', 2.5, 1.0),
+  new BrushOption(SKETCH_TOOL_PENCIL, '铅笔', '柔和半透 · 适合草稿与线框', 2.5, 0.70),
+  new BrushOption(SKETCH_TOOL_BRUSH, '毛笔', '大动态压感 · 适合圈重点与批注', 6.0, 1.0)
+];
 
 function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: NoteSketchStroke): void {
   const pts: number[] = stroke.pts;
@@ -63,12 +96,13 @@ function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: NoteSketchStrok
     return;
   }
   const isHighlighter: boolean = stroke.tool === SKETCH_TOOL_HIGHLIGHTER;
+  const isContinuousAlpha: boolean = isHighlighter || stroke.tool === SKETCH_TOOL_PENCIL;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = stroke.color;
   ctx.fillStyle = stroke.color;
-  ctx.globalAlpha = isHighlighter ? HIGHLIGHTER_ALPHA : 1.0;
+  ctx.globalAlpha = sketchToolAlpha(stroke.tool);
 
   if (pts.length < 6) {
     const r: number = Math.max(0.8, sketchStrokeWidthAt(stroke.width, stroke.tool, pts[2]) / 2);
@@ -79,8 +113,11 @@ function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: NoteSketchStrok
     return;
   }
 
-  if (isHighlighter) {
-    ctx.lineWidth = clampSketchWidth(stroke.width, SKETCH_TOOL_HIGHLIGHTER);
+  // 半透明笔具（荧光笔 / 铅笔）用单条连续二次贝塞尔路径，避免线段接缝叠加发深
+  if (isContinuousAlpha) {
+    ctx.lineWidth = isHighlighter
+      ? clampSketchWidth(stroke.width, SKETCH_TOOL_HIGHLIGHTER)
+      : clampSketchWidth(stroke.width, stroke.tool);
     ctx.beginPath();
     ctx.moveTo(pts[0], pts[1]);
     for (let i = 3; i + 2 < pts.length; i += 3) {
@@ -99,7 +136,7 @@ function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: NoteSketchStrok
     return;
   }
 
-  // 钢笔：分段二次贝塞尔中点平滑 + 压感动态线宽
+  // 实色压感笔具（钢笔 / 圆珠笔 / 毛笔）：分段二次贝塞尔中点平滑 + 动态线宽
   let prevMidX: number = pts[0];
   let prevMidY: number = pts[1];
   for (let i = 3; i + 2 < pts.length; i += 3) {
@@ -111,7 +148,7 @@ function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: NoteSketchStrok
     const curP: number = pts[i + 2];
     const midX: number = (prevX + curX) / 2;
     const midY: number = (prevY + curY) / 2;
-    ctx.lineWidth = sketchStrokeWidthAt(stroke.width, SKETCH_TOOL_PEN, (prevP + curP) / 2);
+    ctx.lineWidth = sketchStrokeWidthAt(stroke.width, stroke.tool, (prevP + curP) / 2);
     ctx.beginPath();
     ctx.moveTo(prevMidX, prevMidY);
     ctx.quadraticCurveTo(prevX, prevY, midX, midY);
@@ -120,7 +157,7 @@ function drawSingleStroke(ctx: CanvasRenderingContext2D, stroke: NoteSketchStrok
     prevMidY = midY;
   }
   const lastIdx: number = Math.floor(pts.length / 3) * 3 - 3;
-  ctx.lineWidth = sketchStrokeWidthAt(stroke.width, SKETCH_TOOL_PEN, pts[lastIdx + 2]);
+  ctx.lineWidth = sketchStrokeWidthAt(stroke.width, stroke.tool, pts[lastIdx + 2]);
   ctx.beginPath();
   ctx.moveTo(prevMidX, prevMidY);
   ctx.lineTo(pts[lastIdx], pts[lastIdx + 1]);
@@ -193,6 +230,7 @@ export struct SketchCanvasView {
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) @Watch('onThemeChange') private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
 
   @State private activeTool: string = SKETCH_TOOL_PEN;
+  @State private lastPenTool: string = SKETCH_TOOL_PEN;
   @State private penColor: string = '#34D399';
   @State private penWidth: number = 3.5;
   @State private highlighterWidth: number = 18;
@@ -200,12 +238,24 @@ export struct SketchCanvasView {
   @State private paperStyle: string = SKETCH_PAPER_BLANK;
   @State private penOnly: boolean = false;
   @State private showWidthPopover: boolean = false;
+  @State private showBrushPopover: boolean = false;
   @State private confirmClear: boolean = false;
   @State private canUndo: boolean = false;
   @State private canRedo: boolean = false;
   @State private strokeCount: number = 0;
   @State private statusHint: string = '';
+  @State private stylusToast: string = '';
   @State private toolbarHeightVp: number = TOOLBAR_HEIGHT_EST_VP;
+
+  private lastNonEraserTool: string = SKETCH_TOOL_PEN;
+  private stylusToastTimer: number = -1;
+  private stylusSubscribed: boolean = false;
+  private doubleTapHandler: (event: stylusInteraction.DoubleTapEvent) => void = (_ev: stylusInteraction.DoubleTapEvent): void => {
+    this.toggleEraserFromStylus('双击');
+  };
+  private squeezeHandler: (event: stylusInteraction.SqueezeEvent) => void = (_ev: stylusInteraction.SqueezeEvent): void => {
+    this.toggleEraserFromStylus('轻捏');
+  };
 
   private strokes: NoteSketchStroke[] = [];
   private activeStroke: NoteSketchStroke | null = null;
@@ -232,6 +282,94 @@ export struct SketchCanvasView {
   aboutToAppear(): void {
     this.penColor = this.isDarkSurface() ? SKETCH_PRESET_COLORS_DARK[0] : SKETCH_PRESET_COLORS_LIGHT[0];
     this.loadFromProps();
+    this.subscribeStylusButtons();
+  }
+
+  aboutToDisappear(): void {
+    this.unsubscribeStylusButtons();
+    if (this.stylusToastTimer >= 0) {
+      clearTimeout(this.stylusToastTimer);
+      this.stylusToastTimer = -1;
+    }
+  }
+
+  private subscribeStylusButtons(): void {
+    if (this.stylusSubscribed) {
+      return;
+    }
+    try {
+      if (!canIUse('SystemCapability.Stylus.StylusService')) {
+        return;
+      }
+      stylusInteraction.on('doubleTap', this.doubleTapHandler);
+      this.stylusSubscribed = true;
+    } catch (e) {
+      const err: BusinessError = e as BusinessError;
+      const msg: string = err.message !== '' ? err.message : String(err.code);
+      hilog.warn(STYLUS_DOMAIN, STYLUS_TAG, 'doubleTap subscribe skipped: %{public}s', msg);
+    }
+    try {
+      if (canIUse('SystemCapability.Stylus.StylusService')) {
+        stylusInteraction.on('squeeze', this.squeezeHandler);
+        this.stylusSubscribed = true;
+      }
+    } catch (e) {
+      const err: BusinessError = e as BusinessError;
+      const msg: string = err.message !== '' ? err.message : String(err.code);
+      hilog.warn(STYLUS_DOMAIN, STYLUS_TAG, 'squeeze subscribe skipped: %{public}s', msg);
+    }
+  }
+
+  private unsubscribeStylusButtons(): void {
+    if (!this.stylusSubscribed) {
+      return;
+    }
+    this.stylusSubscribed = false;
+    try {
+      stylusInteraction.off('doubleTap', this.doubleTapHandler);
+    } catch (_e) {
+      // ignore
+    }
+    try {
+      stylusInteraction.off('squeeze', this.squeezeHandler);
+    } catch (_e) {
+      // ignore
+    }
+  }
+
+  private showStylusFeedback(text: string): void {
+    this.stylusToast = text;
+    if (this.stylusToastTimer >= 0) {
+      clearTimeout(this.stylusToastTimer);
+    }
+    this.stylusToastTimer = setTimeout(() => {
+      this.stylusToastTimer = -1;
+      this.stylusToast = '';
+    }, 1500);
+  }
+
+  private toggleEraserFromStylus(gestureLabel: string): void {
+    this.showBrushPopover = false;
+    this.showWidthPopover = false;
+    this.confirmClear = false;
+    if (this.activeTool === SKETCH_TOOL_ERASER) {
+      const restore: string = this.lastNonEraserTool === SKETCH_TOOL_ERASER ? this.lastPenTool : this.lastNonEraserTool;
+      this.activeTool = restore;
+      this.showStylusFeedback('M-Pencil ' + gestureLabel + '：切回' + sketchToolLabel(restore));
+    } else {
+      this.lastNonEraserTool = this.activeTool;
+      this.activeTool = SKETCH_TOOL_ERASER;
+      this.showStylusFeedback('M-Pencil ' + gestureLabel + '：已切换橡皮');
+    }
+  }
+
+  private selectPenBrush(opt: BrushOption): void {
+    this.activeTool = opt.key;
+    this.lastPenTool = opt.key;
+    this.lastNonEraserTool = opt.key;
+    this.penWidth = opt.defaultWidth;
+    this.showBrushPopover = false;
+    this.confirmClear = false;
   }
 
   private isDarkSurface(): boolean {
@@ -462,6 +600,9 @@ export struct SketchCanvasView {
     if (this.showWidthPopover) {
       this.showWidthPopover = false;
     }
+    if (this.showBrushPopover) {
+      this.showBrushPopover = false;
+    }
     if (this.confirmClear) {
       this.confirmClear = false;
     }
@@ -573,7 +714,7 @@ export struct SketchCanvasView {
         if (toolKey === SKETCH_TOOL_PEN) {
           SymbolGlyph($r('sys.symbol.square_and_pencil'))
             .fontSize(12)
-            .fontColor([this.activeTool === toolKey
+            .fontColor([isPenFamilyTool(this.activeTool)
               ? ThemeStore.onAccent(this.themeId)
               : ThemeStore.textSecondary(this.textLight)])
         } else if (toolKey === SKETCH_TOOL_HIGHLIGHTER) {
@@ -598,24 +739,92 @@ export struct SketchCanvasView {
             })
         }
 
-        Text(label)
+        Text(toolKey === SKETCH_TOOL_PEN ? (sketchToolLabel(this.lastPenTool) + ' ▾') : label)
           .fontSize(11)
-          .fontWeight(this.activeTool === toolKey ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.activeTool === toolKey
+          .fontWeight((toolKey === SKETCH_TOOL_PEN ? isPenFamilyTool(this.activeTool) : this.activeTool === toolKey)
+            ? FontWeight.Medium
+            : FontWeight.Regular)
+          .fontColor((toolKey === SKETCH_TOOL_PEN ? isPenFamilyTool(this.activeTool) : this.activeTool === toolKey)
             ? ThemeStore.onAccent(this.themeId)
             : ThemeStore.textSecondary(this.textLight))
       }
       .height(28)
       .padding({ left: 9, right: 9 })
       .borderRadius(9)
-      .backgroundColor(this.activeTool === toolKey
+      .backgroundColor((toolKey === SKETCH_TOOL_PEN ? isPenFamilyTool(this.activeTool) : this.activeTool === toolKey)
         ? ThemeStore.accent(this.themeId)
         : ThemeStore.navBg(this.themeId))
       .onClick(() => {
-        this.activeTool = toolKey;
+        if (toolKey === SKETCH_TOOL_PEN) {
+          if (isPenFamilyTool(this.activeTool)) {
+            this.showBrushPopover = !this.showBrushPopover;
+            this.showWidthPopover = false;
+          } else {
+            this.activeTool = this.lastPenTool;
+            this.lastNonEraserTool = this.lastPenTool;
+            this.showBrushPopover = false;
+          }
+        } else {
+          this.activeTool = toolKey;
+          if (toolKey !== SKETCH_TOOL_ERASER) {
+            this.lastNonEraserTool = toolKey;
+          }
+          this.showBrushPopover = false;
+        }
         this.confirmClear = false;
       })
     }
+  }
+
+  @Builder
+  brushPopover() {
+    Column({ space: 4 }) {
+      ForEach(PEN_BRUSH_OPTIONS, (opt: BrushOption) => {
+        MacFloat({ radius: 9, showShadow: false }) {
+          Row({ space: 10 }) {
+            Row()
+              .width(18)
+              .height(Math.max(2, Math.min(7, opt.defaultWidth * 0.9)))
+              .borderRadius(4)
+              .backgroundColor(this.penColor)
+              .opacity(opt.sampleAlpha)
+
+            Column({ space: 1 }) {
+              Text(opt.label)
+                .fontSize(12)
+                .fontWeight(this.lastPenTool === opt.key ? FontWeight.Medium : FontWeight.Regular)
+                .fontColor(this.lastPenTool === opt.key
+                  ? ThemeStore.accent(this.themeId)
+                  : ThemeStore.textPrimary(this.textLight))
+              Text(opt.desc)
+                .fontSize(10)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            if (this.lastPenTool === opt.key) {
+              SymbolGlyph($r('sys.symbol.checkmark'))
+                .fontSize(12)
+                .fontColor([ThemeStore.accent(this.themeId)])
+            }
+          }
+          .width(216)
+          .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+          .borderRadius(9)
+          .backgroundColor(this.lastPenTool === opt.key ? ThemeStore.navBg(this.themeId) : Color.Transparent)
+          .onClick(() => {
+            this.selectPenBrush(opt);
+          })
+        }
+      }, (opt: BrushOption) => opt.key + '_' + (this.lastPenTool === opt.key ? '1' : '0') + '_' + this.penColor)
+    }
+    .padding(6)
+    .borderRadius(12)
+    .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+    .border({ width: 0.8, color: $r('app.color.gnx_glass_border') })
+    .shadow({ radius: 14, color: 'rgba(0, 0, 0, 0.20)', offsetY: 4 })
+    .margin({ left: 12, top: 10 })
   }
 
   @Builder
@@ -647,6 +856,7 @@ export struct SketchCanvasView {
             .backgroundColor(this.showWidthPopover ? ThemeStore.navBg(this.themeId) : 'rgba(128,128,128,0.10)')
             .onClick(() => {
               this.showWidthPopover = !this.showWidthPopover;
+              this.showBrushPopover = false;
               this.confirmClear = false;
             })
           }
@@ -677,7 +887,8 @@ export struct SketchCanvasView {
                 .onClick(() => {
                   this.penColor = hex;
                   if (this.activeTool === SKETCH_TOOL_ERASER) {
-                    this.activeTool = SKETCH_TOOL_PEN;
+                    this.activeTool = this.lastPenTool;
+                    this.lastNonEraserTool = this.lastPenTool;
                   }
                 })
               }
@@ -692,7 +903,8 @@ export struct SketchCanvasView {
                 if (picked !== '') {
                   this.penColor = picked;
                   if (this.activeTool === SKETCH_TOOL_ERASER) {
-                    this.activeTool = SKETCH_TOOL_PEN;
+                    this.activeTool = this.lastPenTool;
+                    this.lastNonEraserTool = this.lastPenTool;
                   }
                 }
               }
@@ -736,6 +948,8 @@ export struct SketchCanvasView {
           }
         }
         .alignItems(VerticalAlign.Center)
+        // 为横向 Scroll 内部按钮预留上下留白，避免 MacFloat 上浮与阴影被 Scroll 边界裁切（“隐形白墙”）
+        .padding({ top: 7, bottom: 7, left: 3, right: 3 })
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
@@ -791,7 +1005,7 @@ export struct SketchCanvasView {
       }
     }
     .width(this.outerWidthAttr())
-    .padding({ left: 24, right: 24, top: 8, bottom: 8 })
+    .padding({ left: 21, right: 24, top: 1, bottom: 1 })
     .alignItems(VerticalAlign.Center)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
       const h: number = Number(newArea.height);
@@ -849,6 +1063,28 @@ export struct SketchCanvasView {
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
           .hitTestBehavior(HitTestMode.None)
+        }
+
+        if (this.stylusToast !== '') {
+          Row() {
+            Text(this.stylusToast)
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .borderRadius(12)
+              .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+              .border({ width: 0.8, color: $r('app.color.gnx_glass_border') })
+              .shadow({ radius: 12, color: 'rgba(0, 0, 0, 0.16)', offsetY: 3 })
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .margin({ top: 10 })
+          .hitTestBehavior(HitTestMode.None)
+        }
+
+        if (this.showBrushPopover) {
+          this.brushPopover()
         }
 
         if (this.showWidthPopover) {

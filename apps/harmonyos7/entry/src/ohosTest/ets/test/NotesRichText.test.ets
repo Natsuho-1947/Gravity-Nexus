@@ -32,11 +32,16 @@ import {
   shiftBulletLinesOnInsertNewline,
   shiftBulletLinesOnMergeParagraphs,
   SKETCH_PAPER_GRID,
+  SKETCH_TOOL_BALLPOINT,
+  SKETCH_TOOL_BRUSH,
   SKETCH_TOOL_HIGHLIGHTER,
   SKETCH_TOOL_PEN,
+  SKETCH_TOOL_PENCIL,
   SketchBounds,
   SketchDocument,
   sketchStrokeWidthAt,
+  sketchToolAlpha,
+  sketchToolLabel,
   splitParagraphRanges,
   stripZeroWidth,
   todoSearchText,
@@ -195,6 +200,12 @@ export default function notesRichTextTest() {
       expect(normalizeTouchPressure(32767) > 0.49 && normalizeTouchPressure(32767) < 0.51).assertTrue();
       expect(sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0) > sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 0.2)).assertTrue();
       expect(sketchStrokeWidthAt(18, SKETCH_TOOL_HIGHLIGHTER, 0.1)).assertEqual(18);
+      // 多种笔具动态压感、透明度与标签
+      expect(sketchStrokeWidthAt(4, SKETCH_TOOL_BRUSH, 1.0) > sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0)).assertTrue();
+      expect(sketchStrokeWidthAt(4, SKETCH_TOOL_BALLPOINT, 1.0) - sketchStrokeWidthAt(4, SKETCH_TOOL_BALLPOINT, 0.2)
+        < sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0) - sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 0.2)).assertTrue();
+      expect(sketchToolAlpha(SKETCH_TOOL_PENCIL) < 1.0).assertTrue();
+      expect(sketchToolLabel(SKETCH_TOOL_BRUSH)).assertEqual('毛笔');
 
       const penStroke: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_PEN, '#34D399', 4, 10, 20, 0.6);
       penStroke.pts.push(110);
