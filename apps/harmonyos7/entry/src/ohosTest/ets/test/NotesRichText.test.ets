@@ -19,6 +19,7 @@ import {
   findNodesInRect,
   formatBoardAsMarkdown,
   hitTestBoardEdge,
+  isBoardImageName,
   MergedSubgraphResult,
   mergeSubgraphIntoDocument,
   MindBoardDocument,
@@ -28,8 +29,12 @@ import {
   MindBoardViewport,
   newBoardEdge,
   newBoardNode,
+  newContactBoardNode,
   newExcerptBoardNode,
   newFileBoardNode,
+  newLinkBoardNode,
+  newMapBoardNode,
+  normalizeBoardUrl,
   parseBoardPack,
   screenToWorld,
   serializeBoardPack,
@@ -499,6 +504,26 @@ export default function notesRichTextTest() {
       expect(countBoardNodes(cleared)).assertEqual(0);
       expect(cleared.indexOf('"viewport"')).assertEqual(-1);
       expect(countAudioAttachments(cleared)).assertEqual(1);
+
+      // 网页超链接 / 地图导航标 / 联系人关系人 / 图片缩略图尺寸
+      expect(isBoardImageName('demo.PNG', '')).assertTrue();
+      expect(isBoardImageName('note.md', 'text/markdown')).assertFalse();
+      expect(normalizeBoardUrl('example.com')).assertEqual('https://example.com');
+      const imgNode: MindBoardNode = newFileBoardNode(
+        { fileId: 'img_1', name: '白板.jpg', mime: 'image/jpeg', size: 20480 },
+        0,
+        0
+      );
+      expect(imgNode.h > 100).assertTrue();
+      const linkNode: MindBoardNode = newLinkBoardNode({ url: 'gravity.local', title: '文档' }, 10, 20);
+      const mapNode: MindBoardNode = newMapBoardNode({ label: '公司', address: '深圳湾科技生态园' }, 40, 60);
+      const contactNode: MindBoardNode = newContactBoardNode({ contactId: 'c1', name: '王总', title: '负责人' }, 80, 100);
+      const extJson: string = embedBoardInCanvasJson('', [imgNode, linkNode, mapNode, contactNode], []);
+      const extMd: string = formatBoardAsMarkdown(extractBoardFromCanvasJson(extJson));
+      expect(extMd.indexOf('https://gravity.local')).assertLarger(-1);
+      expect(extMd.indexOf('[地图] 公司')).assertLarger(-1);
+      expect(extMd.indexOf('[联系人] 王总')).assertLarger(-1);
+      expect(boardSearchText(extJson).indexOf('深圳湾科技生态园')).assertLarger(-1);
     });
   });
 }

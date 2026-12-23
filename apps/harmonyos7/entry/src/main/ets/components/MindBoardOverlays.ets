@@ -28,6 +28,7 @@ import {
   MindBoardPack
 } from '../model/NoteBoardModel';
 import { NoteBoardFileService } from '../model/NoteBoardFileService';
+import { FileThumbnailView } from './FileThumbnailView';
 import { MacFloat } from './MacFloat';
 
 @Component
@@ -301,11 +302,26 @@ export struct BoardFilePickerOverlay {
             Column({ space: 6 }) {
               ForEach(this.filteredFiles(), (item: FileMeta) => {
                 Row({ space: 8 }) {
-                  SymbolGlyph(NoteBoardFileService.isBoardPackFile(item.name)
-                    ? $r('sys.symbol.square_grid_2x2')
-                    : $r('sys.symbol.doc_plaintext'))
-                    .fontSize(15)
-                    .fontColor([ThemeStore.accent(this.themeId)])
+                  Stack({ alignContent: Alignment.Center }) {
+                    FileThumbnailView({
+                      fileId: item.id,
+                      fileName: item.name,
+                      mimeType: item.mimeType,
+                      fileSize: item.size,
+                      thumbW: 34,
+                      thumbH: 34,
+                      cornerRadius: 7,
+                      fallbackIcon: NoteBoardFileService.isBoardPackFile(item.name)
+                        ? $r('sys.symbol.square_grid_2x2')
+                        : (NoteBoardFileService.isImageFile(item.name, item.mimeType)
+                          ? $r('sys.symbol.picture')
+                          : $r('sys.symbol.doc_plaintext')),
+                      fallbackColor: ThemeStore.accent(this.themeId),
+                      fallbackSize: 18
+                    })
+                  }
+                  .width(34)
+                  .height(34)
                   Column({ space: 2 }) {
                     Text(item.name)
                       .fontSize(12)
@@ -457,6 +473,18 @@ export struct BoardFilePreviewOverlay {
             .width('100%')
             .textAlign(TextAlign.Center)
             .padding({ top: 24, bottom: 24 })
+        } else if (NoteBoardFileService.isImageFile(this.fileRef.name, this.fileRef.mime) && this.localPath !== '') {
+          Stack({ alignContent: Alignment.Center }) {
+            Image('file://' + this.localPath)
+              .width('100%')
+              .height(220)
+              .objectFit(ImageFit.Contain)
+              .borderRadius(10)
+          }
+          .width('100%')
+          .padding(6)
+          .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
         } else {
           Scroll() {
             Text(this.previewText === '' ? '（文件内容为空）' : this.previewText)

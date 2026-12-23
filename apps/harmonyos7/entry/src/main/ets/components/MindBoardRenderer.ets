@@ -2,12 +2,17 @@
  * 无限思维画板 Canvas 2D 绘制辅助模块（主画布、缩略图、小地图共用）。
  * 严格兼容 ArkTS，所有字体使用 `vp` 单位对齐画布逻辑坐标。
  */
+import { image } from '@kit.ImageKit';
 import {
   BOARD_EDGE_STYLE_DASHED,
   BOARD_EDGE_STYLE_STEP,
   BOARD_EDGE_STYLE_STRAIGHT,
+  BOARD_NODE_KIND_CONTACT,
   BOARD_NODE_KIND_EXCERPT,
   BOARD_NODE_KIND_FILE,
+  BOARD_NODE_KIND_LINK,
+  BOARD_NODE_KIND_MAP,
+  BOARD_NODE_KIND_TEXT,
   BOARD_NODE_SHAPE_DIAMOND,
   BOARD_NODE_SHAPE_NOTE,
   BOARD_NODE_SHAPE_PILL,
@@ -16,6 +21,7 @@ import {
   computeEdgeGeometry,
   EdgeCurveGeometry,
   findBoardNodeById,
+  isBoardImageName,
   MindBoardEdge,
   MindBoardNode,
   MindBoardViewport,
@@ -252,7 +258,8 @@ export function drawBoardNode(
   connectHighlight: boolean,
   accentHex: string,
   darkSurface: boolean,
-  showHandles: boolean
+  showHandles: boolean,
+  imageThumbs?: Map<string, image.PixelMap>
 ): void {
   const kind: string = normalizeBoardNodeKind(node.kind);
   const shape: string = normalizeBoardShape(node.shape);
@@ -319,31 +326,135 @@ export function drawBoardNode(
   const secondaryText: string = darkSurface ? 'rgba(245, 247, 246, 0.60)' : 'rgba(29, 29, 31, 0.56)';
 
   if (kind === BOARD_NODE_KIND_FILE) {
-    // 文件图标块
-    pathRoundedRect(ctx, x + 13, y + (h - 32) / 2, 30, 32, 7);
-    ctx.fillStyle = darkSurface ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.06)';
-    ctx.fill();
-    ctx.fillStyle = nodeColor;
-    ctx.font = 'bold 9vp sans-serif';
-    ctx.textAlign = 'center';
     const fileName: string = node.fileRef !== undefined ? node.fileRef.name : node.text;
-    const dotIdx: number = fileName.lastIndexOf('.');
-    const extBadge: string = (dotIdx >= 0 && dotIdx < fileName.length - 1)
-      ? fileName.substring(dotIdx + 1).toUpperCase().slice(0, 4)
-      : 'FILE';
-    ctx.fillText(extBadge, x + 28, y + h / 2 + 0.5);
+    const fileMime: string = node.fileRef !== undefined ? node.fileRef.mime : '';
+    const isImg: boolean = isBoardImageName(fileName, fileMime);
+    const thumbPm: image.PixelMap | undefined = (isImg && imageThumbs !== undefined && node.fileRef !== undefined)
+      ? imageThumbs.get(node.fileRef.fileId)
+      : undefined;
+    if (isImg && h >= 100) {
+      const imgPad: number = 10;
+      const imgX: number = x + imgPad;
+      const imgY: number = y + 9;
+      const imgW: number = Math.max(40, w - imgPad * 2);
+      const imgH: number = Math.max(40, h - 38);
+      ctx.save();
+      pathRoundedRect(ctx, imgX, imgY, imgW, imgH, 8);
+      ctx.fillStyle = darkSurface ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
+      ctx.fill();
+      ctx.clip();
+      if (thumbPm !== undefined) {
+        try {
+          ctx.drawImage(thumbPm, imgX, imgY, imgW, imgH);
+        } catch (_e) {
+          ctx.fillStyle = secondaryText;
+          ctx.font = '11vp sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('图片', imgX + imgW / 2, imgY + imgH / 2);
+        }
+      } else {
+        ctx.fillStyle = secondaryText;
+        ctx.font = '11vp sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('加载缩略图…', imgX + imgW / 2, imgY + imgH / 2);
+      }
+      ctx.restore();
 
+      ctx.textAlign = 'left';
+      ctx.fillStyle = primaryText;
+      ctx.font = '500 11vp sans-serif';
+      const titleLines: string[] = wrapTextLines(ctx, fileName, Math.max(40, w - 24), 1);
+      ctx.fillText(titleLines[0] !== undefined ? titleLines[0] : fileName, x + 12, y + h - 15);
+    } else {
+      pathRoundedRect(ctx, x + 13, y + (h - 32) / 2, 30, 32, 7);
+      ctx.fillStyle = darkSurface ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.06)';
+      ctx.fill();
+      ctx.fillStyle = nodeColor;
+      ctx.font = 'bold 9vp sans-serif';
+      ctx.textAlign = 'center';
+      const dotIdx: number = fileName.lastIndexOf('.');
+      const extBadge: string = (dotIdx >= 0 && dotIdx < fileName.length - 1)
+        ? fileName.substring(dotIdx + 1).toUpperCase().slice(0, 4)
+        : 'FILE';
+      ctx.fillText(extBadge, x + 28, y + h / 2 + 0.5);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = primaryText;
+      ctx.font = '500 12vp sans-serif';
+      const titleLines: string[] = wrapTextLines(ctx, fileName, Math.max(40, w - 62), 1);
+      ctx.fillText(titleLines[0] !== undefined ? titleLines[0] : fileName, x + 51, y + h / 2 - 8);
+      ctx.fillStyle = secondaryText;
+      ctx.font = '10vp sans-serif';
+      const sizeStr: string = node.fileRef !== undefined && node.fileRef.size > 0
+        ? formatFileSize(node.fileRef.size)
+        : '文件引用';
+      ctx.fillText(sizeStr + ' · 双击打开', x + 51, y + h / 2 + 10);
+    }
+  } else if (kind === BOARD_NODE_KIND_LINK) {
+    pathRoundedRect(ctx, x + 13, y + (h - 32) / 2, 30, 32, 8);
+    ctx.fillStyle = darkSurface ? 'rgba(96, 165, 250, 0.18)' : 'rgba(37, 99, 235, 0.12)';
+    ctx.fill();
+    ctx.fillStyle = '#3B82F6';
+    ctx.font = 'bold 10vp sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('WEB', x + 28, y + h / 2 + 0.5);
+
+    const linkTitle: string = (node.linkRef !== undefined && node.linkRef.title !== undefined && node.linkRef.title !== '')
+      ? node.linkRef.title
+      : node.text;
+    const linkUrl: string = node.linkRef !== undefined ? node.linkRef.url : '';
     ctx.textAlign = 'left';
     ctx.fillStyle = primaryText;
     ctx.font = '500 12vp sans-serif';
-    const titleLines: string[] = wrapTextLines(ctx, fileName, Math.max(40, w - 62), 1);
-    ctx.fillText(titleLines[0] !== undefined ? titleLines[0] : fileName, x + 51, y + h / 2 - 8);
+    const lt: string[] = wrapTextLines(ctx, linkTitle, Math.max(40, w - 62), 1);
+    ctx.fillText(lt[0] !== undefined ? lt[0] : linkTitle, x + 51, y + h / 2 - 8);
     ctx.fillStyle = secondaryText;
     ctx.font = '10vp sans-serif';
-    const sizeStr: string = node.fileRef !== undefined && node.fileRef.size > 0
-      ? formatFileSize(node.fileRef.size)
-      : '文件引用';
-    ctx.fillText(sizeStr + ' · 双击打开', x + 51, y + h / 2 + 10);
+    const lu: string[] = wrapTextLines(ctx, linkUrl !== '' ? linkUrl : '双击打开网页', Math.max(40, w - 62), 1);
+    ctx.fillText(lu[0] !== undefined ? lu[0] : '双击打开网页', x + 51, y + h / 2 + 10);
+  } else if (kind === BOARD_NODE_KIND_MAP) {
+    pathRoundedRect(ctx, x + 13, y + (h - 32) / 2, 30, 32, 8);
+    ctx.fillStyle = darkSurface ? 'rgba(52, 211, 153, 0.18)' : 'rgba(22, 163, 74, 0.12)';
+    ctx.fill();
+    ctx.fillStyle = '#10B981';
+    ctx.font = 'bold 10vp sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('导航', x + 28, y + h / 2 + 0.5);
+
+    const mapTitle: string = node.mapRef !== undefined ? node.mapRef.label : node.text;
+    const mapAddr: string = (node.mapRef !== undefined && node.mapRef.address !== undefined) ? node.mapRef.address : '';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = primaryText;
+    ctx.font = '500 12vp sans-serif';
+    const mt: string[] = wrapTextLines(ctx, mapTitle, Math.max(40, w - 62), 1);
+    ctx.fillText(mt[0] !== undefined ? mt[0] : mapTitle, x + 51, y + h / 2 - 8);
+    ctx.fillStyle = secondaryText;
+    ctx.font = '10vp sans-serif';
+    const ma: string[] = wrapTextLines(ctx, mapAddr !== '' ? mapAddr : '双击打开地图', Math.max(40, w - 62), 1);
+    ctx.fillText(ma[0] !== undefined ? ma[0] : '双击打开地图', x + 51, y + h / 2 + 10);
+  } else if (kind === BOARD_NODE_KIND_CONTACT) {
+    const cname: string = node.contactRef !== undefined ? node.contactRef.name : node.text;
+    const ctitle: string = (node.contactRef !== undefined && node.contactRef.title !== undefined && node.contactRef.title !== '')
+      ? node.contactRef.title
+      : '项目关系人';
+    ctx.beginPath();
+    ctx.arc(x + 28, y + h / 2, 15, 0, Math.PI * 2);
+    ctx.fillStyle = nodeColor;
+    ctx.fill();
+    ctx.fillStyle = darkSurface ? '#0F1512' : '#FFFFFF';
+    ctx.font = 'bold 12vp sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(cname.slice(0, 1), x + 28, y + h / 2 + 0.5);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = primaryText;
+    ctx.font = '500 13vp sans-serif';
+    const cn: string[] = wrapTextLines(ctx, cname, Math.max(40, w - 62), 1);
+    ctx.fillText(cn[0] !== undefined ? cn[0] : cname, x + 51, y + h / 2 - 8);
+    ctx.fillStyle = secondaryText;
+    ctx.font = '10vp sans-serif';
+    const ct: string[] = wrapTextLines(ctx, ctitle, Math.max(40, w - 62), 1);
+    ctx.fillText(ct[0] !== undefined ? ct[0] : ctitle, x + 51, y + h / 2 + 10);
   } else if (kind === BOARD_NODE_KIND_EXCERPT) {
     ctx.textAlign = 'left';
     ctx.fillStyle = primaryText;
@@ -364,7 +475,7 @@ export function drawBoardNode(
     ctx.font = '500 13vp sans-serif';
     const maxTextW: number = Math.max(40, isDiamond ? (w * 0.56) : (w - 28));
     const maxLines: number = Math.max(1, Math.floor((h - 18) / 19));
-    const labelStr: string = node.text.trim() === '' ? '双击编辑' : node.text;
+    const labelStr: string = node.text.trim() === '' ? '双击或右键编辑' : node.text;
     const lines: string[] = wrapTextLines(ctx, labelStr, maxTextW, maxLines);
     ctx.fillStyle = node.text.trim() === '' ? secondaryText : primaryText;
     ctx.textAlign = isDiamond || shape === BOARD_NODE_SHAPE_PILL ? 'center' : 'left';

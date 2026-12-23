@@ -18,6 +18,9 @@ import {
 export const BOARD_NODE_KIND_TEXT: string = 'text';
 export const BOARD_NODE_KIND_FILE: string = 'file';
 export const BOARD_NODE_KIND_EXCERPT: string = 'excerpt';
+export const BOARD_NODE_KIND_LINK: string = 'link';
+export const BOARD_NODE_KIND_MAP: string = 'map';
+export const BOARD_NODE_KIND_CONTACT: string = 'contact';
 
 export const BOARD_NODE_SHAPE_CARD: string = 'card';
 export const BOARD_NODE_SHAPE_PILL: string = 'pill';
@@ -37,6 +40,14 @@ export const BOARD_DEFAULT_NODE_W: number = 176;
 export const BOARD_DEFAULT_NODE_H: number = 56;
 export const BOARD_FILE_NODE_W: number = 212;
 export const BOARD_FILE_NODE_H: number = 68;
+export const BOARD_IMAGE_NODE_W: number = 208;
+export const BOARD_IMAGE_NODE_H: number = 148;
+export const BOARD_LINK_NODE_W: number = 212;
+export const BOARD_LINK_NODE_H: number = 68;
+export const BOARD_MAP_NODE_W: number = 204;
+export const BOARD_MAP_NODE_H: number = 68;
+export const BOARD_CONTACT_NODE_W: number = 196;
+export const BOARD_CONTACT_NODE_H: number = 66;
 export const BOARD_EXCERPT_NODE_W: number = 236;
 export const BOARD_MIN_NODE_W: number = 104;
 export const BOARD_MAX_NODE_W: number = 420;
@@ -85,9 +96,26 @@ export interface MindBoardExcerptRef {
   text: string;
 }
 
+export interface MindBoardLinkRef {
+  url: string;
+  title?: string;
+}
+
+export interface MindBoardMapRef {
+  label: string;
+  address?: string;
+}
+
+export interface MindBoardContactRef {
+  contactId?: string;
+  name: string;
+  title?: string;
+  note?: string;
+}
+
 export interface MindBoardNode {
   id: string;
-  kind?: string; // 'text' | 'file' | 'excerpt'
+  kind?: string; // 'text' | 'file' | 'excerpt' | 'link' | 'map' | 'contact'
   text: string;
   x: number;
   y: number;
@@ -97,6 +125,9 @@ export interface MindBoardNode {
   shape?: string; // 'card' | 'pill' | 'note' | 'diamond'
   fileRef?: MindBoardFileRef;
   excerpt?: MindBoardExcerptRef;
+  linkRef?: MindBoardLinkRef;
+  mapRef?: MindBoardMapRef;
+  contactRef?: MindBoardContactRef;
 }
 
 export interface MindBoardEdge {
@@ -182,6 +213,23 @@ interface RawExcerptRef {
   text?: string;
 }
 
+interface RawLinkRef {
+  url?: string;
+  title?: string;
+}
+
+interface RawMapRef {
+  label?: string;
+  address?: string;
+}
+
+interface RawContactRef {
+  contactId?: string;
+  name?: string;
+  title?: string;
+  note?: string;
+}
+
 interface RawBoardNode {
   id?: string;
   kind?: string;
@@ -194,6 +242,9 @@ interface RawBoardNode {
   shape?: string;
   fileRef?: RawFileRef;
   excerpt?: RawExcerptRef;
+  linkRef?: RawLinkRef;
+  mapRef?: RawMapRef;
+  contactRef?: RawContactRef;
 }
 
 interface RawBoardEdge {
@@ -267,8 +318,39 @@ export function clampBoardScale(rawScale: number): number {
   return Math.round(clamped * 1000) / 1000;
 }
 
+export function isBoardImageName(name: string, mime: string = ''): boolean {
+  const lowerMime: string = mime.trim().toLowerCase();
+  if (lowerMime.startsWith('image/')) {
+    return true;
+  }
+  const lower: string = name.trim().toLowerCase();
+  return lower.endsWith('.png')
+    || lower.endsWith('.jpg')
+    || lower.endsWith('.jpeg')
+    || lower.endsWith('.webp')
+    || lower.endsWith('.gif')
+    || lower.endsWith('.bmp')
+    || lower.endsWith('.heic');
+}
+
+export function normalizeBoardUrl(raw: string): string {
+  const trimmed: string = raw.trim();
+  if (trimmed === '') {
+    return '';
+  }
+  const lower: string = trimmed.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return trimmed;
+  }
+  return 'https://' + trimmed;
+}
+
 export function normalizeBoardNodeKind(raw: string | undefined): string {
-  if (raw === BOARD_NODE_KIND_FILE || raw === BOARD_NODE_KIND_EXCERPT) {
+  if (raw === BOARD_NODE_KIND_FILE
+    || raw === BOARD_NODE_KIND_EXCERPT
+    || raw === BOARD_NODE_KIND_LINK
+    || raw === BOARD_NODE_KIND_MAP
+    || raw === BOARD_NODE_KIND_CONTACT) {
     return raw;
   }
   return BOARD_NODE_KIND_TEXT;
@@ -389,6 +471,90 @@ function cloneExcerptRef(src: MindBoardExcerptRef): MindBoardExcerptRef {
   return out;
 }
 
+function normalizeLinkRef(raw: RawLinkRef | undefined): MindBoardLinkRef | undefined {
+  if (raw === undefined || raw === null || typeof raw !== 'object') {
+    return undefined;
+  }
+  const url: string = typeof raw.url === 'string' ? normalizeBoardUrl(raw.url) : '';
+  if (url === '') {
+    return undefined;
+  }
+  const ref: MindBoardLinkRef = { url: url.slice(0, 500) };
+  if (typeof raw.title === 'string' && raw.title.trim() !== '') {
+    ref.title = raw.title.trim().slice(0, 140);
+  }
+  return ref;
+}
+
+function cloneLinkRef(src: MindBoardLinkRef): MindBoardLinkRef {
+  const out: MindBoardLinkRef = { url: src.url };
+  if (src.title !== undefined && src.title !== '') {
+    out.title = src.title;
+  }
+  return out;
+}
+
+function normalizeMapRef(raw: RawMapRef | undefined): MindBoardMapRef | undefined {
+  if (raw === undefined || raw === null || typeof raw !== 'object') {
+    return undefined;
+  }
+  const label: string = typeof raw.label === 'string' ? raw.label.trim() : '';
+  const address: string = typeof raw.address === 'string' ? raw.address.trim() : '';
+  if (label === '' && address === '') {
+    return undefined;
+  }
+  const ref: MindBoardMapRef = {
+    label: (label !== '' ? label : address).slice(0, 120)
+  };
+  if (address !== '') {
+    ref.address = address.slice(0, 200);
+  }
+  return ref;
+}
+
+function cloneMapRef(src: MindBoardMapRef): MindBoardMapRef {
+  const out: MindBoardMapRef = { label: src.label };
+  if (src.address !== undefined && src.address !== '') {
+    out.address = src.address;
+  }
+  return out;
+}
+
+function normalizeContactRef(raw: RawContactRef | undefined): MindBoardContactRef | undefined {
+  if (raw === undefined || raw === null || typeof raw !== 'object') {
+    return undefined;
+  }
+  const name: string = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (name === '') {
+    return undefined;
+  }
+  const ref: MindBoardContactRef = { name: name.slice(0, 80) };
+  if (typeof raw.contactId === 'string' && raw.contactId.trim() !== '') {
+    ref.contactId = raw.contactId.trim().slice(0, 80);
+  }
+  if (typeof raw.title === 'string' && raw.title.trim() !== '') {
+    ref.title = raw.title.trim().slice(0, 80);
+  }
+  if (typeof raw.note === 'string' && raw.note.trim() !== '') {
+    ref.note = raw.note.trim().slice(0, 160);
+  }
+  return ref;
+}
+
+function cloneContactRef(src: MindBoardContactRef): MindBoardContactRef {
+  const out: MindBoardContactRef = { name: src.name };
+  if (src.contactId !== undefined && src.contactId !== '') {
+    out.contactId = src.contactId;
+  }
+  if (src.title !== undefined && src.title !== '') {
+    out.title = src.title;
+  }
+  if (src.note !== undefined && src.note !== '') {
+    out.note = src.note;
+  }
+  return out;
+}
+
 /**
  * 估算节点内容在指定宽度下的合适高度（兼容文本、文件卡、节选引用卡与菱形）。
  */
@@ -400,6 +566,15 @@ export function autoEstimateNodeHeight(
 ): number {
   if (kind === BOARD_NODE_KIND_FILE) {
     return BOARD_FILE_NODE_H;
+  }
+  if (kind === BOARD_NODE_KIND_LINK) {
+    return BOARD_LINK_NODE_H;
+  }
+  if (kind === BOARD_NODE_KIND_MAP) {
+    return BOARD_MAP_NODE_H;
+  }
+  if (kind === BOARD_NODE_KIND_CONTACT) {
+    return BOARD_CONTACT_NODE_H;
   }
   const safeW: number = Math.max(BOARD_MIN_NODE_W, Math.min(BOARD_MAX_NODE_W, width));
   const innerW: number = Math.max(64, shape === BOARD_NODE_SHAPE_DIAMOND ? (safeW * 0.56) : (safeW - 30));
@@ -463,15 +638,109 @@ export function newFileBoardNode(
 ): MindBoardNode {
   boardNodeSeq += 1;
   const cleanRef: MindBoardFileRef = cloneFileRef(fileRef);
+  const isImg: boolean = isBoardImageName(cleanRef.name, cleanRef.mime);
   const node: MindBoardNode = {
     id: 'nd_' + Date.now().toString(36) + '_' + boardNodeSeq.toString(36),
     kind: BOARD_NODE_KIND_FILE,
     text: cleanRef.name,
     x: roundBoardNum(x),
     y: roundBoardNum(y),
-    w: BOARD_FILE_NODE_W,
-    h: BOARD_FILE_NODE_H,
+    w: isImg ? BOARD_IMAGE_NODE_W : BOARD_FILE_NODE_W,
+    h: isImg ? BOARD_IMAGE_NODE_H : BOARD_FILE_NODE_H,
     fileRef: cleanRef
+  };
+  const normColor: string = normalizeHexColor(color);
+  if (normColor !== '') {
+    node.color = normColor;
+  }
+  return node;
+}
+
+export function newLinkBoardNode(
+  linkRef: MindBoardLinkRef,
+  x: number,
+  y: number,
+  color: string = ''
+): MindBoardNode {
+  boardNodeSeq += 1;
+  const cleanUrl: string = normalizeBoardUrl(linkRef.url);
+  const titleStr: string = (linkRef.title !== undefined && linkRef.title.trim() !== '')
+    ? linkRef.title.trim().slice(0, 140)
+    : cleanUrl;
+  const cleanRef: MindBoardLinkRef = { url: cleanUrl.slice(0, 500) };
+  if (linkRef.title !== undefined && linkRef.title.trim() !== '') {
+    cleanRef.title = linkRef.title.trim().slice(0, 140);
+  }
+  const node: MindBoardNode = {
+    id: 'nd_' + Date.now().toString(36) + '_' + boardNodeSeq.toString(36),
+    kind: BOARD_NODE_KIND_LINK,
+    text: titleStr,
+    x: roundBoardNum(x),
+    y: roundBoardNum(y),
+    w: BOARD_LINK_NODE_W,
+    h: BOARD_LINK_NODE_H,
+    linkRef: cleanRef
+  };
+  const normColor: string = normalizeHexColor(color);
+  if (normColor !== '') {
+    node.color = normColor;
+  }
+  return node;
+}
+
+export function newMapBoardNode(
+  mapRef: MindBoardMapRef,
+  x: number,
+  y: number,
+  color: string = ''
+): MindBoardNode {
+  boardNodeSeq += 1;
+  const cleanLabel: string = mapRef.label.trim() !== ''
+    ? mapRef.label.trim().slice(0, 120)
+    : (mapRef.address !== undefined ? mapRef.address.trim().slice(0, 120) : '地图地点');
+  const cleanRef: MindBoardMapRef = { label: cleanLabel };
+  if (mapRef.address !== undefined && mapRef.address.trim() !== '') {
+    cleanRef.address = mapRef.address.trim().slice(0, 200);
+  }
+  const node: MindBoardNode = {
+    id: 'nd_' + Date.now().toString(36) + '_' + boardNodeSeq.toString(36),
+    kind: BOARD_NODE_KIND_MAP,
+    text: cleanLabel,
+    x: roundBoardNum(x),
+    y: roundBoardNum(y),
+    w: BOARD_MAP_NODE_W,
+    h: BOARD_MAP_NODE_H,
+    mapRef: cleanRef
+  };
+  const normColor: string = normalizeHexColor(color);
+  if (normColor !== '') {
+    node.color = normColor;
+  }
+  return node;
+}
+
+export function newContactBoardNode(
+  contactRef: MindBoardContactRef,
+  x: number,
+  y: number,
+  color: string = ''
+): MindBoardNode {
+  boardNodeSeq += 1;
+  const cleanRef: MindBoardContactRef = cloneContactRef({
+    contactId: contactRef.contactId,
+    name: contactRef.name.trim() !== '' ? contactRef.name.trim().slice(0, 80) : '联系人',
+    title: contactRef.title,
+    note: contactRef.note
+  });
+  const node: MindBoardNode = {
+    id: 'nd_' + Date.now().toString(36) + '_' + boardNodeSeq.toString(36),
+    kind: BOARD_NODE_KIND_CONTACT,
+    text: cleanRef.name,
+    x: roundBoardNum(x),
+    y: roundBoardNum(y),
+    w: BOARD_CONTACT_NODE_W,
+    h: BOARD_CONTACT_NODE_H,
+    contactRef: cleanRef
   };
   const normColor: string = normalizeHexColor(color);
   if (normColor !== '') {
@@ -566,6 +835,15 @@ export function cloneBoardNode(src: MindBoardNode): MindBoardNode {
   if (src.excerpt !== undefined) {
     out.excerpt = cloneExcerptRef(src.excerpt);
   }
+  if (src.linkRef !== undefined) {
+    out.linkRef = cloneLinkRef(src.linkRef);
+  }
+  if (src.mapRef !== undefined) {
+    out.mapRef = cloneMapRef(src.mapRef);
+  }
+  if (src.contactRef !== undefined) {
+    out.contactRef = cloneContactRef(src.contactRef);
+  }
   return out;
 }
 
@@ -628,6 +906,9 @@ export function normalizeBoardNodes(raw: Object[] | undefined): MindBoardNode[] 
     const shapeStr: string = normalizeBoardShape(typeof r.shape === 'string' ? r.shape : undefined);
     const fileRef: MindBoardFileRef | undefined = normalizeFileRef(r.fileRef);
     const excerpt: MindBoardExcerptRef | undefined = normalizeExcerptRef(r.excerpt);
+    const linkRef: MindBoardLinkRef | undefined = normalizeLinkRef(r.linkRef);
+    const mapRef: MindBoardMapRef | undefined = normalizeMapRef(r.mapRef);
+    const contactRef: MindBoardContactRef | undefined = normalizeContactRef(r.contactRef);
     let textStr: string = typeof r.text === 'string' ? r.text.slice(0, BOARD_MAX_TEXT_CHARS) : '';
     if (kindStr === BOARD_NODE_KIND_FILE && textStr === '' && fileRef !== undefined) {
       textStr = fileRef.name;
@@ -635,15 +916,37 @@ export function normalizeBoardNodes(raw: Object[] | undefined): MindBoardNode[] 
     if (kindStr === BOARD_NODE_KIND_EXCERPT && textStr === '' && excerpt !== undefined) {
       textStr = excerpt.text;
     }
+    if (kindStr === BOARD_NODE_KIND_LINK && textStr === '' && linkRef !== undefined) {
+      textStr = linkRef.title !== undefined && linkRef.title !== '' ? linkRef.title : linkRef.url;
+    }
+    if (kindStr === BOARD_NODE_KIND_MAP && textStr === '' && mapRef !== undefined) {
+      textStr = mapRef.label;
+    }
+    if (kindStr === BOARD_NODE_KIND_CONTACT && textStr === '' && contactRef !== undefined) {
+      textStr = contactRef.name;
+    }
     const xNum: number = typeof r.x === 'number' ? roundBoardNum(r.x) : 0;
     const yNum: number = typeof r.y === 'number' ? roundBoardNum(r.y) : 0;
-    const fallbackW: number = kindStr === BOARD_NODE_KIND_FILE
-      ? BOARD_FILE_NODE_W
-      : (kindStr === BOARD_NODE_KIND_EXCERPT ? BOARD_EXCERPT_NODE_W : BOARD_DEFAULT_NODE_W);
+    const isImgFile: boolean = kindStr === BOARD_NODE_KIND_FILE
+      && fileRef !== undefined
+      && isBoardImageName(fileRef.name, fileRef.mime);
+    const fallbackW: number = isImgFile
+      ? BOARD_IMAGE_NODE_W
+      : (kindStr === BOARD_NODE_KIND_FILE
+        ? BOARD_FILE_NODE_W
+        : (kindStr === BOARD_NODE_KIND_EXCERPT
+          ? BOARD_EXCERPT_NODE_W
+          : (kindStr === BOARD_NODE_KIND_LINK
+            ? BOARD_LINK_NODE_W
+            : (kindStr === BOARD_NODE_KIND_MAP
+              ? BOARD_MAP_NODE_W
+              : (kindStr === BOARD_NODE_KIND_CONTACT ? BOARD_CONTACT_NODE_W : BOARD_DEFAULT_NODE_W)))));
     const wNum: number = (typeof r.w === 'number' && !isNaN(r.w) && r.w > 0)
       ? Math.max(BOARD_MIN_NODE_W, Math.min(BOARD_MAX_NODE_W, roundBoardNum(r.w)))
       : fallbackW;
-    const minAutoH: number = autoEstimateNodeHeight(textStr, wNum, kindStr, shapeStr);
+    const minAutoH: number = isImgFile
+      ? BOARD_IMAGE_NODE_H
+      : autoEstimateNodeHeight(textStr, wNum, kindStr, shapeStr);
     const hNum: number = (typeof r.h === 'number' && !isNaN(r.h) && r.h > 0)
       ? Math.max(minAutoH, Math.min(BOARD_MAX_NODE_H, roundBoardNum(r.h)))
       : minAutoH;
@@ -670,6 +973,15 @@ export function normalizeBoardNodes(raw: Object[] | undefined): MindBoardNode[] 
     }
     if (excerpt !== undefined) {
       clean.excerpt = excerpt;
+    }
+    if (linkRef !== undefined) {
+      clean.linkRef = linkRef;
+    }
+    if (mapRef !== undefined) {
+      clean.mapRef = mapRef;
+    }
+    if (contactRef !== undefined) {
+      clean.contactRef = contactRef;
     }
     out.push(clean);
     if (out.length >= BOARD_MAX_NODES) {
@@ -1573,6 +1885,15 @@ export function boardSearchText(canvasJson: string): string {
     if (n.excerpt !== undefined && n.excerpt.sourceName.trim() !== '') {
       parts.push(n.excerpt.sourceName.trim());
     }
+    if (n.linkRef !== undefined && n.linkRef.url.trim() !== '') {
+      parts.push(n.linkRef.url.trim());
+    }
+    if (n.mapRef !== undefined && n.mapRef.address !== undefined && n.mapRef.address.trim() !== '') {
+      parts.push(n.mapRef.address.trim());
+    }
+    if (n.contactRef !== undefined && n.contactRef.title !== undefined && n.contactRef.title.trim() !== '') {
+      parts.push(n.contactRef.title.trim());
+    }
   }
   for (const e of doc.edges) {
     if (e.label !== undefined && e.label.trim() !== '') {
@@ -1639,6 +1960,12 @@ export function formatBoardAsMarkdown(doc: MindBoardDocument): string {
       body = '[文件] ' + node.fileRef.name;
     } else if (kind === BOARD_NODE_KIND_EXCERPT && node.excerpt !== undefined) {
       body = '> ' + body + '（节选自 ' + node.excerpt.sourceName + '）';
+    } else if (kind === BOARD_NODE_KIND_LINK && node.linkRef !== undefined) {
+      body = '[' + body + '](' + node.linkRef.url + ')';
+    } else if (kind === BOARD_NODE_KIND_MAP && node.mapRef !== undefined) {
+      body = '[地图] ' + node.mapRef.label + (node.mapRef.address !== undefined ? (' · ' + node.mapRef.address) : '');
+    } else if (kind === BOARD_NODE_KIND_CONTACT && node.contactRef !== undefined) {
+      body = '[联系人] ' + node.contactRef.name + (node.contactRef.title !== undefined ? (' · ' + node.contactRef.title) : '');
     }
     const prefix: string = label !== '' ? ('[' + label + '] ') : '';
     lines.push(indent + '- ' + prefix + body);

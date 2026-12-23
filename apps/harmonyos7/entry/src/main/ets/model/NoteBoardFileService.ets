@@ -6,16 +6,19 @@
  * - 下载并缓存引用文件到 `filesDir/board_cache/`，支持画板内文本预览与系统打开；
  * - 一键将框选子图/整张画板打包为 `.gnxboard.json`（复制剪贴板或上传文件库）。
  */
-import { common } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
+import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { DownloadResult, FileMeta, StorageClient } from '../net/StorageClient';
 import { FileOpener, FileOpenResult } from './FileOpener';
 import {
   BOARD_PACK_EXT,
+  isBoardImageName,
   MindBoardFileRef,
   MindBoardPack,
+  normalizeBoardUrl,
   parseBoardPack
 } from './NoteBoardModel';
 
@@ -68,6 +71,63 @@ function ensureCacheDir(context: common.Context): string {
 export class NoteBoardFileService {
   static isBoardPackFile(name: string): boolean {
     return name.trim().toLowerCase().endsWith(BOARD_PACK_EXT);
+  }
+
+  static isImageFile(name: string, mime: string = ''): boolean {
+    return isBoardImageName(name, mime);
+  }
+
+  static async loadImagePixelMap(localPath: string, targetW: number, targetH: number): Promise<image.PixelMap | null> {
+    if (!NoteBoardFileService.fileExists(localPath)) {
+      return null;
+    }
+    let f: fileIo.File | null = null;
+    let src: image.ImageSource | null = null;
+    try {
+      f = fileIo.openSync(localPath, fileIo.OpenMode.READ_ONLY);
+      src = image.createImageSource(f.fd);
+      const pm: image.PixelMap = await src.createPixelMap({
+        desiredSize: {
+          width: Math.max(24, Math.round(targetW)),
+          height: Math.max(24, Math.round(targetH))
+        }
+      });
+      return pm;
+    } catch (_e) {
+      return null;
+    } finally {
+      if (src !== null) {
+        try {
+          src.release();
+        } catch (_e) {
+          // ignore
+        }
+      }
+      if (f !== null) {
+        try {
+          fileIo.closeSync(f);
+        } catch (_e) {
+          // ignore
+        }
+      }
+    }
+  }
+
+  static async openWebUrl(context: common.UIAbilityContext | undefined, rawUrl: string): Promise<boolean> {
+    const cleanUrl: string = normalizeBoardUrl(rawUrl);
+    if (cleanUrl === '' || context === undefined) {
+      return false;
+    }
+    try {
+      const want: Want = {
+        action: 'ohos.want.action.viewData',
+        uri: cleanUrl
+      };
+      await context.startAbility(want);
+      return true;
+    } catch (_e) {
+      return false;
+    }
   }
 
   static isTextPreviewable(name: string, mime: string = ''): boolean {

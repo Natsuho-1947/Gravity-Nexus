@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { FileThumbnailView } from '../components/FileThumbnailView';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import { StorageClient, FileMeta, DownloadResult } from '../net/StorageClient';
 import { StorageClientChunked, UploadConflictError, VersionMeta } from '../net/StorageClient';
@@ -34,6 +35,9 @@ import {
 @Component
 struct FinderTileView {
   name: string = '';
+  fileId: string = '';
+  fileSize: number = 0;
+  isImage: boolean = false;
   iconRes: Resource = $r('sys.symbol.doc');
   iconCol: ResourceColor = Color.Gray;
   showBadge: boolean = false;
@@ -48,9 +52,23 @@ struct FinderTileView {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.BottomEnd }) {
         Column() {
-          SymbolGlyph(this.iconRes)
-            .fontSize(48)
-            .fontColor([this.iconCol])
+          if (this.isImage && this.fileId !== '') {
+            FileThumbnailView({
+              fileId: this.fileId,
+              fileName: this.name,
+              fileSize: this.fileSize,
+              thumbW: 54,
+              thumbH: 50,
+              cornerRadius: 9,
+              fallbackIcon: this.iconRes,
+              fallbackColor: this.iconCol,
+              fallbackSize: 44
+            })
+          } else {
+            SymbolGlyph(this.iconRes)
+              .fontSize(48)
+              .fontColor([this.iconCol])
+          }
         }
         .width(62)
         .height(54)
@@ -106,6 +124,9 @@ struct FinderTileView {
 @Component
 struct FinderRowView {
   name: string = '';
+  fileId: string = '';
+  fileSize: number = 0;
+  isImage: boolean = false;
   iconRes: Resource = $r('sys.symbol.doc');
   iconCol: ResourceColor = Color.Gray;
   statusText: string = '';
@@ -120,9 +141,23 @@ struct FinderRowView {
   build() {
     Column() {
       Row({ space: 10 }) {
-        SymbolGlyph(this.iconRes)
-          .fontSize(20)
-          .fontColor([this.iconCol])
+        if (this.isImage && this.fileId !== '') {
+          FileThumbnailView({
+            fileId: this.fileId,
+            fileName: this.name,
+            fileSize: this.fileSize,
+            thumbW: 24,
+            thumbH: 24,
+            cornerRadius: 5,
+            fallbackIcon: this.iconRes,
+            fallbackColor: this.iconCol,
+            fallbackSize: 20
+          })
+        } else {
+          SymbolGlyph(this.iconRes)
+            .fontSize(20)
+            .fontColor([this.iconCol])
+        }
         Text(this.name)
           .fontSize(14)
           .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
@@ -1555,6 +1590,9 @@ export struct FilesPage {
     Column() {
       FinderTileView({
         name: item.name,
+        fileId: item.fileId,
+        fileSize: item.size,
+        isImage: !item.isFolder && item.kind === 'image',
         iconRes: this.kindIcon(item.kind),
         iconCol: this.kindColor(item.kind),
         showBadge: this.hasCornerBadge(item),
@@ -1587,6 +1625,9 @@ export struct FilesPage {
     Column() {
       FinderRowView({
         name: item.name,
+        fileId: item.fileId,
+        fileSize: item.size,
+        isImage: !item.isFolder && item.kind === 'image',
         iconRes: this.kindIcon(item.kind),
         iconCol: this.kindColor(item.kind),
         statusText: this.statusBadgeText(item),

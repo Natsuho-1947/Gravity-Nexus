@@ -9,6 +9,8 @@
  * - 零系统弹窗崩溃风险：所有浮层均为 sibling scrim 玻璃卡片。
  */
 import { common } from '@kit.AbilityKit';
+import { image } from '@kit.ImageKit';
+import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import {
   DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
@@ -37,8 +39,11 @@ import {
   BOARD_MAX_NODES,
   BOARD_MIN_NODE_H,
   BOARD_MIN_NODE_W,
+  BOARD_NODE_KIND_CONTACT,
   BOARD_NODE_KIND_EXCERPT,
   BOARD_NODE_KIND_FILE,
+  BOARD_NODE_KIND_LINK,
+  BOARD_NODE_KIND_MAP,
   BOARD_NODE_KIND_TEXT,
   BOARD_NODE_SHAPE_CARD,
   BOARD_PRESET_COLORS_DARK,
@@ -62,6 +67,7 @@ import {
   findBoardNodeById,
   findNodesInRect,
   hitTestBoardEdge,
+  isBoardImageName,
   MergedSubgraphResult,
   mergeSubgraphIntoDocument,
   MindBoardDocument,
@@ -72,8 +78,11 @@ import {
   MindBoardViewport,
   newBoardEdge,
   newBoardNode,
+  newContactBoardNode,
   newExcerptBoardNode,
   newFileBoardNode,
+  newLinkBoardNode,
+  newMapBoardNode,
   normalizeBoardEdgeStyle,
   normalizeBoardNodeKind,
   normalizeBoardShape,
@@ -100,6 +109,11 @@ import {
   BoardPackOverlay,
   BoardTextEditorOverlay
 } from './MindBoardOverlays';
+import {
+  BoardContactPickerOverlay,
+  BoardLinkEditorOverlay,
+  BoardMapEditorOverlay
+} from './MindBoardExtraOverlays';
 import { MacFloat } from './MacFloat';
 import { RainbowColorButton } from './RainbowColorButton';
 
@@ -167,6 +181,14 @@ export struct MindBoardView {
   @State private packStatus: string = '';
   @State private packScopeEdges: number = 0;
   @State private packScopeFiles: number = 0;
+  @State private showLinkEditor: boolean = false;
+  @State private showMapEditor: boolean = false;
+  @State private showContactPicker: boolean = false;
+  @State private showContextMenu: boolean = false;
+  @State private contextMenuKind: string = 'canvas'; // 'node' | 'edge' | 'canvas'
+  @State private contextMenuX: number = 24;
+  @State private contextMenuY: number = 24;
+  @State private contextMenuTargetId: string = '';
 
   // 非响应式画布与撤销栈（避免 60fps 交互触发组件重渲染）
   private nodes: MindBoardNode[] = [];
@@ -179,6 +201,13 @@ export struct MindBoardView {
   private editingTargetId: string = '';
   private previewSourceNodeId: string = '';
   private packUseSelection: boolean = true;
+  private contextMenuWX: number = 0;
+  private contextMenuWY: number = 0;
+  private insertAtWX: number = 0;
+  private insertAtWY: number = 0;
+  private hasInsertTarget: boolean = false;
+  private imageThumbs: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();
+  private imageThumbLoading: Set<string> = new Set<string>();
 
   private baseSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private baseCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.baseSettings);
@@ -264,7 +293,9 @@ export struct MindBoardView {
     this.selectedIds = [];
     this.selectedEdgeId = '';
     this.confirmClear = false;
+    this.showContextMenu = false;
     this.syncUiMeta();
+    this.ensureBoardImageThumbs();
     if (this.nodes.length > 0 && this.canvasW > 0 && this.canvasH > 0
       && Math.abs(this.viewport.tx) < 0.5 && Math.abs(this.viewport.ty) < 0.5) {
       this.viewport = computeFitViewport(this.nodes, this.canvasW, this.canvasH, 52);
@@ -373,7 +404,7 @@ export struct MindBoardView {
     for (const n of this.nodes) {
       const sel: boolean = this.selectedIds.indexOf(n.id) >= 0;
       const hi: boolean = this.dragKind === 'connect' && this.connectHoverId === n.id;
-      drawBoardNode(ctx, n, sel, sel && singleSel, hi, accent, dark, this.toolMode === 'select');
+      drawBoardNode(ctx, n, sel, sel && singleSel, hi, accent, dark, this.toolMode === 'select', this.imageThumbs);
     }
     ctx.restore();
   }
@@ -493,7 +524,7 @@ export struct MindBoardView {
     }
     this.pushUndo(this.snapshot());
     const n: MindBoardNode = newBoardNode(
-      this.nodes.length === 0 ? '中心主题' : '新想法',
+      '',
       snapBoardCoord(wx - BOARD_DEFAULT_NODE_W / 2, this.snapGrid),
       snapBoardCoord(wy - BOARD_DEFAULT_NODE_H / 2, this.snapGrid)
     );
@@ -518,7 +549,7 @@ export struct MindBoardView {
     this.pushUndo(this.snapshot());
     const pos: BoardPoint = createChildNodePlacement(parent, this.nodes, this.edges);
     const child: MindBoardNode = newBoardNode(
-      '分支想法',
+      '',
       snapBoardCoord(pos.x, this.snapGrid),
       snapBoardCoord(pos.y, this.snapGrid)
     );
@@ -530,6 +561,129 @@ export struct MindBoardView {
     if (openEdit) {
       this.openNodeEditor(child);
     }
+  }
+
+  private ensureBoardImageThumbs(): void {
+    const ctx: common.Context | undefined = this.getHostCtx();
+    if (ctx === undefined) {
+      return;
+    }
+    for (const n of this.nodes) {
+      if (n.fileRef === undefined || !isBoardImageName(n.fileRef.name, n.fileRef.mime)) {
+        continue;
+      }
+      const fid: string = n.fileRef.fileId;
+      if (fid === '' || this.imageThumbs.has(fid) || this.imageThumbLoading.has(fid)) {
+        continue;
+      }
+      this.imageThumbLoading.add(fid);
+      const ref: MindBoardFileRef = n.fileRef;
+      NoteBoardFileService.downloadAndCacheFile(ctx, ref)
+        .then(async (localPath: string) => {
+          const pm: image.PixelMap | null = await NoteBoardFileService.loadImagePixelMap(localPath, 360, 220);
+          if (pm !== null) {
+            this.imageThumbs.set(fid, pm);
+            this.redrawBase();
+          }
+        })
+        .catch(() => {
+          // ignore thumb failure
+        })
+        .finally(() => {
+          this.imageThumbLoading.delete(fid);
+        });
+    }
+  }
+
+  private consumeInsertPoint(fallbackW: number, fallbackH: number): BoardPoint {
+    if (this.hasInsertTarget) {
+      this.hasInsertTarget = false;
+      return {
+        x: snapBoardCoord(this.insertAtWX - fallbackW / 2, this.snapGrid),
+        y: snapBoardCoord(this.insertAtWY - fallbackH / 2, this.snapGrid)
+      };
+    }
+    const c: BoardPoint = this.viewCenterWorld();
+    return {
+      x: snapBoardCoord(c.x - fallbackW / 2, this.snapGrid),
+      y: snapBoardCoord(c.y - fallbackH / 2, this.snapGrid)
+    };
+  }
+
+  private handleAddLinkNode(url: string, title: string): void {
+    this.showLinkEditor = false;
+    const pos: BoardPoint = this.consumeInsertPoint(212, 68);
+    this.pushUndo(this.snapshot());
+    const n: MindBoardNode = newLinkBoardNode({ url: url, title: title }, pos.x, pos.y);
+    this.nodes.push(n);
+    this.selectedIds = [n.id];
+    this.selectedEdgeId = '';
+    this.commitChange();
+    this.showToast('已添加网页超链接');
+  }
+
+  private handleAddMapNode(label: string, address: string): void {
+    this.showMapEditor = false;
+    const pos: BoardPoint = this.consumeInsertPoint(204, 68);
+    this.pushUndo(this.snapshot());
+    const n: MindBoardNode = newMapBoardNode({ label: label, address: address }, pos.x, pos.y);
+    this.nodes.push(n);
+    this.selectedIds = [n.id];
+    this.selectedEdgeId = '';
+    this.commitChange();
+    this.showToast('已添加地图导航标');
+  }
+
+  private handleAddContactNode(contactId: string, name: string, title: string): void {
+    this.showContactPicker = false;
+    const pos: BoardPoint = this.consumeInsertPoint(196, 66);
+    this.pushUndo(this.snapshot());
+    const n: MindBoardNode = newContactBoardNode({ contactId: contactId, name: name, title: title }, pos.x, pos.y);
+    this.nodes.push(n);
+    this.selectedIds = [n.id];
+    this.selectedEdgeId = '';
+    this.commitChange();
+    this.showToast('已关联联系人');
+  }
+
+  private openContextMenuAt(sx: number, sy: number): void {
+    const wp: BoardPoint = screenToWorld(sx, sy, this.viewport);
+    this.contextMenuWX = wp.x;
+    this.contextMenuWY = wp.y;
+    const menuW: number = 196;
+    const menuH: number = 276;
+    const maxX: number = this.canvasW > menuW + 12 ? (this.canvasW - menuW - 8) : 8;
+    const maxY: number = this.canvasH > menuH + 12 ? (this.canvasH - menuH - 8) : 8;
+    this.contextMenuX = Math.max(8, Math.min(maxX, sx));
+    this.contextMenuY = Math.max(8, Math.min(maxY, sy));
+
+    const hit: MindBoardNode | null = this.hitNode(wp.x, wp.y);
+    if (hit !== null) {
+      if (this.selectedIds.indexOf(hit.id) < 0) {
+        this.selectedIds = [hit.id];
+      }
+      this.selectedEdgeId = '';
+      this.contextMenuKind = 'node';
+      this.contextMenuTargetId = hit.id;
+      this.syncUiMeta();
+      this.redrawAll();
+      this.showContextMenu = true;
+      return;
+    }
+    const edgeHit: string = hitTestBoardEdge(wp.x, wp.y, this.nodes, this.edges, 12 / Math.max(0.5, this.viewport.scale));
+    if (edgeHit !== '') {
+      this.selectedEdgeId = edgeHit;
+      this.selectedIds = [];
+      this.contextMenuKind = 'edge';
+      this.contextMenuTargetId = edgeHit;
+      this.syncUiMeta();
+      this.redrawAll();
+      this.showContextMenu = true;
+      return;
+    }
+    this.contextMenuKind = 'canvas';
+    this.contextMenuTargetId = '';
+    this.showContextMenu = true;
   }
 
   private openNodeEditor(node: MindBoardNode): void {
@@ -758,7 +912,8 @@ export struct MindBoardView {
 
   private attachFileNode(meta: FileMeta): void {
     this.showFilePicker = false;
-    const center: BoardPoint = this.viewCenterWorld();
+    const isImg: boolean = isBoardImageName(meta.name, meta.mimeType);
+    const pos: BoardPoint = this.consumeInsertPoint(isImg ? 208 : 212, isImg ? 148 : 68);
     const ref: MindBoardFileRef = {
       fileId: meta.id,
       name: meta.name,
@@ -767,15 +922,14 @@ export struct MindBoardView {
       sha256: meta.sha256
     };
     this.pushUndo(this.snapshot());
-    const n: MindBoardNode = newFileBoardNode(
-      ref,
-      snapBoardCoord(center.x - 106, this.snapGrid),
-      snapBoardCoord(center.y - 34, this.snapGrid)
-    );
+    const n: MindBoardNode = newFileBoardNode(ref, pos.x, pos.y);
     this.nodes.push(n);
     this.selectedIds = [n.id];
     this.selectedEdgeId = '';
     this.commitChange();
+    if (isImg) {
+      this.ensureBoardImageThumbs();
+    }
     this.showToast('已贴入文件引用');
   }
 
@@ -805,23 +959,47 @@ export struct MindBoardView {
       });
   }
 
-  private openSelectedNodeSource(): void {
-    if (this.selectedIds.length !== 1) {
-      return;
-    }
-    const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.selectedIds[0]);
-    if (n === null) {
-      return;
-    }
+  private openNodeAction(n: MindBoardNode): void {
     if (n.fileRef !== undefined) {
       this.openFileRefPreview(n.fileRef, n.id);
-    } else if (n.excerpt !== undefined && n.excerpt.sourceFileId !== '') {
+      return;
+    }
+    if (n.excerpt !== undefined && n.excerpt.sourceFileId !== '') {
       this.openFileRefPreview({
         fileId: n.excerpt.sourceFileId,
         name: n.excerpt.sourceName,
         mime: n.excerpt.sourceMime !== undefined ? n.excerpt.sourceMime : '',
         size: 0
       }, n.id);
+      return;
+    }
+    if (n.linkRef !== undefined && n.linkRef.url !== '') {
+      const ctx: common.UIAbilityContext | undefined = this.getHostCtx() as common.UIAbilityContext | undefined;
+      NoteBoardFileService.openWebUrl(ctx, n.linkRef.url).then((ok: boolean) => {
+        this.showToast(ok ? '已打开网页链接' : '无法打开该链接');
+      });
+      return;
+    }
+    if (n.mapRef !== undefined) {
+      const query: string = (n.mapRef.address !== undefined && n.mapRef.address !== '')
+        ? n.mapRef.address
+        : n.mapRef.label;
+      const ctx: common.UIAbilityContext | undefined = this.getHostCtx() as common.UIAbilityContext | undefined;
+      MapLauncher.open(query, ctx).then((res: MapLaunchResult) => {
+        this.showToast(MapLauncher.messageOf(res));
+      });
+      return;
+    }
+    this.openNodeEditor(n);
+  }
+
+  private openSelectedNodeSource(): void {
+    if (this.selectedIds.length !== 1) {
+      return;
+    }
+    const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.selectedIds[0]);
+    if (n !== null) {
+      this.openNodeAction(n);
     }
   }
 
@@ -935,6 +1113,7 @@ export struct MindBoardView {
     this.showPackOverlay = false;
     this.showFilePicker = false;
     this.commitChange();
+    this.ensureBoardImageThumbs();
     this.showToast('已导入 ' + String(merged.addedNodeIds.length) + ' 个节点');
   }
 
@@ -1222,11 +1401,7 @@ export struct MindBoardView {
     if (n === null) {
       return;
     }
-    if (n.fileRef !== undefined) {
-      this.openFileRefPreview(n.fileRef, n.id);
-    } else {
-      this.openNodeEditor(n);
-    }
+    this.openNodeAction(n);
   }
 
   private handleMiniMapTap(mx: number, my: number): void {
@@ -1262,15 +1437,65 @@ export struct MindBoardView {
   }
 
   @Builder
-  toolChip(label: string, active: boolean, onTap: () => void) {
+  modeToolChip(modeKey: string, label: string) {
     MacFloat({ radius: 9, showShadow: false }) {
       Text(label)
         .fontSize(11)
-        .fontWeight(active ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(active ? ThemeStore.onAccent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+        .fontWeight(this.toolMode === modeKey ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.toolMode === modeKey ? ThemeStore.onAccent(this.themeId) : ThemeStore.textSecondary(this.textLight))
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
         .borderRadius(9)
-        .backgroundColor(active ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+        .backgroundColor(this.toolMode === modeKey ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.toolMode = modeKey;
+          this.showContextMenu = false;
+          this.redrawBase();
+        })
+    }
+  }
+
+  @Builder
+  snapToolChip() {
+    MacFloat({ radius: 9, showShadow: false }) {
+      Text('吸附')
+        .fontSize(11)
+        .fontWeight(this.snapGrid ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.snapGrid ? ThemeStore.onAccent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(9)
+        .backgroundColor(this.snapGrid ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.snapGrid = !this.snapGrid;
+        })
+    }
+  }
+
+  @Builder
+  edgeStyleToolChip(styleKey: string, label: string) {
+    MacFloat({ radius: 9, showShadow: false }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(this.selectedEdgeStyle === styleKey ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.selectedEdgeStyle === styleKey ? ThemeStore.onAccent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+        .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+        .borderRadius(9)
+        .backgroundColor(this.selectedEdgeStyle === styleKey ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.applyEdgeStyle(styleKey);
+        })
+    }
+  }
+
+  @Builder
+  toolChip(label: string, onTap: () => void) {
+    MacFloat({ radius: 9, showShadow: false }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Normal)
+        .fontColor(ThemeStore.textSecondary(this.textLight))
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(9)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
         .onClick(onTap)
     }
   }
@@ -1279,56 +1504,76 @@ export struct MindBoardView {
   boardToolbar() {
     Scroll() {
       Row({ space: 6 }) {
-        this.toolChip('选择', this.toolMode === 'select', () => {
-          this.toolMode = 'select';
-          this.redrawBase();
-        })
-        this.toolChip('框选', this.toolMode === 'box', () => {
-          this.toolMode = 'box';
-          this.redrawBase();
-        })
-        this.toolChip('连线', this.toolMode === 'connect', () => {
-          this.toolMode = 'connect';
-          this.redrawBase();
-        })
+        this.modeToolChip('select', '选择')
+        this.modeToolChip('box', '框选')
+        this.modeToolChip('connect', '连线')
 
         Row().width(1).height(16).backgroundColor($r('app.color.gnx_glass_border'))
 
-        this.toolChip('+ 节点', false, () => {
+        this.toolChip('+ 卡片', () => {
           const c: BoardPoint = this.viewCenterWorld();
           this.handleAddNodeAt(c.x, c.y, true);
         })
-        this.toolChip('贴文件', false, () => {
+        this.toolChip('贴文件', () => {
+          this.hasInsertTarget = false;
           this.openFilePicker();
         })
-        this.toolChip('整理', false, () => {
+        this.toolChip('网页', () => {
+          this.hasInsertTarget = false;
+          this.showLinkEditor = true;
+        })
+        this.toolChip('地图标', () => {
+          this.hasInsertTarget = false;
+          this.showMapEditor = true;
+        })
+        this.toolChip('联系人', () => {
+          this.hasInsertTarget = false;
+          this.showContactPicker = true;
+        })
+        this.toolChip('整理', () => {
           this.handleAutoLayout();
         })
-        this.toolChip('打包', false, () => {
+        this.toolChip('打包', () => {
           this.openPackOverlay();
         })
 
         Row().width(1).height(16).backgroundColor($r('app.color.gnx_glass_border'))
 
-        this.toolChip('吸附', this.snapGrid, () => {
-          this.snapGrid = !this.snapGrid;
-        })
-        this.toolChip('-', false, () => {
+        this.snapToolChip()
+        this.toolChip('-', () => {
           this.handleZoomBy(0.82);
         })
-        this.toolChip(String(this.zoomPct) + '%', false, () => {
+        this.toolChip(String(this.zoomPct) + '%', () => {
           this.handleFitView();
         })
-        this.toolChip('+', false, () => {
+        this.toolChip('+', () => {
           this.handleZoomBy(1.22);
         })
 
-        this.toolChip('撤销', this.canUndo, () => {
-          this.handleUndo();
-        })
-        this.toolChip('重做', this.canRedo, () => {
-          this.handleRedo();
-        })
+        MacFloat({ radius: 9, showShadow: false }) {
+          Text('撤销')
+            .fontSize(11)
+            .fontColor(this.canUndo ? ThemeStore.textPrimary(this.textLight) : ThemeStore.textTertiary(this.textLight))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(9)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .opacity(this.canUndo ? 1 : 0.45)
+            .onClick(() => {
+              this.handleUndo();
+            })
+        }
+        MacFloat({ radius: 9, showShadow: false }) {
+          Text('重做')
+            .fontSize(11)
+            .fontColor(this.canRedo ? ThemeStore.textPrimary(this.textLight) : ThemeStore.textTertiary(this.textLight))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(9)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .opacity(this.canRedo ? 1 : 0.45)
+            .onClick(() => {
+              this.handleRedo();
+            })
+        }
         MacFloat({ radius: 9, showShadow: false }) {
           Text(this.confirmClear ? '确认?' : '清空')
             .fontSize(11)
@@ -1359,19 +1604,11 @@ export struct MindBoardView {
   selectionPropertyBar() {
     Row({ space: 6 }) {
       if (this.selectedEdgeId !== '') {
-        this.toolChip('曲线', this.selectedEdgeStyle === BOARD_EDGE_STYLE_CURVE, () => {
-          this.applyEdgeStyle(BOARD_EDGE_STYLE_CURVE);
-        })
-        this.toolChip('折线', this.selectedEdgeStyle === BOARD_EDGE_STYLE_STEP, () => {
-          this.applyEdgeStyle(BOARD_EDGE_STYLE_STEP);
-        })
-        this.toolChip('直线', this.selectedEdgeStyle === BOARD_EDGE_STYLE_STRAIGHT, () => {
-          this.applyEdgeStyle(BOARD_EDGE_STYLE_STRAIGHT);
-        })
-        this.toolChip('虚线', this.selectedEdgeStyle === BOARD_EDGE_STYLE_DASHED, () => {
-          this.applyEdgeStyle(BOARD_EDGE_STYLE_DASHED);
-        })
-        this.toolChip('标注', false, () => {
+        this.edgeStyleToolChip(BOARD_EDGE_STYLE_CURVE, '曲线')
+        this.edgeStyleToolChip(BOARD_EDGE_STYLE_STEP, '折线')
+        this.edgeStyleToolChip(BOARD_EDGE_STYLE_STRAIGHT, '直线')
+        this.edgeStyleToolChip(BOARD_EDGE_STYLE_DASHED, '虚线')
+        this.toolChip('标注', () => {
           this.openEdgeEditor(this.selectedEdgeId);
         })
         RainbowColorButton({
@@ -1385,27 +1622,30 @@ export struct MindBoardView {
             this.applyEdgeColor(hex);
           }
         })
-        this.toolChip('删除', false, () => {
+        this.toolChip('删除', () => {
           this.handleDeleteSelection();
         })
       } else if (this.selectedIds.length === 1) {
-        if (this.selectedNodeKind === BOARD_NODE_KIND_FILE || this.hasExcerptSource) {
-          this.toolChip('打开', false, () => {
+        if (this.selectedNodeKind === BOARD_NODE_KIND_FILE
+          || this.selectedNodeKind === BOARD_NODE_KIND_LINK
+          || this.selectedNodeKind === BOARD_NODE_KIND_MAP
+          || this.hasExcerptSource) {
+          this.toolChip(this.selectedNodeKind === BOARD_NODE_KIND_MAP ? '导航' : '打开', () => {
             this.openSelectedNodeSource();
           })
         }
-        if (this.selectedNodeKind !== BOARD_NODE_KIND_FILE) {
-          this.toolChip('编辑', false, () => {
+        if (this.selectedNodeKind === BOARD_NODE_KIND_TEXT || this.selectedNodeKind === BOARD_NODE_KIND_EXCERPT) {
+          this.toolChip('编辑', () => {
             const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.selectedIds[0]);
             if (n !== null) {
               this.openNodeEditor(n);
             }
           })
         }
-        this.toolChip('+ 子', false, () => {
+        this.toolChip('+ 子', () => {
           this.handleAddChildNode(this.selectedIds[0], true);
         })
-        this.toolChip('复制', false, () => {
+        this.toolChip('复制', () => {
           this.handleDuplicateSelection();
         })
         ForEach(this.presetColors().slice(0, 5), (hex: string) => {
@@ -1432,7 +1672,10 @@ export struct MindBoardView {
             this.applyNodeColor(hex);
           }
         })
-        this.toolChip('删除', false, () => {
+        this.toolChip('分享', () => {
+          this.openPackOverlay();
+        })
+        this.toolChip('删除', () => {
           this.handleDeleteSelection();
         })
       } else {
@@ -1441,13 +1684,13 @@ export struct MindBoardView {
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeStore.textPrimary(this.textLight))
           .padding({ left: 6, right: 4 })
-        this.toolChip('复制', false, () => {
+        this.toolChip('复制', () => {
           this.handleDuplicateSelection();
         })
-        this.toolChip('打包选中', false, () => {
+        this.toolChip('打包选中', () => {
           this.openPackOverlay();
         })
-        this.toolChip('删除', false, () => {
+        this.toolChip('删除', () => {
           this.handleDeleteSelection();
         })
       }
@@ -1457,6 +1700,175 @@ export struct MindBoardView {
     .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
     .border({ width: 0.8, color: $r('app.color.gnx_glass_border') })
     .shadow({ radius: 14, color: 'rgba(0, 0, 0, 0.22)', offsetY: 4 })
+  }
+
+  @Builder
+  ctxMenuItem(label: string, danger: boolean, onTap: () => void) {
+    Text(label)
+      .fontSize(12)
+      .fontColor(danger ? $r('app.color.gnx_error') : ThemeStore.textPrimary(this.textLight))
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .borderRadius(8)
+      .onClick(() => {
+        this.showContextMenu = false;
+        onTap();
+      })
+  }
+
+  @Builder
+  contextMenuOverlay() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('rgba(0, 0, 0, 0.04)')
+        .onClick(() => {
+          this.showContextMenu = false;
+        })
+
+      Column({ space: 2 }) {
+        if (this.contextMenuKind === 'node') {
+          if (this.selectedIds.length === 1 && (this.selectedNodeKind === BOARD_NODE_KIND_FILE
+            || this.selectedNodeKind === BOARD_NODE_KIND_LINK
+            || this.selectedNodeKind === BOARD_NODE_KIND_MAP
+            || this.hasExcerptSource)) {
+            this.ctxMenuItem(this.selectedNodeKind === BOARD_NODE_KIND_MAP ? '打开地图导航' : '打开 / 预览', false, () => {
+              this.openSelectedNodeSource();
+            })
+          }
+          if (this.selectedIds.length === 1
+            && (this.selectedNodeKind === BOARD_NODE_KIND_TEXT || this.selectedNodeKind === BOARD_NODE_KIND_EXCERPT)) {
+            this.ctxMenuItem('编辑内容', false, () => {
+              const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.contextMenuTargetId);
+              if (n !== null) {
+                this.openNodeEditor(n);
+              }
+            })
+          }
+          if (this.selectedIds.length === 1) {
+            this.ctxMenuItem('添加关联子节点', false, () => {
+              this.handleAddChildNode(this.contextMenuTargetId, true);
+            })
+          }
+          this.ctxMenuItem('复制节点', false, () => {
+            this.handleDuplicateSelection();
+          })
+          this.ctxMenuItem('打包分享选中', false, () => {
+            this.openPackOverlay();
+          })
+          Divider().height(0.6).color($r('app.color.gnx_separator')).margin({ top: 2, bottom: 2 })
+          Text('调整颜色')
+            .fontSize(10)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .padding({ left: 12, top: 2, bottom: 2 })
+            .width('100%')
+          Row({ space: 2 }) {
+            ForEach(this.presetColors().slice(0, 5), (hex: string) => {
+              Stack({ alignContent: Alignment.Center }) {
+                Circle({ width: 16, height: 16 })
+                  .fill(hex === '' ? (this.isDarkSurface() ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)') : hex)
+                  .stroke(this.selectedNodeColor === hex ? ThemeStore.textPrimary(this.textLight) : Color.Transparent)
+                  .strokeWidth(1.5)
+              }
+              .width(24)
+              .height(24)
+              .onClick(() => {
+                this.applyNodeColor(hex);
+                this.showContextMenu = false;
+              })
+            }, (hex: string) => 'mc_' + hex)
+            RainbowColorButton({
+              currentColor: this.selectedNodeColor,
+              presetColors: this.presetColors(),
+              dotSize: 16,
+              hitSize: 24,
+              allowDefault: true,
+              defaultLabel: '默认色',
+              onColorPicked: (hex: string): void => {
+                this.applyNodeColor(hex);
+                this.showContextMenu = false;
+              }
+            })
+          }
+          .padding({ left: 8, right: 8, bottom: 4 })
+          Divider().height(0.6).color($r('app.color.gnx_separator')).margin({ top: 2, bottom: 2 })
+          this.ctxMenuItem('删除', true, () => {
+            this.handleDeleteSelection();
+          })
+        } else if (this.contextMenuKind === 'edge') {
+          this.ctxMenuItem('编辑连线标注', false, () => {
+            this.openEdgeEditor(this.contextMenuTargetId);
+          })
+          this.ctxMenuItem('改为曲线', false, () => {
+            this.applyEdgeStyle(BOARD_EDGE_STYLE_CURVE);
+          })
+          this.ctxMenuItem('改为折线', false, () => {
+            this.applyEdgeStyle(BOARD_EDGE_STYLE_STEP);
+          })
+          this.ctxMenuItem('改为直线', false, () => {
+            this.applyEdgeStyle(BOARD_EDGE_STYLE_STRAIGHT);
+          })
+          this.ctxMenuItem('改为虚线', false, () => {
+            this.applyEdgeStyle(BOARD_EDGE_STYLE_DASHED);
+          })
+          Divider().height(0.6).color($r('app.color.gnx_separator')).margin({ top: 2, bottom: 2 })
+          this.ctxMenuItem('删除连线', true, () => {
+            this.handleDeleteSelection();
+          })
+        } else {
+          this.ctxMenuItem('新建卡片', false, () => {
+            this.handleAddNodeAt(this.contextMenuWX, this.contextMenuWY, true);
+          })
+          this.ctxMenuItem('贴入文件 / 图片', false, () => {
+            this.insertAtWX = this.contextMenuWX;
+            this.insertAtWY = this.contextMenuWY;
+            this.hasInsertTarget = true;
+            this.openFilePicker();
+          })
+          this.ctxMenuItem('添加网页超链接', false, () => {
+            this.insertAtWX = this.contextMenuWX;
+            this.insertAtWY = this.contextMenuWY;
+            this.hasInsertTarget = true;
+            this.showLinkEditor = true;
+          })
+          this.ctxMenuItem('添加地图导航标', false, () => {
+            this.insertAtWX = this.contextMenuWX;
+            this.insertAtWY = this.contextMenuWY;
+            this.hasInsertTarget = true;
+            this.showMapEditor = true;
+          })
+          this.ctxMenuItem('关联联系人', false, () => {
+            this.insertAtWX = this.contextMenuWX;
+            this.insertAtWY = this.contextMenuWY;
+            this.hasInsertTarget = true;
+            this.showContactPicker = true;
+          })
+          Divider().height(0.6).color($r('app.color.gnx_separator')).margin({ top: 2, bottom: 2 })
+          this.ctxMenuItem('导入画板包', false, () => {
+            this.openPackOverlay();
+          })
+          if (this.nodeCount > 0) {
+            this.ctxMenuItem('树形自动整理', false, () => {
+              this.handleAutoLayout();
+            })
+            this.ctxMenuItem('适应全部内容', false, () => {
+              this.handleFitView();
+            })
+          }
+        }
+      }
+      .width(196)
+      .padding(6)
+      .borderRadius(12)
+      .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+      .backdropBlur(16)
+      .border({ width: 0.8, color: $r('app.color.gnx_glass_border') })
+      .shadow({ radius: 18, color: 'rgba(0, 0, 0, 0.26)', offsetY: 6 })
+      .position({ left: this.contextMenuX, top: this.contextMenuY })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   build() {
@@ -1482,39 +1894,56 @@ export struct MindBoardView {
           .onTouch((ev: TouchEvent) => {
             this.handleCanvasTouch(ev);
           })
+          .onMouse((ev: MouseEvent) => {
+            if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+              this.dragKind = 'none';
+              this.openContextMenuAt(ev.x, ev.y);
+            }
+          })
+          .gesture(LongPressGesture({ repeat: false }).onAction((ev: GestureEvent) => {
+            if (ev.fingerList.length > 0 && !this.dragMoved) {
+              const f: FingerInfo = ev.fingerList[0];
+              this.dragKind = 'none';
+              this.openContextMenuAt(f.localX, f.localY);
+            }
+          }))
 
         if (this.nodeCount === 0) {
-          Column({ space: 10 }) {
-            Text('双击空白处，或点击上方「+ 节点」开始构建思维路线')
+          Column({ space: 12 }) {
+            Text('自由无限画布 · 右键或双击放置内容')
               .fontSize(13)
               .fontColor(ThemeStore.textTertiary(this.textLight))
             Row({ space: 8 }) {
-              Text('创建中心主题')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeStore.onAccent(this.themeId))
-                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-                .borderRadius(10)
-                .backgroundColor(ThemeStore.accent(this.themeId))
-                .onClick(() => {
-                  const c: BoardPoint = this.viewCenterWorld();
-                  this.handleAddNodeAt(c.x, c.y, true);
-                })
-              Text('导入画板包')
-                .fontSize(12)
-                .fontColor(ThemeStore.accent(this.themeId))
-                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-                .borderRadius(10)
-                .backgroundColor(ThemeStore.navBg(this.themeId))
-                .onClick(() => {
-                  this.openPackOverlay();
-                })
+              this.toolChip('+ 卡片', () => {
+                const c: BoardPoint = this.viewCenterWorld();
+                this.handleAddNodeAt(c.x, c.y, true);
+              })
+              this.toolChip('贴文件', () => {
+                this.hasInsertTarget = false;
+                this.openFilePicker();
+              })
+              this.toolChip('网页链接', () => {
+                this.hasInsertTarget = false;
+                this.showLinkEditor = true;
+              })
+              this.toolChip('地图标', () => {
+                this.hasInsertTarget = false;
+                this.showMapEditor = true;
+              })
+              this.toolChip('联系人', () => {
+                this.hasInsertTarget = false;
+                this.showContactPicker = true;
+              })
+              this.toolChip('导入包', () => {
+                this.openPackOverlay();
+              })
             }
           }
           .width('100%')
           .height('100%')
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
+          .hitTestBehavior(HitTestMode.Transparent)
         }
 
         // 右上角轻量小地图（点击可跳转视野）
@@ -1660,6 +2089,43 @@ export struct MindBoardView {
             },
             onClose: (): void => {
               this.showPackOverlay = false;
+            }
+          })
+        }
+
+        if (this.showContextMenu) {
+          this.contextMenuOverlay()
+        }
+
+        if (this.showLinkEditor) {
+          BoardLinkEditorOverlay({
+            onConfirm: (url: string, title: string): void => {
+              this.handleAddLinkNode(url, title);
+            },
+            onCancel: (): void => {
+              this.showLinkEditor = false;
+            }
+          })
+        }
+
+        if (this.showMapEditor) {
+          BoardMapEditorOverlay({
+            onConfirm: (label: string, address: string): void => {
+              this.handleAddMapNode(label, address);
+            },
+            onCancel: (): void => {
+              this.showMapEditor = false;
+            }
+          })
+        }
+
+        if (this.showContactPicker) {
+          BoardContactPickerOverlay({
+            onPick: (contactId: string, name: string, title: string): void => {
+              this.handleAddContactNode(contactId, name, title);
+            },
+            onCancel: (): void => {
+              this.showContactPicker = false;
             }
           })
         }
