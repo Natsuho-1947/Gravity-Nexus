@@ -18,6 +18,7 @@ import {
   extractTodosFromCanvasJson,
   formatTodosAsMarkdown,
   hexToHsv,
+  hexToRgb,
   HsvColor,
   hsvToHex,
   isPointNearStroke,
@@ -28,6 +29,8 @@ import {
   NoteTodoItem,
   paragraphIndexAtOffset,
   plainTextFromSpans,
+  RgbColor,
+  rgbToHex,
   RichTextPayload,
   RichTextSpanData,
   shiftBulletLinesOnInsertNewline,
@@ -51,7 +54,7 @@ import {
   ZERO_WIDTH_PLACEHOLDER
 } from '../../../main/ets/model/NoteRichText';
 import { LocalNoteItem, NoteSyncEngine } from '../../../main/ets/model/NoteStore';
-import { ThemeStore } from '../../../main/ets/model/ThemeStore';
+import { CUSTOM_COLOR_SLOT_COUNT, ThemeStore } from '../../../main/ets/model/ThemeStore';
 
 export default function notesRichTextTest() {
   describe('NotesRichTextTest', () => {
@@ -276,6 +279,30 @@ export default function notesRichTextTest() {
       expect(extractSketchFromCanvasJson(afterRich).paper).assertEqual(SKETCH_PAPER_GRID);
       const afterTodo: string = embedTodosInCanvasJson(afterRich, [{ id: 't1', text: '复核方案', done: true }]);
       expect(countSketchStrokes(afterTodo)).assertEqual(2);
+    });
+
+    it('persists 16 custom color slots and round-trips RGB <-> Hex', 0, () => {
+      const rgb: RgbColor = hexToRgb('#34D399');
+      expect(rgb.r).assertEqual(52);
+      expect(rgb.g).assertEqual(211);
+      expect(rgb.b).assertEqual(153);
+      expect(rgbToHex(rgb.r, rgb.g, rgb.b)).assertEqual('#34D399');
+
+      const emptySlots: string[] = ThemeStore.parseCustomColorSlots('');
+      expect(emptySlots.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
+      expect(emptySlots[0]).assertEqual('');
+
+      const badSlots: string[] = ThemeStore.parseCustomColorSlots('not-json');
+      expect(badSlots.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
+
+      const slots: string[] = ThemeStore.parseCustomColorSlots('');
+      slots[0] = '#34D399';
+      slots[15] = '#2563EB';
+      ThemeStore.setCustomColorSlots(slots);
+      const reloaded: string[] = ThemeStore.customColorSlots();
+      expect(reloaded.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
+      expect(reloaded[0]).assertEqual('#34D399');
+      expect(reloaded[15]).assertEqual('#2563EB');
     });
   });
 }

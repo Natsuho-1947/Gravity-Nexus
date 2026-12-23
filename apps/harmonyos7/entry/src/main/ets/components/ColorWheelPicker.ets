@@ -1,12 +1,15 @@
 /**
- * 圆形 HSV 色盘选择器组件（Canvas 180 段色相环 + 中心白渐变 + 明度滑杆 + 常用精选圆点）。
- * 可复用于笔记字体颜色、后续手写画板画笔颜色与思维画板节点色。
+ * 圆形 HSV 色盘选择器组件（Canvas 180 段色相环 + 中心白渐变 + 明度滑杆 + 常用精选圆点 + 16 槽自定义色板）。
+ * 支持顶部直接输入 Hex 色号（#RRGGBB）与右上角 RGB 数值（0-255），双向实时同步；
+ * 自定义色板持久化至 ReliableStore，全端（笔记字色、色标、手写画板笔色、思维画板节点色）共享。
  */
 import {
+  DEFAULT_CUSTOM_COLOR_SLOTS,
   DEFAULT_TEXT_LIGHT,
   DEFAULT_THEME_ID,
   DEFAULT_WALLPAPER_LUMA_DARK,
   DEFAULT_WALLPAPER_URI,
+  KEY_CUSTOM_COLOR_SLOTS,
   KEY_TEXT_LIGHT,
   KEY_THEME_ID,
   KEY_WALLPAPER_LUMA_DARK,
@@ -15,9 +18,12 @@ import {
 } from '../model/ThemeStore';
 import {
   hexToHsv,
+  hexToRgb,
   HsvColor,
   hsvToHex,
   normalizeHexColor,
+  RgbColor,
+  rgbToHex,
   RICH_TEXT_PRESET_COLORS
 } from '../model/NoteRichText';
 import { MacFloat } from './MacFloat';
@@ -26,7 +32,10 @@ const WHEEL_SIZE_VP: number = 176;
 const WHEEL_RADIUS_VP: number = 84;
 const WHEEL_SEGMENTS: number = 180;
 const SLIDER_HEIGHT_VP: number = 18;
-const SLIDER_WIDTH_VP: number = 212;
+const SLIDER_WIDTH_VP: number = 256;
+const PICKER_WIDTH_VP: number = 288;
+const CUSTOM_ROW_INDICES: number[] = [0, 1, 2, 3, 4, 5, 6, 7];
+const CUSTOM_ROW2_INDICES: number[] = [8, 9, 10, 11, 12, 13, 14, 15];
 
 @Component
 export struct ColorWheelPicker {
@@ -44,25 +53,63 @@ export struct ColorWheelPicker {
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
+  @StorageLink(KEY_CUSTOM_COLOR_SLOTS) @Watch('onCustomSlotsStorageChange') private customSlotsRaw: string = DEFAULT_CUSTOM_COLOR_SLOTS;
 
   @State private hue: number = 210;
   @State private sat: number = 0.8;
   @State private val: number = 0.92;
   @State private selectedHex: string = '';
+  @State private hexDraft: string = '';
+  @State private rDraft: string = '0';
+  @State private gDraft: string = '0';
+  @State private bDraft: string = '0';
+  @State private customSlots: string[] = [];
+  @State private managingSlots: boolean = false;
+  @State private slotHint: string = '';
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
   private canvasReady: boolean = false;
   private lastPickerKey: number = -1;
+  private editingField: string = ''; // '' | 'hex' | 'r' | 'g' | 'b'
+  private suppressInputSync: boolean = false;
 
   aboutToAppear(): void {
+    this.customSlots = ThemeStore.parseCustomColorSlots(this.customSlotsRaw);
     this.syncFromInitial();
+  }
+
+  private onCustomSlotsStorageChange(): void {
+    this.customSlots = ThemeStore.parseCustomColorSlots(this.customSlotsRaw);
   }
 
   private onInitialColorChanged(): void {
     if (this.pickerKey !== this.lastPickerKey) {
       this.syncFromInitial();
     }
+  }
+
+  private effectiveHex(): string {
+    return this.selectedHex !== '' ? this.selectedHex : hsvToHex(this.hue, this.sat, this.val);
+  }
+
+  private syncInputsFromHex(skipField: string): void {
+    const activeHex: string = this.effectiveHex();
+    const rgb: RgbColor = hexToRgb(activeHex);
+    this.suppressInputSync = true;
+    if (skipField !== 'hex') {
+      this.hexDraft = this.selectedHex === '' ? '' : this.selectedHex;
+    }
+    if (skipField !== 'r') {
+      this.rDraft = String(rgb.r);
+    }
+    if (skipField !== 'g') {
+      this.gDraft = String(rgb.g);
+    }
+    if (skipField !== 'b') {
+      this.bDraft = String(rgb.b);
+    }
+    this.suppressInputSync = false;
   }
 
   private syncFromInitial(): void {
@@ -79,6 +126,10 @@ export struct ColorWheelPicker {
       this.sat = 0.78;
       this.val = 0.92;
     }
+    this.editingField = '';
+    this.slotHint = '';
+    this.managingSlots = false;
+    this.syncInputsFromHex('');
     this.redrawWheel();
   }
 
@@ -166,6 +217,19 @@ export struct ColorWheelPicker {
     ctx.stroke();
   }
 
+  private applyHexFromSource(normHex: string, skipField: string): void {
+    this.selectedHex = normHex;
+    if (normHex !== '') {
+      const hsv: HsvColor = hexToHsv(normHex);
+      this.hue = hsv.h;
+      this.sat = hsv.s;
+      this.val = Math.max(0.08, hsv.v);
+    }
+    this.syncInputsFromHex(skipField);
+    this.redrawWheel();
+    this.onColorChange(normHex);
+  }
+
   private handleWheelTouch(event: TouchEvent): void {
     event.stopPropagation();
     if (event.touches.length === 0) {
@@ -188,6 +252,7 @@ export struct ColorWheelPicker {
     this.sat = clampedSat;
     const hex: string = hsvToHex(this.hue, this.sat, this.val);
     this.selectedHex = hex;
+    this.syncInputsFromHex('');
     this.redrawWheel();
     this.onColorChange(hex);
   }
@@ -204,21 +269,139 @@ export struct ColorWheelPicker {
     this.val = ratio;
     const hex: string = hsvToHex(this.hue, this.sat, this.val);
     this.selectedHex = hex;
+    this.syncInputsFromHex('');
     this.redrawWheel();
     this.onColorChange(hex);
   }
 
   private pickPreset(hexColor: string): void {
     const norm: string = normalizeHexColor(hexColor);
-    this.selectedHex = norm;
-    if (norm !== '') {
-      const hsv: HsvColor = hexToHsv(norm);
-      this.hue = hsv.h;
-      this.sat = hsv.s;
-      this.val = Math.max(0.1, hsv.v);
+    this.applyHexFromSource(norm, '');
+  }
+
+  private parseHexInput(raw: string): string {
+    const trimmed: string = raw.trim();
+    if (trimmed === '') {
+      return '';
     }
-    this.redrawWheel();
-    this.onColorChange(norm);
+    const withHash: string = trimmed.startsWith('#') ? trimmed : ('#' + trimmed);
+    if (withHash.length !== 4 && withHash.length !== 7) {
+      return '';
+    }
+    return normalizeHexColor(withHash);
+  }
+
+  private handleHexChange(raw: string): void {
+    if (this.suppressInputSync) {
+      return;
+    }
+    this.hexDraft = raw;
+    const norm: string = this.parseHexInput(raw);
+    if (norm !== '') {
+      this.applyHexFromSource(norm, 'hex');
+    }
+  }
+
+  private commitHexInput(): void {
+    const norm: string = this.parseHexInput(this.hexDraft);
+    if (norm !== '') {
+      this.applyHexFromSource(norm, '');
+    } else {
+      this.syncInputsFromHex('');
+    }
+  }
+
+  private parseRgbByte(raw: string): number {
+    const trimmed: string = raw.trim();
+    if (trimmed === '') {
+      return -1;
+    }
+    const n: number = Math.round(Number(trimmed));
+    if (isNaN(n)) {
+      return -1;
+    }
+    return Math.max(0, Math.min(255, n));
+  }
+
+  private handleRgbChange(channel: string, raw: string): void {
+    if (this.suppressInputSync) {
+      return;
+    }
+    if (channel === 'r') {
+      this.rDraft = raw;
+    } else if (channel === 'g') {
+      this.gDraft = raw;
+    } else {
+      this.bDraft = raw;
+    }
+    const curRgb: RgbColor = hexToRgb(this.effectiveHex());
+    const rVal: number = channel === 'r' ? this.parseRgbByte(raw) : curRgb.r;
+    const gVal: number = channel === 'g' ? this.parseRgbByte(raw) : curRgb.g;
+    const bVal: number = channel === 'b' ? this.parseRgbByte(raw) : curRgb.b;
+    if (rVal < 0 || gVal < 0 || bVal < 0) {
+      return;
+    }
+    const hex: string = rgbToHex(rVal, gVal, bVal);
+    this.applyHexFromSource(hex, channel);
+  }
+
+  private commitRgbInput(): void {
+    const curRgb: RgbColor = hexToRgb(this.effectiveHex());
+    const rVal: number = this.parseRgbByte(this.rDraft);
+    const gVal: number = this.parseRgbByte(this.gDraft);
+    const bVal: number = this.parseRgbByte(this.bDraft);
+    const hex: string = rgbToHex(
+      rVal >= 0 ? rVal : curRgb.r,
+      gVal >= 0 ? gVal : curRgb.g,
+      bVal >= 0 ? bVal : curRgb.b
+    );
+    this.applyHexFromSource(hex, '');
+  }
+
+  private slotColorAt(index: number): string {
+    if (index < 0 || index >= this.customSlots.length) {
+      return '';
+    }
+    return normalizeHexColor(this.customSlots[index]);
+  }
+
+  private handleCustomSlotTap(index: number): void {
+    const existing: string = this.slotColorAt(index);
+    if (this.managingSlots) {
+      if (existing !== '') {
+        this.clearCustomSlot(index);
+      }
+      return;
+    }
+    if (existing === '') {
+      this.saveCurrentToSlot(index);
+    } else {
+      this.slotHint = '';
+      this.pickPreset(existing);
+    }
+  }
+
+  private saveCurrentToSlot(index: number): void {
+    const colorToSave: string = normalizeHexColor(this.effectiveHex());
+    if (colorToSave === '') {
+      return;
+    }
+    const next: string[] = ThemeStore.parseCustomColorSlots(this.customSlotsRaw);
+    next[index] = colorToSave;
+    this.customSlots = next;
+    ThemeStore.setCustomColorSlots(next);
+    this.slotHint = '已存 ' + colorToSave;
+  }
+
+  private clearCustomSlot(index: number): void {
+    const next: string[] = ThemeStore.parseCustomColorSlots(this.customSlotsRaw);
+    if (next[index] === '') {
+      return;
+    }
+    next[index] = '';
+    this.customSlots = next;
+    ThemeStore.setCustomColorSlots(next);
+    this.slotHint = '已清除';
   }
 
   private pureHueHex(): string {
@@ -230,38 +413,151 @@ export struct ColorWheelPicker {
     return ratio * (SLIDER_WIDTH_VP - SLIDER_HEIGHT_VP);
   }
 
-  build() {
-    Column({ space: 12 }) {
-      // 顶部：实时预览 + Hex 色值 + 默认恢复
-      Row({ space: 8 }) {
-        Circle({ width: 20, height: 20 })
-          .fill(this.selectedHex === '' ? ThemeStore.textPrimary(this.textLight) : this.selectedHex)
-          .stroke($r('app.color.gnx_glass_border'))
-          .strokeWidth(1.5)
+  @Builder
+  rgbInputCell(label: string, channel: string, valueText: string) {
+    Column({ space: 2 }) {
+      Text(label)
+        .fontSize(9)
+        .fontColor(ThemeStore.textTertiary(this.textLight))
+      TextInput({ text: valueText })
+        .width(38)
+        .height(24)
+        .fontSize(10)
+        .textAlign(TextAlign.Center)
+        .type(InputType.Number)
+        .maxLength(3)
+        .fontColor(ThemeStore.textPrimary(this.textLight))
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .borderRadius(6)
+        .padding({ left: 2, right: 2, top: 0, bottom: 0 })
+        .onEditChange((editing: boolean) => {
+          if (editing) {
+            this.editingField = channel;
+          } else if (this.editingField === channel) {
+            this.editingField = '';
+            this.commitRgbInput();
+          }
+        })
+        .onChange((val: string) => {
+          this.handleRgbChange(channel, val);
+        })
+        .onSubmit(() => {
+          this.editingField = '';
+          this.commitRgbInput();
+        })
+    }
+    .alignItems(HorizontalAlign.Center)
+  }
 
-        Text(this.selectedHex === '' ? this.defaultLabel : this.selectedHex)
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeStore.textPrimary(this.textLight))
-          .layoutWeight(1)
-
-        if (this.allowDefault) {
-          MacFloat({ radius: 8 }) {
-            Text('默认')
-              .fontSize(11)
-              .fontColor(this.selectedHex === ''
-                ? ThemeStore.accent(this.themeId)
-                : ThemeStore.textSecondary(this.textLight))
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(8)
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .onClick(() => {
-                this.pickPreset('');
-              })
+  @Builder
+  customSlotDot(slotIdx: number) {
+    MacFloat({ lift: -1, radius: 13, showShadow: false }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.slotColorAt(slotIdx) === '') {
+          Circle({ width: 20, height: 20 })
+            .fill(Color.Transparent)
+            .stroke($r('app.color.gnx_glass_border'))
+            .strokeWidth(1)
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(9)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+        } else {
+          Circle({ width: 20, height: 20 })
+            .fill(this.slotColorAt(slotIdx))
+            .stroke(this.selectedHex === this.slotColorAt(slotIdx)
+              ? ThemeStore.accent(this.themeId)
+              : $r('app.color.gnx_glass_border'))
+            .strokeWidth(this.selectedHex === this.slotColorAt(slotIdx) ? 2 : 1)
+          if (this.managingSlots) {
+            Circle({ width: 20, height: 20 })
+              .fill('rgba(0, 0, 0, 0.42)')
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(9)
+              .fontColor(['#FFFFFF'])
           }
         }
       }
+      .width(26)
+      .height(26)
+      .borderRadius(13)
+      .backgroundColor(Color.Transparent)
+      .hoverEffect(HoverEffect.None)
+      .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+      .onClick(() => {
+        this.handleCustomSlotTap(slotIdx);
+      })
+      .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+        if (this.slotColorAt(slotIdx) !== '') {
+          this.clearCustomSlot(slotIdx);
+        }
+      }))
+      .onMouse((ev: MouseEvent) => {
+        if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+          if (this.slotColorAt(slotIdx) !== '') {
+            this.clearCustomSlot(slotIdx);
+          }
+        }
+      })
+    }
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      // 顶部：实时预览 + 可编辑 Hex 色号 + 右上角 RGB 输入
+      Row({ space: 6 }) {
+        Column({ space: 2 }) {
+          Text(' ')
+            .fontSize(9)
+          Circle({ width: 22, height: 22 })
+            .fill(this.selectedHex === '' ? ThemeStore.textPrimary(this.textLight) : this.selectedHex)
+            .stroke($r('app.color.gnx_glass_border'))
+            .strokeWidth(1.5)
+        }
+        .alignItems(HorizontalAlign.Center)
+
+        Column({ space: 2 }) {
+          Text('HEX')
+            .fontSize(9)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+          TextInput({ text: this.hexDraft, placeholder: '#RRGGBB' })
+            .width(78)
+            .height(24)
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .maxLength(7)
+            .fontColor(ThemeStore.textPrimary(this.textLight))
+            .placeholderColor(ThemeStore.textTertiary(this.textLight))
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .borderRadius(6)
+            .padding({ left: 6, right: 4, top: 0, bottom: 0 })
+            .onEditChange((editing: boolean) => {
+              if (editing) {
+                this.editingField = 'hex';
+              } else if (this.editingField === 'hex') {
+                this.editingField = '';
+                this.commitHexInput();
+              }
+            })
+            .onChange((val: string) => {
+              this.handleHexChange(val);
+            })
+            .onSubmit(() => {
+              this.editingField = '';
+              this.commitHexInput();
+            })
+        }
+        .alignItems(HorizontalAlign.Start)
+
+        Blank()
+
+        Row({ space: 4 }) {
+          this.rgbInputCell('R', 'r', this.rDraft)
+          this.rgbInputCell('G', 'g', this.gDraft)
+          this.rgbInputCell('B', 'b', this.bDraft)
+        }
+      }
       .width('100%')
+      .alignItems(VerticalAlign.Bottom)
 
       // 中间：HSV 圆形色盘
       Canvas(this.canvasCtx)
@@ -312,7 +608,7 @@ export struct ColorWheelPicker {
         })
       }
 
-      // 常用色圆点快捷行
+      // 常用预设色圆点快捷行
       Row({ space: 2 }) {
         ForEach(this.visiblePresetColors(), (col: string) => {
           MacFloat({ lift: -1, radius: 11, showShadow: false }) {
@@ -324,9 +620,9 @@ export struct ColorWheelPicker {
                   : $r('app.color.gnx_glass_border'))
                 .strokeWidth(this.selectedHex === col ? 2 : 1)
             }
-            .width(22)
-            .height(22)
-            .borderRadius(11)
+            .width(24)
+            .height(24)
+            .borderRadius(12)
             .backgroundColor(Color.Transparent)
             .hoverEffect(HoverEffect.None)
             .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
@@ -339,23 +635,96 @@ export struct ColorWheelPicker {
       .width('100%')
       .justifyContent(FlexAlign.SpaceBetween)
 
-      // 底部完成按钮
-      MacFloat({ radius: 9 }) {
-        Text('完成')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeStore.onAccent(this.themeId))
-          .textAlign(TextAlign.Center)
-          .width('100%')
-          .padding({ top: 7, bottom: 7 })
-          .borderRadius(9)
-          .backgroundColor(ThemeStore.accent(this.themeId))
-          .onClick(() => {
-            this.onDone();
-          })
+      // 16 个自定义储存色槽（2 行 × 8 个，跨重启持久化）
+      Column({ space: 4 }) {
+        Row({ space: 6 }) {
+          Text('自定义色板')
+            .fontSize(10)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+          if (this.slotHint !== '') {
+            Text(this.slotHint)
+              .fontSize(10)
+              .fontColor(ThemeStore.accent(this.themeId))
+              .maxLines(1)
+          } else {
+            Text(this.managingSlots ? '点按清除' : '点空槽保存')
+              .fontSize(10)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
+          }
+          Blank()
+          MacFloat({ radius: 6, showShadow: false }) {
+            Text(this.managingSlots ? '完成' : '管理')
+              .fontSize(10)
+              .fontColor(this.managingSlots
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textSecondary(this.textLight))
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(6)
+              .backgroundColor(this.managingSlots ? ThemeStore.navBg(this.themeId) : Color.Transparent)
+              .onClick(() => {
+                this.managingSlots = !this.managingSlots;
+                this.slotHint = '';
+              })
+          }
+        }
+        .width('100%')
+
+        Row() {
+          ForEach(CUSTOM_ROW_INDICES, (idx: number) => {
+            this.customSlotDot(idx)
+          }, (idx: number) => 'cs_' + String(idx) + '_' + this.slotColorAt(idx) + '_' + (this.selectedHex === this.slotColorAt(idx) ? '1' : '0') + '_' + (this.managingSlots ? 'm' : 'n'))
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.SpaceBetween)
+
+        Row() {
+          ForEach(CUSTOM_ROW2_INDICES, (idx: number) => {
+            this.customSlotDot(idx)
+          }, (idx: number) => 'cs_' + String(idx) + '_' + this.slotColorAt(idx) + '_' + (this.selectedHex === this.slotColorAt(idx) ? '1' : '0') + '_' + (this.managingSlots ? 'm' : 'n'))
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.SpaceBetween)
       }
+      .width('100%')
+
+      // 底部按钮：默认恢复 + 完成
+      Row({ space: 8 }) {
+        if (this.allowDefault) {
+          MacFloat({ radius: 9 }) {
+            Text('默认')
+              .fontSize(12)
+              .fontColor(this.selectedHex === ''
+                ? ThemeStore.accent(this.themeId)
+                : ThemeStore.textSecondary(this.textLight))
+              .textAlign(TextAlign.Center)
+              .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+              .borderRadius(9)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.pickPreset('');
+              })
+          }
+        }
+
+        MacFloat({ radius: 9 }) {
+          Text('完成')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeStore.onAccent(this.themeId))
+            .textAlign(TextAlign.Center)
+            .width(this.allowDefault ? 196 : '100%')
+            .padding({ top: 7, bottom: 7 })
+            .borderRadius(9)
+            .backgroundColor(ThemeStore.accent(this.themeId))
+            .onClick(() => {
+              this.onDone();
+            })
+        }
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.SpaceBetween)
     }
-    .width(244)
+    .width(PICKER_WIDTH_VP)
     .padding(14)
     .borderRadius(16)
     .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
