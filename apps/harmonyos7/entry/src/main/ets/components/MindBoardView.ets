@@ -1590,9 +1590,17 @@ export struct MindBoardView {
         this.toolChip('-', () => {
           this.handleZoomBy(0.82);
         })
-        this.toolChip(String(this.zoomPct) + '%', () => {
-          this.handleFitView();
-        })
+        MacFloat({ radius: 9, showShadow: false }) {
+          Text('自适应')
+            .fontSize(11)
+            .fontColor(ThemeStore.textSecondary(this.textLight))
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(9)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => {
+              this.handleFitView();
+            })
+        }
         this.toolChip('+', () => {
           this.handleZoomBy(1.22);
         })
