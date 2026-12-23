@@ -5,17 +5,25 @@ import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
 import {
   clampRichFontSize,
   compactRichSpans,
+  computeSketchBounds,
   countDoneTodos,
+  countSketchStrokes,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
+  embedSketchInCanvasJson,
   embedTodosInCanvasJson,
   extractRichTextPayloadFromCanvasJson,
+  extractSketchFromCanvasJson,
   extractTodosFromCanvasJson,
   formatTodosAsMarkdown,
   hexToHsv,
   HsvColor,
   hsvToHex,
+  isPointNearStroke,
+  newSketchStroke,
   normalizeHexColor,
+  normalizeTouchPressure,
+  NoteSketchStroke,
   NoteTodoItem,
   paragraphIndexAtOffset,
   plainTextFromSpans,
@@ -23,9 +31,16 @@ import {
   RichTextSpanData,
   shiftBulletLinesOnInsertNewline,
   shiftBulletLinesOnMergeParagraphs,
+  SKETCH_PAPER_GRID,
+  SKETCH_TOOL_HIGHLIGHTER,
+  SKETCH_TOOL_PEN,
+  SketchBounds,
+  SketchDocument,
+  sketchStrokeWidthAt,
   splitParagraphRanges,
   stripZeroWidth,
   todoSearchText,
+  utf8ByteLength,
   ZERO_WIDTH_PLACEHOLDER
 } from '../../../main/ets/model/NoteRichText';
 import { LocalNoteItem, NoteSyncEngine } from '../../../main/ets/model/NoteStore';
@@ -171,6 +186,62 @@ export default function notesRichTextTest() {
       // 重新保存 richText 时应保留既有 todos
       const reSaved: string = embedRichTextInCanvasJson(merged, [{ t: '说明', b: true }], [0]);
       expect(extractTodosFromCanvasJson(reSaved).length).assertEqual(2);
+    });
+
+    it('embeds and extracts sketch strokes with coexistence, pressure, bounds, and eraser hit-test', 0, () => {
+      // 压感兼容 [0, 1] 与 [0, 65535) 双量程
+      expect(normalizeTouchPressure(undefined)).assertEqual(0.5);
+      expect(normalizeTouchPressure(0.8)).assertEqual(0.8);
+      expect(normalizeTouchPressure(32767) > 0.49 && normalizeTouchPressure(32767) < 0.51).assertTrue();
+      expect(sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0) > sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 0.2)).assertTrue();
+      expect(sketchStrokeWidthAt(18, SKETCH_TOOL_HIGHLIGHTER, 0.1)).assertEqual(18);
+
+      const penStroke: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_PEN, '#34D399', 4, 10, 20, 0.6);
+      penStroke.pts.push(110);
+      penStroke.pts.push(20);
+      penStroke.pts.push(0.9);
+      const hiStroke: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_HIGHLIGHTER, '#FBBF24', 18, 10, 80, 0.5);
+      hiStroke.pts.push(60);
+      hiStroke.pts.push(80);
+      hiStroke.pts.push(0.5);
+
+      const baseRich: string = embedRichTextInCanvasJson('', [{ t: '草图说明', b: true }]);
+      const baseWithTodo: string = embedTodosInCanvasJson(baseRich, [{ id: 't1', text: '复核方案', done: false }]);
+      const merged: string = embedSketchInCanvasJson(baseWithTodo, [penStroke, hiStroke], SKETCH_PAPER_GRID);
+
+      expect(merged.indexOf('"richText"')).assertLarger(-1);
+      expect(merged.indexOf('"todos"')).assertLarger(-1);
+      expect(merged.indexOf('"strokes"')).assertLarger(-1);
+      expect(merged.indexOf('"sketchBg":"grid"')).assertLarger(-1);
+      expect(countSketchStrokes(merged)).assertEqual(2);
+
+      const doc: SketchDocument = extractSketchFromCanvasJson(merged);
+      expect(doc.paper).assertEqual(SKETCH_PAPER_GRID);
+      expect(doc.strokes.length).assertEqual(2);
+      expect(doc.strokes[0].tool).assertEqual(SKETCH_TOOL_PEN);
+      expect(doc.strokes[1].tool).assertEqual(SKETCH_TOOL_HIGHLIGHTER);
+
+      const bounds: SketchBounds | null = computeSketchBounds(doc.strokes);
+      expect(bounds !== null).assertTrue();
+      if (bounds !== null) {
+        expect(bounds.width > 90).assertTrue();
+        expect(bounds.height > 50).assertTrue();
+      }
+
+      // 橡皮命中检测
+      expect(isPointNearStroke(60, 22, doc.strokes[0], 10)).assertTrue();
+      expect(isPointNearStroke(60, 200, doc.strokes[0], 10)).assertFalse();
+
+      // UTF-8 字节计算（中文占 3 字节）
+      expect(utf8ByteLength('abc')).assertEqual(3);
+      expect(utf8ByteLength('中')).assertEqual(3);
+
+      // 反向保存 richText 与 todos 不丢 strokes/sketchBg
+      const afterRich: string = embedRichTextInCanvasJson(merged, [{ t: '草图说明', b: true }]);
+      expect(countSketchStrokes(afterRich)).assertEqual(2);
+      expect(extractSketchFromCanvasJson(afterRich).paper).assertEqual(SKETCH_PAPER_GRID);
+      const afterTodo: string = embedTodosInCanvasJson(afterRich, [{ id: 't1', text: '复核方案', done: true }]);
+      expect(countSketchStrokes(afterTodo)).assertEqual(2);
     });
   });
 }

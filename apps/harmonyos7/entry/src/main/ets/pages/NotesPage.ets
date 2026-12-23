@@ -4,10 +4,12 @@ import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
 import { RainbowColorButton } from '../components/RainbowColorButton';
+import { SketchCanvasView, SketchThumbnail } from '../components/SketchCanvasView';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   clampRichFontSize,
   countDoneTodos,
+  countSketchStrokes,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
   embedTodosInCanvasJson,
@@ -2401,18 +2403,28 @@ struct NoteEditorSheet {
           .align(Alignment.TopStart)
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
+        } else if (this.editorMode === 'sketch') {
+          SketchCanvasView({
+            sessionKey: String(this.editorSessionKey),
+            initialCanvasJson: this.draftCanvasJson,
+            viewWidth: this.activePaneWidth(),
+            viewHeight: this.bodyAreaHeightVp(),
+            onCanvasJsonChange: (nextJson: string): void => {
+              this.draftCanvasJson = nextJson;
+              this.draftDirty = true;
+              this.editorHint = '';
+            }
+          })
         } else {
           Column({ space: 12 }) {
-            SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+            SymbolGlyph($r('sys.symbol.square_grid_2x2'))
               .fontSize(36)
               .fontColor([ThemeStore.accent(this.themeId)])
-            Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
+            Text('思维路线无限画板（阶段 3 开发）')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
-            Text(this.editorMode === 'sketch'
-              ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
-              : '节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
+            Text('节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
               .fontSize(12)
               .fontColor(ThemeStore.textSecondary(this.textLight))
               .textAlign(TextAlign.Center)
@@ -2790,6 +2802,7 @@ export struct NotesPage {
         Row({ space: 6 }) {
           this.filterPill('全部', 'all')
           this.filterPill('文字', 'markdown')
+          this.filterPill('手写', 'sketch')
           this.filterPill('画板', 'board')
         }
       }
@@ -2824,11 +2837,11 @@ export struct NotesPage {
 
   @Builder
   noteWaterfallCard(note: LocalNoteItem) {
-    this.noteWaterfallCardWithTodos(note, this.todosOf(note))
+    this.noteWaterfallCardWithTodos(note, this.todosOf(note), countSketchStrokes(note.canvasJson))
   }
 
   @Builder
-  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[]) {
+  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[], sketchCount: number) {
     MacFloat({ lift: -1.5, radius: 16 }) {
       GlassCard({ interactive: true }) {
         Column({ space: 8 }) {
@@ -2854,6 +2867,16 @@ export struct NotesPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
 
+            if (sketchCount > 0) {
+              Text(String(sketchCount) + ' 笔')
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.accent(this.themeId))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+
             if (todos.length > 0) {
               Text(String(countDoneTodos(todos)) + '/' + String(todos.length))
                 .fontSize(10)
@@ -2871,15 +2894,22 @@ export struct NotesPage {
           }
           .width('100%')
 
+          if (sketchCount > 0) {
+            SketchThumbnail({
+              canvasJson: note.canvasJson,
+              thumbHeight: 96
+            })
+          }
+
           if (note.content.trim() !== '') {
             Text(note.content)
               .fontSize(13)
               .lineHeight(19)
               .fontColor(ThemeStore.textSecondary(this.textLight))
-              .maxLines(todos.length > 0 ? 4 : 7)
+              .maxLines((todos.length > 0 || sketchCount > 0) ? 3 : 7)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-          } else if (todos.length === 0) {
+          } else if (todos.length === 0 && sketchCount === 0) {
             Text('（' + this.kindLabel(note.kind) + '，点击打开编辑）')
               .fontSize(12)
               .fontColor(ThemeStore.textTertiary(this.textLight))

@@ -156,10 +156,60 @@ export interface NoteTodoItem {
   done: boolean;
 }
 
+export const SKETCH_PAPER_BLANK: string = 'blank';
+export const SKETCH_PAPER_LINED: string = 'lined';
+export const SKETCH_PAPER_GRID: string = 'grid';
+export const SKETCH_PAPER_DOTS: string = 'dots';
+export const SKETCH_TOOL_PEN: string = 'pen';
+export const SKETCH_TOOL_HIGHLIGHTER: string = 'highlighter';
+export const SKETCH_TOOL_ERASER: string = 'eraser';
+export const SKETCH_MAX_CANVAS_BYTES: number = 480 * 1024;
+export const SKETCH_PRESET_COLORS_DARK: string[] = [
+  '#F5F5F7',
+  '#34D399',
+  '#60A5FA',
+  '#FBBF24',
+  '#F87171',
+  '#C084FC',
+  '#F472B6'
+];
+export const SKETCH_PRESET_COLORS_LIGHT: string[] = [
+  '#1D1D1F',
+  '#16A34A',
+  '#2563EB',
+  '#D97706',
+  '#E03E3E',
+  '#7C3AED',
+  '#DB2777'
+];
+
+export interface NoteSketchStroke {
+  id: string;
+  tool: string; // 'pen' | 'highlighter'
+  color: string; // '#RRGGBB'
+  width: number; // 基础线宽 vp (1..40)
+  pts: number[]; // 扁平交错 [x0, y0, p0, x1, y1, p1, ...]（节省同步 JSON 体积）
+}
+
+export interface SketchBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export interface SketchDocument {
+  strokes: NoteSketchStroke[];
+  paper: string; // 'blank' | 'lined' | 'grid' | 'dots'
+}
+
 export interface CanvasDataContainer {
   richText?: RichTextPayload;
   todos?: NoteTodoItem[];
   strokes?: Object[];
+  sketchBg?: string;
   nodes?: Object[];
   edges?: Object[];
   viewport?: Object;
@@ -457,6 +507,7 @@ function parseCanvasContainer(canvasJson: string): CanvasDataContainer {
 
 function hasExtraCanvasFields(container: CanvasDataContainer): boolean {
   return container.strokes !== undefined
+    || container.sketchBg !== undefined
     || container.nodes !== undefined
     || container.edges !== undefined
     || container.viewport !== undefined
@@ -480,6 +531,9 @@ export function embedRichTextInCanvasJson(
   }
   if (container.strokes !== undefined) {
     next.strokes = container.strokes;
+  }
+  if (container.sketchBg !== undefined) {
+    next.sketchBg = container.sketchBg;
   }
   if (container.nodes !== undefined) {
     next.nodes = container.nodes;
@@ -561,6 +615,9 @@ export function embedTodosInCanvasJson(existingCanvasJson: string, rawTodos: Not
   }
   if (container.strokes !== undefined) {
     next.strokes = container.strokes;
+  }
+  if (container.sketchBg !== undefined) {
+    next.sketchBg = container.sketchBg;
   }
   if (container.nodes !== undefined) {
     next.nodes = container.nodes;
@@ -672,4 +729,296 @@ export function extractRichTextFromCanvasJson(canvasJson: string, plainContent: 
     return null;
   }
   return payload.spans;
+}
+
+let sketchSeqCounter: number = 0;
+
+export function normalizeSketchPaper(raw: string | undefined): string {
+  if (raw === SKETCH_PAPER_LINED || raw === SKETCH_PAPER_GRID || raw === SKETCH_PAPER_DOTS) {
+    return raw;
+  }
+  return SKETCH_PAPER_BLANK;
+}
+
+export function normalizeTouchPressure(rawPressure: number | undefined): number {
+  if (rawPressure === undefined || isNaN(rawPressure) || rawPressure <= 0) {
+    return 0.5;
+  }
+  // 部分 HarmonyOS 设备/API 版本上 TouchObject.pressure 返回 [0, 65535)，另一些返回 [0, 1]
+  const normalized: number = rawPressure > 1.5 ? (rawPressure / 65535.0) : rawPressure;
+  return Math.max(0.12, Math.min(1.0, normalized));
+}
+
+export function roundSketchCoord(v: number): number {
+  if (isNaN(v)) {
+    return 0;
+  }
+  return Math.round(v * 10) / 10;
+}
+
+export function roundSketchPressure(p: number): number {
+  return Math.round(normalizeTouchPressure(p) * 100) / 100;
+}
+
+export function clampSketchWidth(width: number, tool: string): number {
+  const fallback: number = tool === SKETCH_TOOL_HIGHLIGHTER ? 18 : 3.5;
+  if (isNaN(width) || width <= 0) {
+    return fallback;
+  }
+  if (tool === SKETCH_TOOL_HIGHLIGHTER) {
+    return Math.max(8, Math.min(40, Math.round(width * 10) / 10));
+  }
+  return Math.max(1, Math.min(24, Math.round(width * 10) / 10));
+}
+
+export function newSketchStroke(
+  tool: string,
+  color: string,
+  width: number,
+  startX: number,
+  startY: number,
+  startPressure: number
+): NoteSketchStroke {
+  sketchSeqCounter += 1;
+  const safeTool: string = tool === SKETCH_TOOL_HIGHLIGHTER ? SKETCH_TOOL_HIGHLIGHTER : SKETCH_TOOL_PEN;
+  const safeColor: string = normalizeHexColor(color) !== '' ? normalizeHexColor(color) : '#34D399';
+  return {
+    id: 'sk_' + Date.now().toString(36) + '_' + sketchSeqCounter.toString(36),
+    tool: safeTool,
+    color: safeColor,
+    width: clampSketchWidth(width, safeTool),
+    pts: [
+      roundSketchCoord(startX),
+      roundSketchCoord(startY),
+      roundSketchPressure(startPressure)
+    ]
+  };
+}
+
+export function cloneSketchStroke(src: NoteSketchStroke): NoteSketchStroke {
+  return {
+    id: src.id,
+    tool: src.tool,
+    color: src.color,
+    width: src.width,
+    pts: src.pts.slice()
+  };
+}
+
+export function cloneSketchStrokes(src: NoteSketchStroke[]): NoteSketchStroke[] {
+  const out: NoteSketchStroke[] = [];
+  for (const s of src) {
+    out.push(cloneSketchStroke(s));
+  }
+  return out;
+}
+
+export function normalizeNoteStrokes(raw: Object[] | undefined): NoteSketchStroke[] {
+  if (raw === undefined || !(raw instanceof Array)) {
+    return [];
+  }
+  const out: NoteSketchStroke[] = [];
+  for (const item of raw) {
+    if (item === undefined || item === null || typeof item !== 'object') {
+      continue;
+    }
+    const s: NoteSketchStroke = item as NoteSketchStroke;
+    if (!(s.pts instanceof Array) || s.pts.length < 3) {
+      continue;
+    }
+    const cleanPts: number[] = [];
+    const usableLen: number = Math.floor(s.pts.length / 3) * 3;
+    for (let i = 0; i < usableLen; i += 3) {
+      const px: number = Number(s.pts[i]);
+      const py: number = Number(s.pts[i + 1]);
+      const pp: number = Number(s.pts[i + 2]);
+      if (isNaN(px) || isNaN(py)) {
+        continue;
+      }
+      cleanPts.push(roundSketchCoord(px));
+      cleanPts.push(roundSketchCoord(py));
+      cleanPts.push(roundSketchPressure(pp));
+    }
+    if (cleanPts.length < 3) {
+      continue;
+    }
+    const safeTool: string = s.tool === SKETCH_TOOL_HIGHLIGHTER ? SKETCH_TOOL_HIGHLIGHTER : SKETCH_TOOL_PEN;
+    const normColor: string = typeof s.color === 'string' ? normalizeHexColor(s.color) : '';
+    const idStr: string = typeof s.id === 'string' && s.id.trim() !== ''
+      ? s.id.trim()
+      : ('sk_imp_' + String(out.length + 1));
+    out.push({
+      id: idStr,
+      tool: safeTool,
+      color: normColor !== '' ? normColor : '#34D399',
+      width: clampSketchWidth(typeof s.width === 'number' ? s.width : 0, safeTool),
+      pts: cleanPts
+    });
+  }
+  return out;
+}
+
+export function sketchStrokeWidthAt(baseWidth: number, tool: string, pressure: number): number {
+  const safeW: number = clampSketchWidth(baseWidth, tool);
+  if (tool === SKETCH_TOOL_HIGHLIGHTER) {
+    return safeW;
+  }
+  const p: number = normalizeTouchPressure(pressure);
+  // 轻触收锋至 0.42× 基础粗细，重压展开至 1.55× 基础粗细，对齐 M-Pencil 自然钢笔阻尼
+  return Math.max(0.8, safeW * (0.42 + p * 1.13));
+}
+
+export function computeSketchBounds(strokes: NoteSketchStroke[]): SketchBounds | null {
+  let minX: number = 0;
+  let minY: number = 0;
+  let maxX: number = 0;
+  let maxY: number = 0;
+  let hasPoint: boolean = false;
+  for (const s of strokes) {
+    const pad: number = s.width * 0.6;
+    for (let i = 0; i + 2 < s.pts.length; i += 3) {
+      const x: number = s.pts[i];
+      const y: number = s.pts[i + 1];
+      if (!hasPoint) {
+        minX = x - pad;
+        maxX = x + pad;
+        minY = y - pad;
+        maxY = y + pad;
+        hasPoint = true;
+      } else {
+        if (x - pad < minX) minX = x - pad;
+        if (x + pad > maxX) maxX = x + pad;
+        if (y - pad < minY) minY = y - pad;
+        if (y + pad > maxY) maxY = y + pad;
+      }
+    }
+  }
+  if (!hasPoint) {
+    return null;
+  }
+  return {
+    minX: minX,
+    minY: minY,
+    maxX: maxX,
+    maxY: maxY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY)
+  };
+}
+
+function distSqToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx: number = bx - ax;
+  const dy: number = by - ay;
+  const lenSq: number = dx * dx + dy * dy;
+  if (lenSq <= 0.0001) {
+    const ex: number = px - ax;
+    const ey: number = py - ay;
+    return ex * ex + ey * ey;
+  }
+  let t: number = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx: number = ax + t * dx;
+  const cy: number = ay + t * dy;
+  const ex: number = px - cx;
+  const ey: number = py - cy;
+  return ex * ex + ey * ey;
+}
+
+export function isPointNearStroke(x: number, y: number, stroke: NoteSketchStroke, eraserRadius: number): boolean {
+  const threshold: number = Math.max(4, eraserRadius + stroke.width * 0.55);
+  const thresholdSq: number = threshold * threshold;
+  const pts: number[] = stroke.pts;
+  if (pts.length < 3) {
+    return false;
+  }
+  if (pts.length < 6) {
+    return distSqToSegment(x, y, pts[0], pts[1], pts[0], pts[1]) <= thresholdSq;
+  }
+  for (let i = 3; i + 2 < pts.length; i += 3) {
+    if (distSqToSegment(x, y, pts[i - 3], pts[i - 2], pts[i], pts[i + 1]) <= thresholdSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function utf8ByteLength(str: string): number {
+  let bytes: number = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code: number = str.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+export function embedSketchInCanvasJson(
+  existingCanvasJson: string,
+  rawStrokes: NoteSketchStroke[],
+  rawPaper?: string
+): string {
+  const container: CanvasDataContainer = parseCanvasContainer(existingCanvasJson);
+  const next: CanvasDataContainer = {};
+  if (container.richText !== undefined) {
+    next.richText = container.richText;
+  }
+  if (container.todos !== undefined) {
+    next.todos = container.todos;
+  }
+  if (container.nodes !== undefined) {
+    next.nodes = container.nodes;
+  }
+  if (container.edges !== undefined) {
+    next.edges = container.edges;
+  }
+  if (container.viewport !== undefined) {
+    next.viewport = container.viewport;
+  }
+  if (container.version !== undefined) {
+    next.version = container.version;
+  }
+  const rawObjs: Object[] = [];
+  for (const rs of rawStrokes) {
+    rawObjs.push(rs);
+  }
+  const cleanStrokes: NoteSketchStroke[] = normalizeNoteStrokes(rawObjs);
+  if (cleanStrokes.length > 0) {
+    const outObjs: Object[] = [];
+    for (const cs of cleanStrokes) {
+      outObjs.push(cs);
+    }
+    next.strokes = outObjs;
+  }
+  const paper: string = normalizeSketchPaper(rawPaper !== undefined ? rawPaper : container.sketchBg);
+  if (paper !== SKETCH_PAPER_BLANK) {
+    next.sketchBg = paper;
+  }
+  if (next.richText === undefined && next.todos === undefined && !hasExtraCanvasFields(next)) {
+    return '';
+  }
+  return JSON.stringify(next);
+}
+
+export function extractSketchFromCanvasJson(canvasJson: string): SketchDocument {
+  if (canvasJson.trim() === '') {
+    return { strokes: [], paper: SKETCH_PAPER_BLANK };
+  }
+  const container: CanvasDataContainer = parseCanvasContainer(canvasJson);
+  return {
+    strokes: normalizeNoteStrokes(container.strokes),
+    paper: normalizeSketchPaper(container.sketchBg)
+  };
+}
+
+export function countSketchStrokes(canvasJson: string): number {
+  return extractSketchFromCanvasJson(canvasJson).strokes.length;
 }
