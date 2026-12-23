@@ -252,10 +252,10 @@ export struct SketchCanvasView {
   private stylusToastTimer: number = -1;
   private stylusSubscribed: boolean = false;
   private doubleTapHandler: (event: stylusInteraction.DoubleTapEvent) => void = (_ev: stylusInteraction.DoubleTapEvent): void => {
-    this.toggleEraserFromStylus('双击');
+    this.toggleEraserFromStylus();
   };
   private squeezeHandler: (event: stylusInteraction.SqueezeEvent) => void = (_ev: stylusInteraction.SqueezeEvent): void => {
-    this.toggleEraserFromStylus('轻捏');
+    this.toggleEraserFromStylus();
   };
 
   private strokes: NoteSketchStroke[] = [];
@@ -349,18 +349,18 @@ export struct SketchCanvasView {
     }, 1500);
   }
 
-  private toggleEraserFromStylus(gestureLabel: string): void {
+  private toggleEraserFromStylus(): void {
     this.showBrushPopover = false;
     this.showWidthPopover = false;
     this.confirmClear = false;
     if (this.activeTool === SKETCH_TOOL_ERASER) {
       const restore: string = this.lastNonEraserTool === SKETCH_TOOL_ERASER ? this.lastPenTool : this.lastNonEraserTool;
       this.activeTool = restore;
-      this.showStylusFeedback('M-Pencil ' + gestureLabel + '：切回' + sketchToolLabel(restore));
+      this.showStylusFeedback('切回' + sketchToolLabel(restore));
     } else {
       this.lastNonEraserTool = this.activeTool;
       this.activeTool = SKETCH_TOOL_ERASER;
-      this.showStylusFeedback('M-Pencil ' + gestureLabel + '：已切换橡皮');
+      this.showStylusFeedback('已切换橡皮');
     }
   }
 
@@ -877,7 +877,7 @@ export struct SketchCanvasView {
   }
 
   @Builder
-  toolbar() {
+  sketchToolbar() {
     Row({ space: 8 }) {
       Scroll() {
         Row({ space: 8 }) {
@@ -1066,7 +1066,7 @@ export struct SketchCanvasView {
 
   build() {
     Column({ space: 0 }) {
-      this.toolbar()
+      this.sketchToolbar()
 
       if (this.statusHint !== '') {
         Text(this.statusHint)
