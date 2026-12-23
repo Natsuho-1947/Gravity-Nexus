@@ -5,31 +5,56 @@ import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
 import {
   clampRichFontSize,
   compactRichSpans,
+  computeSketchBounds,
   countDoneTodos,
+  countSketchStrokes,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
+  embedSketchInCanvasJson,
   embedTodosInCanvasJson,
+  EraserSplitResult,
   extractRichTextPayloadFromCanvasJson,
+  extractSketchFromCanvasJson,
   extractTodosFromCanvasJson,
   formatTodosAsMarkdown,
   hexToHsv,
+  hexToRgb,
   HsvColor,
   hsvToHex,
+  isPointNearStroke,
+  newSketchStroke,
   normalizeHexColor,
+  normalizeTouchPressure,
+  NoteSketchStroke,
   NoteTodoItem,
   paragraphIndexAtOffset,
   plainTextFromSpans,
+  RgbColor,
+  rgbToHex,
   RichTextPayload,
   RichTextSpanData,
   shiftBulletLinesOnInsertNewline,
   shiftBulletLinesOnMergeParagraphs,
+  SKETCH_PAPER_GRID,
+  SKETCH_TOOL_BALLPOINT,
+  SKETCH_TOOL_BRUSH,
+  SKETCH_TOOL_HIGHLIGHTER,
+  SKETCH_TOOL_PEN,
+  SKETCH_TOOL_PENCIL,
+  SketchBounds,
+  SketchDocument,
+  sketchStrokeWidthAt,
+  sketchToolAlpha,
+  sketchToolLabel,
   splitParagraphRanges,
+  splitStrokeByEraser,
   stripZeroWidth,
   todoSearchText,
+  utf8ByteLength,
   ZERO_WIDTH_PLACEHOLDER
 } from '../../../main/ets/model/NoteRichText';
 import { LocalNoteItem, NoteSyncEngine } from '../../../main/ets/model/NoteStore';
-import { ThemeStore } from '../../../main/ets/model/ThemeStore';
+import { CUSTOM_COLOR_SLOT_COUNT, ThemeStore } from '../../../main/ets/model/ThemeStore';
 
 export default function notesRichTextTest() {
   describe('NotesRichTextTest', () => {
@@ -171,6 +196,113 @@ export default function notesRichTextTest() {
       // 重新保存 richText 时应保留既有 todos
       const reSaved: string = embedRichTextInCanvasJson(merged, [{ t: '说明', b: true }], [0]);
       expect(extractTodosFromCanvasJson(reSaved).length).assertEqual(2);
+    });
+
+    it('embeds and extracts sketch strokes with coexistence, pressure, bounds, and eraser hit-test', 0, () => {
+      // 压感兼容 [0, 1] 与 [0, 65535) 双量程
+      expect(normalizeTouchPressure(undefined)).assertEqual(0.5);
+      expect(normalizeTouchPressure(0.8)).assertEqual(0.8);
+      expect(normalizeTouchPressure(32767) > 0.49 && normalizeTouchPressure(32767) < 0.51).assertTrue();
+      expect(sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0) > sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 0.2)).assertTrue();
+      expect(sketchStrokeWidthAt(18, SKETCH_TOOL_HIGHLIGHTER, 0.1)).assertEqual(18);
+      // 多种笔具动态压感、透明度与标签
+      expect(sketchStrokeWidthAt(4, SKETCH_TOOL_BRUSH, 1.0) > sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0)).assertTrue();
+      expect(sketchStrokeWidthAt(4, SKETCH_TOOL_BALLPOINT, 1.0) - sketchStrokeWidthAt(4, SKETCH_TOOL_BALLPOINT, 0.2)
+        < sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 1.0) - sketchStrokeWidthAt(4, SKETCH_TOOL_PEN, 0.2)).assertTrue();
+      expect(sketchToolAlpha(SKETCH_TOOL_PENCIL) < 1.0).assertTrue();
+      expect(sketchToolLabel(SKETCH_TOOL_BRUSH)).assertEqual('毛笔');
+
+      const penStroke: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_PEN, '#34D399', 4, 10, 20, 0.6);
+      penStroke.pts.push(110);
+      penStroke.pts.push(20);
+      penStroke.pts.push(0.9);
+      const hiStroke: NoteSketchStroke = newSketchStroke(SKETCH_TOOL_HIGHLIGHTER, '#FBBF24', 18, 10, 80, 0.5);
+      hiStroke.pts.push(60);
+      hiStroke.pts.push(80);
+      hiStroke.pts.push(0.5);
+
+      const baseRich: string = embedRichTextInCanvasJson('', [{ t: '草图说明', b: true }]);
+      const baseWithTodo: string = embedTodosInCanvasJson(baseRich, [{ id: 't1', text: '复核方案', done: false }]);
+      const merged: string = embedSketchInCanvasJson(baseWithTodo, [penStroke, hiStroke], SKETCH_PAPER_GRID);
+
+      expect(merged.indexOf('"richText"')).assertLarger(-1);
+      expect(merged.indexOf('"todos"')).assertLarger(-1);
+      expect(merged.indexOf('"strokes"')).assertLarger(-1);
+      expect(merged.indexOf('"sketchBg":"grid"')).assertLarger(-1);
+      expect(countSketchStrokes(merged)).assertEqual(2);
+
+      const doc: SketchDocument = extractSketchFromCanvasJson(merged);
+      expect(doc.paper).assertEqual(SKETCH_PAPER_GRID);
+      expect(doc.strokes.length).assertEqual(2);
+      expect(doc.strokes[0].tool).assertEqual(SKETCH_TOOL_PEN);
+      expect(doc.strokes[1].tool).assertEqual(SKETCH_TOOL_HIGHLIGHTER);
+
+      const bounds: SketchBounds | null = computeSketchBounds(doc.strokes);
+      expect(bounds !== null).assertTrue();
+      if (bounds !== null) {
+        expect(bounds.width > 90).assertTrue();
+        expect(bounds.height > 50).assertTrue();
+      }
+
+      // 橡皮命中检测
+      expect(isPointNearStroke(60, 22, doc.strokes[0], 10)).assertTrue();
+      expect(isPointNearStroke(60, 200, doc.strokes[0], 10)).assertFalse();
+
+      // 精确区间橡皮擦：擦长线中间应切成两段（保留两端 + 插值压感），未命中原样返回
+      const splitMid: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 60, 20, 15);
+      expect(splitMid.changed).assertTrue();
+      expect(splitMid.strokes.length).assertEqual(2);
+      expect(splitMid.strokes[0].pts[0]).assertEqual(10);
+      expect(Math.abs(splitMid.strokes[0].pts[3] - 45) < 0.5).assertTrue();
+      expect(Math.abs(splitMid.strokes[1].pts[0] - 75) < 0.5).assertTrue();
+      expect(splitMid.strokes[1].pts[3]).assertEqual(110);
+      const splitMiss: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 60, 120, 10);
+      expect(splitMiss.changed).assertFalse();
+      expect(splitMiss.strokes.length).assertEqual(1);
+      // 擦除端点只截断该端
+      const splitEnd: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 10, 20, 20);
+      expect(splitEnd.changed).assertTrue();
+      expect(splitEnd.strokes.length).assertEqual(1);
+      expect(Math.abs(splitEnd.strokes[0].pts[0] - 30) < 0.5).assertTrue();
+      // 全覆盖删除整条
+      const splitAll: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 60, 20, 100);
+      expect(splitAll.changed).assertTrue();
+      expect(splitAll.strokes.length).assertEqual(0);
+
+      // UTF-8 字节计算（中文占 3 字节）
+      expect(utf8ByteLength('abc')).assertEqual(3);
+      expect(utf8ByteLength('中')).assertEqual(3);
+
+      // 反向保存 richText 与 todos 不丢 strokes/sketchBg
+      const afterRich: string = embedRichTextInCanvasJson(merged, [{ t: '草图说明', b: true }]);
+      expect(countSketchStrokes(afterRich)).assertEqual(2);
+      expect(extractSketchFromCanvasJson(afterRich).paper).assertEqual(SKETCH_PAPER_GRID);
+      const afterTodo: string = embedTodosInCanvasJson(afterRich, [{ id: 't1', text: '复核方案', done: true }]);
+      expect(countSketchStrokes(afterTodo)).assertEqual(2);
+    });
+
+    it('persists 16 custom color slots and round-trips RGB <-> Hex', 0, () => {
+      const rgb: RgbColor = hexToRgb('#34D399');
+      expect(rgb.r).assertEqual(52);
+      expect(rgb.g).assertEqual(211);
+      expect(rgb.b).assertEqual(153);
+      expect(rgbToHex(rgb.r, rgb.g, rgb.b)).assertEqual('#34D399');
+
+      const emptySlots: string[] = ThemeStore.parseCustomColorSlots('');
+      expect(emptySlots.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
+      expect(emptySlots[0]).assertEqual('');
+
+      const badSlots: string[] = ThemeStore.parseCustomColorSlots('not-json');
+      expect(badSlots.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
+
+      const slots: string[] = ThemeStore.parseCustomColorSlots('');
+      slots[0] = '#34D399';
+      slots[15] = '#2563EB';
+      ThemeStore.setCustomColorSlots(slots);
+      const reloaded: string[] = ThemeStore.customColorSlots();
+      expect(reloaded.length).assertEqual(CUSTOM_COLOR_SLOT_COUNT);
+      expect(reloaded[0]).assertEqual('#34D399');
+      expect(reloaded[15]).assertEqual('#2563EB');
     });
   });
 }

@@ -4,10 +4,12 @@ import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { ColorWheelPicker } from '../components/ColorWheelPicker';
 import { RainbowColorButton } from '../components/RainbowColorButton';
+import { SketchCanvasView, SketchThumbnail } from '../components/SketchCanvasView';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   clampRichFontSize,
   countDoneTodos,
+  countSketchStrokes,
   DEFAULT_RICH_FONT_SIZE,
   embedRichTextInCanvasJson,
   embedTodosInCanvasJson,
@@ -2401,18 +2403,28 @@ struct NoteEditorSheet {
           .align(Alignment.TopStart)
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
+        } else if (this.editorMode === 'sketch') {
+          SketchCanvasView({
+            sessionKey: String(this.editorSessionKey),
+            initialCanvasJson: this.draftCanvasJson,
+            viewWidth: this.activePaneWidth(),
+            viewHeight: this.bodyAreaHeightVp(),
+            onCanvasJsonChange: (nextJson: string): void => {
+              this.draftCanvasJson = nextJson;
+              this.draftDirty = true;
+              this.editorHint = '';
+            }
+          })
         } else {
           Column({ space: 12 }) {
-            SymbolGlyph(this.editorMode === 'sketch' ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+            SymbolGlyph($r('sys.symbol.square_grid_2x2'))
               .fontSize(36)
               .fontColor([ThemeStore.accent(this.themeId)])
-            Text(this.editorMode === 'sketch' ? 'M-Pencil 手写画板（阶段 2 开发）' : '思维路线无限画板（阶段 3 开发）')
+            Text('思维路线无限画板（阶段 3 开发）')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
-            Text(this.editorMode === 'sketch'
-              ? '底层矢量笔迹字段（canvasData）与三端同步协议已在本次就绪，下一步接入手写压感 Canvas 与防误触。'
-              : '节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
+            Text('节点连线与无限缩放画布数据模型（canvasData）已在本次就绪，后续支持 AI 读取脑图节点自动拆解任务。')
               .fontSize(12)
               .fontColor(ThemeStore.textSecondary(this.textLight))
               .textAlign(TextAlign.Center)
@@ -2533,6 +2545,10 @@ export struct NotesPage {
   @State private isSyncing: boolean = false;
   @State private hintMsg: string = '';
   @State private showCapabilityBanner: boolean = false;
+  @State private activeMenuNoteId: string = '';
+  @State private confirmDeleteNoteId: string = '';
+  @State private confirmDeleteNoteTitle: string = '';
+  private lastMenuOpenAt: number = 0;
 
   // 独立全屏编辑器入参（交由 NoteEditorSheet 隔离状态与布局）
   @State private editorOpen: boolean = false;
@@ -2790,6 +2806,7 @@ export struct NotesPage {
         Row({ space: 6 }) {
           this.filterPill('全部', 'all')
           this.filterPill('文字', 'markdown')
+          this.filterPill('手写', 'sketch')
           this.filterPill('画板', 'board')
         }
       }
@@ -2822,13 +2839,66 @@ export struct NotesPage {
     return extractTodosFromCanvasJson(note.canvasJson);
   }
 
-  @Builder
-  noteWaterfallCard(note: LocalNoteItem) {
-    this.noteWaterfallCardWithTodos(note, this.todosOf(note))
+  private openNoteCardMenu(note: LocalNoteItem): void {
+    this.lastMenuOpenAt = Date.now();
+    this.activeMenuNoteId = note.id;
+  }
+
+  private requestDeleteNote(note: LocalNoteItem): void {
+    this.activeMenuNoteId = '';
+    this.confirmDeleteNoteId = note.id;
+    this.confirmDeleteNoteTitle = note.title === '' ? '无标题笔记' : note.title;
+  }
+
+  private executeConfirmedDelete(): void {
+    const id: string = this.confirmDeleteNoteId;
+    this.confirmDeleteNoteId = '';
+    this.confirmDeleteNoteTitle = '';
+    if (id !== '') {
+      NoteSyncEngine.deleteLocal(id);
+      this.hintMsg = '已删除笔记';
+    }
   }
 
   @Builder
-  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[]) {
+  noteCardMenu(note: LocalNoteItem) {
+    Menu() {
+      MenuItem({ content: '打开编辑' })
+        .onClick(() => {
+          this.activeMenuNoteId = '';
+          this.openEditorFor(note);
+        })
+      MenuItem({ content: note.pinned ? '取消置顶' : '置顶' })
+        .onClick(() => {
+          this.activeMenuNoteId = '';
+          NoteSyncEngine.togglePinLocal(note.id);
+        })
+      MenuItem({ content: '复制导出' })
+        .onClick(() => {
+          this.activeMenuNoteId = '';
+          NoteSyncEngine.exportNoteToPasteboard(note)
+            .then(() => {
+              this.hintMsg = '已复制纯文本到剪贴板';
+            })
+            .catch(() => {
+              this.hintMsg = '复制失败，请稍后重试';
+            });
+        })
+      MenuItem({ content: '删除' })
+        .contentFontColor($r('app.color.gnx_error'))
+        .onClick(() => {
+          this.requestDeleteNote(note);
+        })
+    }
+  }
+
+  @Builder
+  noteWaterfallCard(note: LocalNoteItem) {
+    this.noteWaterfallCardWithTodos(note, this.todosOf(note), countSketchStrokes(note.canvasJson))
+  }
+
+  @Builder
+  noteWaterfallCardWithTodos(note: LocalNoteItem, todos: NoteTodoItem[], sketchCount: number) {
     MacFloat({ lift: -1.5, radius: 16 }) {
       GlassCard({ interactive: true }) {
         Column({ space: 8 }) {
@@ -2854,6 +2924,16 @@ export struct NotesPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
 
+            if (sketchCount > 0) {
+              Text(String(sketchCount) + ' 笔')
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.accent(this.themeId))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+
             if (todos.length > 0) {
               Text(String(countDoneTodos(todos)) + '/' + String(todos.length))
                 .fontSize(10)
@@ -2871,15 +2951,22 @@ export struct NotesPage {
           }
           .width('100%')
 
+          if (sketchCount > 0) {
+            SketchThumbnail({
+              canvasJson: note.canvasJson,
+              thumbHeight: 96
+            })
+          }
+
           if (note.content.trim() !== '') {
             Text(note.content)
               .fontSize(13)
               .lineHeight(19)
               .fontColor(ThemeStore.textSecondary(this.textLight))
-              .maxLines(todos.length > 0 ? 4 : 7)
+              .maxLines((todos.length > 0 || sketchCount > 0) ? 3 : 7)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-          } else if (todos.length === 0) {
+          } else if (todos.length === 0 && sketchCount === 0) {
             Text('（' + this.kindLabel(note.kind) + '，点击打开编辑）')
               .fontSize(12)
               .fontColor(ThemeStore.textTertiary(this.textLight))
@@ -2978,7 +3065,25 @@ export struct NotesPage {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .onClick(() => {
+          if (Date.now() - this.lastMenuOpenAt < 450 || this.activeMenuNoteId === note.id) {
+            return;
+          }
           this.openEditorFor(note);
+        })
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+            this.openNoteCardMenu(note);
+          }
+        })
+        .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+          this.openNoteCardMenu(note);
+        }))
+        .bindContextMenu(this.activeMenuNoteId === note.id, this.noteCardMenu(note), {
+          onDisappear: () => {
+            if (this.activeMenuNoteId === note.id) {
+              this.activeMenuNoteId = '';
+            }
+          }
         })
       }
     }
@@ -3063,6 +3168,100 @@ export struct NotesPage {
       }
       .width('100%')
       .height('100%')
+
+      if (this.confirmDeleteNoteId !== '') {
+        // 居中卡片二次确认弹窗（scrim 与卡片为兄弟节点，点击空白处关闭，零系统模态崩溃风险）
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('rgba(0, 0, 0, 0.36)')
+          .backdropBlur(10)
+          .onClick(() => {
+            this.confirmDeleteNoteId = '';
+            this.confirmDeleteNoteTitle = '';
+          })
+
+        Column({ space: 14 }) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Circle({ width: 34, height: 34 })
+                .fill('rgba(217, 48, 37, 0.14)')
+              SymbolGlyph($r('sys.symbol.trash'))
+                .fontSize(16)
+                .fontColor([$r('app.color.gnx_error')])
+            }
+            .width(34)
+            .height(34)
+
+            Column({ space: 2 }) {
+              Text('删除笔记')
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+              Text('删除后将同步到各设备')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+
+          Text('确定要删除「' + this.confirmDeleteNoteTitle + '」吗？此操作无法撤销。')
+            .fontSize(13)
+            .lineHeight(20)
+            .fontColor(ThemeStore.textSecondary(this.textLight))
+            .width('100%')
+
+          Row({ space: 10 }) {
+            Column() {
+              MacFloat({ radius: 10 }) {
+                Text('取消')
+                  .fontSize(13)
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+                  .padding({ top: 9, bottom: 9 })
+                  .borderRadius(10)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    this.confirmDeleteNoteId = '';
+                    this.confirmDeleteNoteTitle = '';
+                  })
+              }
+            }
+            .layoutWeight(1)
+
+            Column() {
+              MacFloat({ radius: 10 }) {
+                Text('确认删除')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .textAlign(TextAlign.Center)
+                  .width('100%')
+                  .padding({ top: 9, bottom: 9 })
+                  .borderRadius(10)
+                  .backgroundColor($r('app.color.gnx_error'))
+                  .onClick(() => {
+                    this.executeConfirmedDelete();
+                  })
+              }
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+        }
+        .width(320)
+        .padding(20)
+        .borderRadius(18)
+        .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+        .border(ThemeStore.glassBorder(this.glassStyle, this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
+        .shadow({ radius: 24, color: 'rgba(0, 0, 0, 0.28)', offsetY: 10 })
+        .onClick(() => {
+          // 阻止卡片内点击穿透至背景 scrim
+        })
+      }
 
       if (this.editorOpen) {
         NoteEditorSheet({
