@@ -9,6 +9,7 @@ import { SketchCanvasView, SketchThumbnail } from '../components/SketchCanvasVie
 import { MindBoardThumbnail, MindBoardView } from '../components/MindBoardView';
 import { countBoardNodes } from '../model/NoteBoardModel';
 import { NoteAudioSection } from '../components/NoteAudioSection';
+import { HandwriteOverlay } from '../components/HandwriteOverlay';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   clampRichFontSize,
@@ -129,6 +130,7 @@ struct NoteEditorSheet {
   @State private todoItems: NoteTodoItem[] = [];
   @State private audioAttachments: NoteAudioAttachment[] = [];
   @State private showAudioPanel: boolean = false;
+  @State private handwriteMode: boolean = false;
   @State private audioImporting: boolean = false;
   @State private audioStatusHint: string = '';
   @State private recordingState: string = 'idle'; // 'idle' | 'recording' | 'paused'
@@ -1948,6 +1950,7 @@ struct NoteEditorSheet {
       this.richEditorReady = false;
       this.showColorPicker = false;
       this.showFontSizePicker = false;
+      this.handwriteMode = false;
     }
     this.titleSeed = this.draftTitle;
     this.editorMode = modeKey;
@@ -2350,6 +2353,35 @@ struct NoteEditorSheet {
           })
         }
 
+        MacFloat({ radius: 8 }) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.square_and_pencil'))
+              .fontSize(12)
+              .fontColor([this.handwriteMode
+                ? ThemeStore.onAccent(this.themeId)
+                : ThemeStore.textPrimary(this.textLight)])
+            Text('手写转字')
+              .fontSize(12)
+              .lineHeight(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.handwriteMode
+                ? ThemeStore.onAccent(this.themeId)
+                : ThemeStore.textPrimary(this.textLight))
+          }
+          .height(28)
+          .padding({ left: 9, right: 9 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(8)
+          .backgroundColor(this.handwriteMode
+            ? ThemeStore.accent(this.themeId)
+            : ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.handwriteMode = !this.handwriteMode;
+            this.showColorPicker = false;
+            this.showFontSizePicker = false;
+          })
+        }
+
         this.formatChip('清除格式', false, false, false, TextDecorationType.None, 'clear')
       }
       .alignItems(VerticalAlign.Center)
@@ -2359,6 +2391,46 @@ struct NoteEditorSheet {
     .scrollBar(BarState.Off)
     .width('100%')
     .align(Alignment.Start)
+  }
+
+  private insertHandwrittenText(rawText: string): void {
+    const clean: string = rawText.trim();
+    if (clean === '') {
+      return;
+    }
+    if (this.richEditorReady) {
+      let caret: number = -1;
+      try {
+        caret = this.bodyController.getCaretOffset();
+      } catch (_e) {
+        caret = -1;
+      }
+      try {
+        if (caret >= 0) {
+          this.bodyController.addTextSpan(clean, {
+            offset: caret,
+            style: this.currentTypingTextStyle()
+          });
+          this.bodyController.setCaretOffset(caret + clean.length);
+        } else {
+          this.bodyController.addTextSpan(clean, {
+            style: this.currentTypingTextStyle()
+          });
+        }
+      } catch (_e) {
+        // fallback append
+        try {
+          this.bodyController.addTextSpan(clean, {
+            style: this.currentTypingTextStyle()
+          });
+        } catch (_e2) {
+          // ignore
+        }
+      }
+    } else {
+      this.draftContent = this.draftContent === '' ? clean : (this.draftContent + clean);
+    }
+    this.markDraftDirty();
   }
 
   @Builder
@@ -2783,7 +2855,8 @@ struct NoteEditorSheet {
 
         // 正文富文本编辑区：Scroll + 显式宽高，避开 Column.layoutWeight(1) 输入态坍缩
         if (this.editorMode === 'markdown') {
-          Scroll() {
+          Stack({ alignContent: Alignment.TopStart }) {
+            Scroll() {
             Column() {
               RichEditor({ controller: this.bodyController })
                 .id('notes_editor_body')
@@ -2881,6 +2954,20 @@ struct NoteEditorSheet {
           .align(Alignment.TopStart)
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
+
+          if (this.handwriteMode) {
+            HandwriteOverlay({
+              onCommitText: (text: string): void => {
+                this.insertHandwrittenText(text);
+              },
+              onClose: (): void => {
+                this.handwriteMode = false;
+              }
+            })
+          }
+          }
+          .width(this.outerWidthAttr())
+          .height(this.bodyAreaHeightAttr())
         } else if (this.editorMode === 'sketch') {
           SketchCanvasView({
             sessionKey: String(this.editorSessionKey),

@@ -45,6 +45,7 @@ export const KEY_CLIPBOARD_STATE = 'gnx_clipboard_state';
 export const KEY_NOTES_SYNC_ENABLED = 'gnx_notes_sync_enabled';
 export const KEY_NOTES_STATE = 'gnx_notes_state';
 export const KEY_CUSTOM_COLOR_SLOTS = 'gnx_custom_color_slots';
+export const KEY_HANDWRITE_MATH = 'gnx_handwrite_math';
 export const CUSTOM_COLOR_SLOT_COUNT: number = 16;
 
 export const KEY_NOTIFY_ENABLED = 'gnx_notify_enabled';
@@ -84,6 +85,7 @@ export const DEFAULT_CLIPBOARD_STATE = '';
 export const DEFAULT_NOTES_SYNC_ENABLED = '1';
 export const DEFAULT_NOTES_STATE = '';
 export const DEFAULT_CUSTOM_COLOR_SLOTS = '';
+export const DEFAULT_HANDWRITE_MATH = '1';
 
 export const DEFAULT_NOTIFY_ENABLED = '1';
 export const DEFAULT_NOTIFY_PROPOSALS = '1';

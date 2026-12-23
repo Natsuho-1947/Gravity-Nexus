@@ -3,6 +3,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from '@ohos/hypium';
 import {
+  EquationEvalResult,
+  normalizeMathOcrText,
+  tryEvaluateEquation
+} from '../../../main/ets/model/HandwriteMath';
+import {
   autoLayoutMindTree,
   BOARD_EDGE_STYLE_STEP,
   BOARD_EDGE_STYLE_STRAIGHT,
@@ -524,6 +529,34 @@ export default function notesRichTextTest() {
       expect(extMd.indexOf('[地图] 公司')).assertLarger(-1);
       expect(extMd.indexOf('[联系人] 王总')).assertLarger(-1);
       expect(boardSearchText(extJson).indexOf('深圳湾科技生态园')).assertLarger(-1);
+    });
+
+    it('normalizes and safely evaluates handwritten math equations', 0, () => {
+      expect(normalizeMathOcrText('12 × 4 ＝')).assertEqual('12*4=');
+      expect(normalizeMathOcrText('20 ÷ 5 =')).assertEqual('20/5=');
+      expect(normalizeMathOcrText('3x4=')).assertEqual('3*4=');
+      expect(normalizeMathOcrText('next')).assertEqual('next');
+
+      const r1: EquationEvalResult | null = tryEvaluateEquation('1+1=');
+      expect(r1 !== null && r1.resultText === '2' && r1.fullText === '1+1=2').assertTrue();
+
+      const r2: EquationEvalResult | null = tryEvaluateEquation('12.5 × 4 ＝');
+      expect(r2 !== null && r2.resultText === '50').assertTrue();
+
+      const r3: EquationEvalResult | null = tryEvaluateEquation('(3+5)/2=');
+      expect(r3 !== null && r3.resultText === '4').assertTrue();
+
+      const r4: EquationEvalResult | null = tryEvaluateEquation('0.1+0.2=');
+      expect(r4 !== null && r4.resultText === '0.3').assertTrue();
+
+      const r5: EquationEvalResult | null = tryEvaluateEquation('2^3+1=');
+      expect(r5 !== null && r5.resultText === '9').assertTrue();
+
+      // 非法或普通文本不应误触发
+      expect(tryEvaluateEquation('1/0=')).assertNull();
+      expect(tryEvaluateEquation('你好世界')).assertNull();
+      expect(tryEvaluateEquation('42=')).assertNull();
+      expect(tryEvaluateEquation('1+1')).assertNull();
     });
   });
 }
