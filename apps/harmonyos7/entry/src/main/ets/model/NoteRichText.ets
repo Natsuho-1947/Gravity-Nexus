@@ -999,6 +999,190 @@ export function isPointNearStroke(x: number, y: number, stroke: NoteSketchStroke
   return false;
 }
 
+export interface EraserSplitResult {
+  changed: boolean;
+  strokes: NoteSketchStroke[];
+}
+
+function appendSplitPoint(pts: number[], x: number, y: number, p: number): void {
+  const rx: number = roundSketchCoord(x);
+  const ry: number = roundSketchCoord(y);
+  const rp: number = roundSketchPressure(p);
+  if (pts.length >= 3) {
+    const lx: number = pts[pts.length - 3];
+    const ly: number = pts[pts.length - 2];
+    if (Math.abs(rx - lx) < 0.05 && Math.abs(ry - ly) < 0.05) {
+      return;
+    }
+  }
+  pts.push(rx);
+  pts.push(ry);
+  pts.push(rp);
+}
+
+/**
+ * 精确区间橡皮擦（擦到哪没到哪）：
+ * 计算每条线段与橡皮圆 `(ex, ey, r)` 的解析交点，仅剔除落入圆内的子段，
+ * 保留圆外子段并线性插值端点压感；未命中的笔迹原样返回（changed = false）。
+ */
+export function splitStrokeByEraser(
+  stroke: NoteSketchStroke,
+  ex: number,
+  ey: number,
+  eraserRadius: number
+): EraserSplitResult {
+  const pts: number[] = stroke.pts;
+  const r: number = Math.max(4, eraserRadius);
+  const rSq: number = r * r;
+  const count: number = Math.floor(pts.length / 3);
+  if (count <= 0) {
+    return { changed: false, strokes: [] };
+  }
+  // 单点笔迹
+  if (count === 1) {
+    const dx0: number = pts[0] - ex;
+    const dy0: number = pts[1] - ey;
+    if (dx0 * dx0 + dy0 * dy0 <= rSq) {
+      return { changed: true, strokes: [] };
+    }
+    return { changed: false, strokes: [stroke] };
+  }
+
+  // 快速包围盒过滤
+  let bbMinX: number = pts[0];
+  let bbMaxX: number = pts[0];
+  let bbMinY: number = pts[1];
+  let bbMaxY: number = pts[1];
+  for (let i = 3; i + 2 < pts.length; i += 3) {
+    const px: number = pts[i];
+    const py: number = pts[i + 1];
+    if (px < bbMinX) bbMinX = px;
+    if (px > bbMaxX) bbMaxX = px;
+    if (py < bbMinY) bbMinY = py;
+    if (py > bbMaxY) bbMaxY = py;
+  }
+  if (ex + r < bbMinX || ex - r > bbMaxX || ey + r < bbMinY || ey - r > bbMaxY) {
+    return { changed: false, strokes: [stroke] };
+  }
+
+  let anyErased: boolean = false;
+  const pieces: number[][] = [];
+  let current: number[] = [];
+
+  for (let i = 1; i < count; i++) {
+    const ax: number = pts[(i - 1) * 3];
+    const ay: number = pts[(i - 1) * 3 + 1];
+    const ap: number = pts[(i - 1) * 3 + 2];
+    const bx: number = pts[i * 3];
+    const by: number = pts[i * 3 + 1];
+    const bp: number = pts[i * 3 + 2];
+
+    const dx: number = bx - ax;
+    const dy: number = by - ay;
+    const fx: number = ax - ex;
+    const fy: number = ay - ey;
+    const a: number = dx * dx + dy * dy;
+    const c: number = fx * fx + fy * fy - rSq;
+
+    if (a <= 0.0001) {
+      if (c <= 0) {
+        anyErased = true;
+        if (current.length > 0) {
+          pieces.push(current);
+          current = [];
+        }
+      } else {
+        appendSplitPoint(current, ax, ay, ap);
+      }
+      continue;
+    }
+
+    const bCoeff: number = 2 * (fx * dx + fy * dy);
+    const disc: number = bCoeff * bCoeff - 4 * a * c;
+
+    // 整段与橡皮圆无交点
+    if (disc <= 0) {
+      if (c <= 0) {
+        anyErased = true;
+        if (current.length > 0) {
+          pieces.push(current);
+          current = [];
+        }
+      } else {
+        appendSplitPoint(current, ax, ay, ap);
+        appendSplitPoint(current, bx, by, bp);
+      }
+      continue;
+    }
+
+    const sqrtDisc: number = Math.sqrt(disc);
+    const tEnter: number = (-bCoeff - sqrtDisc) / (2 * a);
+    const tExit: number = (-bCoeff + sqrtDisc) / (2 * a);
+
+    // 交点全部在线段外
+    if (tExit <= 0 || tEnter >= 1) {
+      appendSplitPoint(current, ax, ay, ap);
+      appendSplitPoint(current, bx, by, bp);
+      continue;
+    }
+
+    anyErased = true;
+    // 线段完全落入圆内
+    if (tEnter <= 0 && tExit >= 1) {
+      if (current.length > 0) {
+        pieces.push(current);
+        current = [];
+      }
+      continue;
+    }
+
+    // 前半段 [0, tEnter] 在圆外
+    if (tEnter > 0) {
+      appendSplitPoint(current, ax, ay, ap);
+      appendSplitPoint(current, ax + dx * tEnter, ay + dy * tEnter, ap + (bp - ap) * tEnter);
+      pieces.push(current);
+      current = [];
+    } else if (current.length > 0) {
+      pieces.push(current);
+      current = [];
+    }
+
+    // 后半段 [tExit, 1] 在圆外
+    if (tExit < 1) {
+      appendSplitPoint(current, ax + dx * tExit, ay + dy * tExit, ap + (bp - ap) * tExit);
+      appendSplitPoint(current, bx, by, bp);
+    }
+  }
+
+  if (current.length > 0) {
+    pieces.push(current);
+  }
+  if (!anyErased) {
+    return { changed: false, strokes: [stroke] };
+  }
+
+  const out: NoteSketchStroke[] = [];
+  for (let pIdx = 0; pIdx < pieces.length; pIdx++) {
+    const segPts: number[] = pieces[pIdx];
+    if (segPts.length < 3) {
+      continue;
+    }
+    // 跳过只有一个退化微点且原本为多点线条的残屑（保留 >= 2 个点的可见片段）
+    if (segPts.length < 6) {
+      continue;
+    }
+    sketchSeqCounter += 1;
+    out.push({
+      id: pIdx === 0 ? stroke.id : ('sk_' + Date.now().toString(36) + '_' + sketchSeqCounter.toString(36)),
+      tool: stroke.tool,
+      color: stroke.color,
+      width: stroke.width,
+      pts: segPts
+    });
+  }
+  return { changed: true, strokes: out };
+}
+
 export function utf8ByteLength(str: string): number {
   let bytes: number = 0;
   for (let i = 0; i < str.length; i++) {

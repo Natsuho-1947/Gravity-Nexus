@@ -28,9 +28,9 @@ import {
   cloneSketchStrokes,
   computeSketchBounds,
   embedSketchInCanvasJson,
+  EraserSplitResult,
   extractSketchFromCanvasJson,
   isPenFamilyTool,
-  isPointNearStroke,
   newSketchStroke,
   normalizeHexColor,
   normalizeSketchPaper,
@@ -56,6 +56,7 @@ import {
   sketchStrokeWidthAt,
   sketchToolAlpha,
   sketchToolLabel,
+  splitStrokeByEraser,
   utf8ByteLength
 } from '../model/NoteRichText';
 import { MacFloat } from './MacFloat';
@@ -575,17 +576,59 @@ export struct SketchCanvasView {
   }
 
   private eraseAt(x: number, y: number): void {
-    let removed: boolean = false;
-    const kept: NoteSketchStroke[] = [];
+    let changedAny: boolean = false;
+    const nextStrokes: NoteSketchStroke[] = [];
     for (const s of this.strokes) {
-      if (isPointNearStroke(x, y, s, this.eraserRadius)) {
-        removed = true;
-      } else {
-        kept.push(s);
+      const res: EraserSplitResult = splitStrokeByEraser(s, x, y, this.eraserRadius);
+      if (res.changed) {
+        changedAny = true;
+      }
+      for (const piece of res.strokes) {
+        nextStrokes.push(piece);
       }
     }
-    if (removed) {
-      this.strokes = kept;
+    if (changedAny) {
+      this.strokes = nextStrokes;
+      this.eraseBatchDirty = true;
+      this.redrawBase();
+      this.syncCounters();
+    }
+  }
+
+  private eraseSweep(fromX: number, fromY: number, toX: number, toY: number): void {
+    const dx: number = toX - fromX;
+    const dy: number = toY - fromY;
+    const dist: number = Math.sqrt(dx * dx + dy * dy);
+    const step: number = Math.max(4, this.eraserRadius * 0.45);
+    if (dist <= step) {
+      this.eraseAt(toX, toY);
+      return;
+    }
+    const steps: number = Math.min(24, Math.ceil(dist / step));
+    let changedAny: boolean = false;
+    let working: NoteSketchStroke[] = this.strokes;
+    for (let k = 1; k <= steps; k++) {
+      const t: number = k / steps;
+      const sx: number = fromX + dx * t;
+      const sy: number = fromY + dy * t;
+      const nextRound: NoteSketchStroke[] = [];
+      let roundChanged: boolean = false;
+      for (const s of working) {
+        const res: EraserSplitResult = splitStrokeByEraser(s, sx, sy, this.eraserRadius);
+        if (res.changed) {
+          roundChanged = true;
+        }
+        for (const piece of res.strokes) {
+          nextRound.push(piece);
+        }
+      }
+      if (roundChanged) {
+        changedAny = true;
+        working = nextRound;
+      }
+    }
+    if (changedAny) {
+      this.strokes = working;
       this.eraseBatchDirty = true;
       this.redrawBase();
       this.syncCounters();
@@ -626,9 +669,15 @@ export struct SketchCanvasView {
         this.eraseAt(x, y);
         this.redrawLive();
       } else if (ev.type === TouchType.Move && this.eraserActive) {
+        const prevX: number = this.eraserX;
+        const prevY: number = this.eraserY;
         this.eraserX = x;
         this.eraserY = y;
-        this.eraseAt(x, y);
+        if (prevX >= 0 && prevY >= 0) {
+          this.eraseSweep(prevX, prevY, x, y);
+        } else {
+          this.eraseAt(x, y);
+        }
         this.redrawLive();
       } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
         this.eraserActive = false;

@@ -12,6 +12,7 @@ import {
   embedRichTextInCanvasJson,
   embedSketchInCanvasJson,
   embedTodosInCanvasJson,
+  EraserSplitResult,
   extractRichTextPayloadFromCanvasJson,
   extractSketchFromCanvasJson,
   extractTodosFromCanvasJson,
@@ -43,6 +44,7 @@ import {
   sketchToolAlpha,
   sketchToolLabel,
   splitParagraphRanges,
+  splitStrokeByEraser,
   stripZeroWidth,
   todoSearchText,
   utf8ByteLength,
@@ -242,6 +244,27 @@ export default function notesRichTextTest() {
       // 橡皮命中检测
       expect(isPointNearStroke(60, 22, doc.strokes[0], 10)).assertTrue();
       expect(isPointNearStroke(60, 200, doc.strokes[0], 10)).assertFalse();
+
+      // 精确区间橡皮擦：擦长线中间应切成两段（保留两端 + 插值压感），未命中原样返回
+      const splitMid: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 60, 20, 15);
+      expect(splitMid.changed).assertTrue();
+      expect(splitMid.strokes.length).assertEqual(2);
+      expect(splitMid.strokes[0].pts[0]).assertEqual(10);
+      expect(Math.abs(splitMid.strokes[0].pts[3] - 45) < 0.5).assertTrue();
+      expect(Math.abs(splitMid.strokes[1].pts[0] - 75) < 0.5).assertTrue();
+      expect(splitMid.strokes[1].pts[3]).assertEqual(110);
+      const splitMiss: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 60, 120, 10);
+      expect(splitMiss.changed).assertFalse();
+      expect(splitMiss.strokes.length).assertEqual(1);
+      // 擦除端点只截断该端
+      const splitEnd: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 10, 20, 20);
+      expect(splitEnd.changed).assertTrue();
+      expect(splitEnd.strokes.length).assertEqual(1);
+      expect(Math.abs(splitEnd.strokes[0].pts[0] - 30) < 0.5).assertTrue();
+      // 全覆盖删除整条
+      const splitAll: EraserSplitResult = splitStrokeByEraser(doc.strokes[0], 60, 20, 100);
+      expect(splitAll.changed).assertTrue();
+      expect(splitAll.strokes.length).assertEqual(0);
 
       // UTF-8 字节计算（中文占 3 字节）
       expect(utf8ByteLength('abc')).assertEqual(3);
