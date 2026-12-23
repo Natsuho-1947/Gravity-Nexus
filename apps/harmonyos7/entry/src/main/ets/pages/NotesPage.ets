@@ -2545,6 +2545,10 @@ export struct NotesPage {
   @State private isSyncing: boolean = false;
   @State private hintMsg: string = '';
   @State private showCapabilityBanner: boolean = false;
+  @State private activeMenuNoteId: string = '';
+  @State private confirmDeleteNoteId: string = '';
+  @State private confirmDeleteNoteTitle: string = '';
+  private lastMenuOpenAt: number = 0;
 
   // 独立全屏编辑器入参（交由 NoteEditorSheet 隔离状态与布局）
   @State private editorOpen: boolean = false;
@@ -2835,6 +2839,59 @@ export struct NotesPage {
     return extractTodosFromCanvasJson(note.canvasJson);
   }
 
+  private openNoteCardMenu(note: LocalNoteItem): void {
+    this.lastMenuOpenAt = Date.now();
+    this.activeMenuNoteId = note.id;
+  }
+
+  private requestDeleteNote(note: LocalNoteItem): void {
+    this.activeMenuNoteId = '';
+    this.confirmDeleteNoteId = note.id;
+    this.confirmDeleteNoteTitle = note.title === '' ? '无标题笔记' : note.title;
+  }
+
+  private executeConfirmedDelete(): void {
+    const id: string = this.confirmDeleteNoteId;
+    this.confirmDeleteNoteId = '';
+    this.confirmDeleteNoteTitle = '';
+    if (id !== '') {
+      NoteSyncEngine.deleteLocal(id);
+      this.hintMsg = '已删除笔记';
+    }
+  }
+
+  @Builder
+  noteCardMenu(note: LocalNoteItem) {
+    Menu() {
+      MenuItem({ content: '打开编辑' })
+        .onClick(() => {
+          this.activeMenuNoteId = '';
+          this.openEditorFor(note);
+        })
+      MenuItem({ content: note.pinned ? '取消置顶' : '置顶' })
+        .onClick(() => {
+          this.activeMenuNoteId = '';
+          NoteSyncEngine.togglePinLocal(note.id);
+        })
+      MenuItem({ content: '复制导出' })
+        .onClick(() => {
+          this.activeMenuNoteId = '';
+          NoteSyncEngine.exportNoteToPasteboard(note)
+            .then(() => {
+              this.hintMsg = '已复制纯文本到剪贴板';
+            })
+            .catch(() => {
+              this.hintMsg = '复制失败，请稍后重试';
+            });
+        })
+      MenuItem({ content: '删除' })
+        .contentFontColor($r('app.color.gnx_error'))
+        .onClick(() => {
+          this.requestDeleteNote(note);
+        })
+    }
+  }
+
   @Builder
   noteWaterfallCard(note: LocalNoteItem) {
     this.noteWaterfallCardWithTodos(note, this.todosOf(note), countSketchStrokes(note.canvasJson))
@@ -3008,7 +3065,25 @@ export struct NotesPage {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .onClick(() => {
+          if (Date.now() - this.lastMenuOpenAt < 450 || this.activeMenuNoteId === note.id) {
+            return;
+          }
           this.openEditorFor(note);
+        })
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+            this.openNoteCardMenu(note);
+          }
+        })
+        .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+          this.openNoteCardMenu(note);
+        }))
+        .bindContextMenu(this.activeMenuNoteId === note.id, this.noteCardMenu(note), {
+          onDisappear: () => {
+            if (this.activeMenuNoteId === note.id) {
+              this.activeMenuNoteId = '';
+            }
+          }
         })
       }
     }
@@ -3048,6 +3123,47 @@ export struct NotesPage {
             .fontColor(ThemeStore.accent(this.themeId))
             .padding({ left: 24, right: 24, bottom: 6 })
             .width('100%')
+        }
+
+        if (this.confirmDeleteNoteId !== '') {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.trash'))
+              .fontSize(14)
+              .fontColor([$r('app.color.gnx_error')])
+            Text('删除「' + this.confirmDeleteNoteTitle + '」？')
+              .fontSize(12)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            MacFloat({ radius: 8 }) {
+              Text('取消')
+                .fontSize(11)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  this.confirmDeleteNoteId = '';
+                  this.confirmDeleteNoteTitle = '';
+                })
+            }
+            MacFloat({ radius: 8 }) {
+              Text('确认删除')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFFFFF')
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(8)
+                .backgroundColor($r('app.color.gnx_error'))
+                .onClick(() => {
+                  this.executeConfirmedDelete();
+                })
+            }
+          }
+          .width('100%')
+          .padding({ left: 24, right: 24, top: 6, bottom: 6 })
+          .alignItems(VerticalAlign.Center)
         }
 
         Scroll() {
