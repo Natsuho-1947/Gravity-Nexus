@@ -97,10 +97,67 @@
 
 ---
 
-## 6. 推荐分期实施顺序
+## 6. 跨服联系人与双池通讯录设计
 
-- [ ] **Phase A**：完成个人版主线与稳定性修复（`PR #58` 验收合并、Issue #53 偶发崩溃排查、warning 清理）。
+### 6.1 权威数据源原则
+- **不由单个客户端独管好友数据**：否则换设备/重装 App/切换 Mac 与鸿蒙端时联系人列表会分裂。
+- 权威通讯录存储在**用户自己的 Sync 服务器**上，各端客户端仅作为本地缓存与同步镜像。
+
+### 6.2 双池隔离模型
+1. **个人通讯录（`u_<userId>/` 私有隔离区）**
+   - 存放手动新建的本地备注联系人（`local`）、外部跨服好友（`federated`）、个人自定义分组与拉黑名单（`blocked`）。
+   - 严格私有，**同事与企业管理员均不可见**。
+2. **企业组织目录（仅企业版，`orgId` 只读共享区）**
+   - 同公司成员与部门树由管理员维护，员工**只读可见**，直接发起沟通或抄送，无需百人逐一手工互加好友。
+
+### 6.3 跨服联系人数据结构（联邦句柄）
+采用类似邮箱 / Matrix 的唯一联邦地址（如 `bob@sync-b.example.com`），统一兼容三种来源：
+
+```json
+{
+  "id": "c_xxx",
+  "kind": "federated",
+  "handle": "bob@sync-b.example.com",
+  "endpoint": "https://sync-b.example.com",
+  "displayName": "Bob（外部协作）",
+  "group": "供应商",
+  "publicKey": "...",
+  "trust": "verified",
+  "addedAt": "2026-12-24T04:00:00.000Z"
+}
+```
+
+- `kind`：`"local" | "org_member" | "federated"`（个人阶段升级时可先在 `ContactStore` 预留 `kind / handle / endpoint` 可选字段，老数据零成本兼容）。
+- `trust`：`"pending" | "verified" | "blocked"`。
+
+### 6.4 跨服添加与防骚扰握手（无二维码）
+1. **发现**：用户输入 `bob@sync-b.example.com`、点击名片链接 `gnx://contact?addr=...`，或从收到的 `.gnxshare` 画板分享卡片上点击「加为联系人」；己方 Sync 请求 `https://sync-b.example.com/.well-known/gnx-profile/bob` 获取公开名片（昵称、头像、公钥、inbox 地址），**全程不暴露对方私有数据或主 Token**。
+2. **确认**：己方 Sync 向对方投递 `contact.request`（附验证备注）；对方同意后双方置为 `verified` 才互通收发，拉黑置为 `blocked` 并在网关直接拦截。
+3. **企业管控开关**：管理员可配置外部联邦策略（允许全部 / 仅白名单域名 / 禁止外部添加）。
+
+---
+
+## 7. Offline-first 与局域网 Sync 延迟投递（Store-and-Forward）
+
+- **平时离线可用**：所有客户端保持本地优先（复用现有 `Sync.ets` Outbox 与 `NoteStore.ets` `localDirty` 机制），断网照常写笔记、排日程、记项目、画画板。
+- **局域网 Sync 未连接时**：
+  - 待发消息、画板分享包与数据修改安静写入本机 **Outbox 待发队列**，UI 显示「待连回 Sync 后发送」轻量标记，不丢数据、不报错打断。
+  - 连回局域网 Sync 后自动按顺序排空队列（先上传附件与更新 → 再投递消息/分享），同时拉取离线期间对方投递至己方 Sync `inbox` 的内容。
+- **外网实时可达性三选一**：
+  1. 自建 `lucky/` DDNS + HTTPS 公网直连；
+  2. 订阅/启用官方 `cloudRelay` 加密中继（平时数据仍在本地，仅跨网/离线代转）；
+  3. **纯内网离线同步模式**（不暴露公网，作为高保密企业的优势卖点）。
+
+---
+
+## 8. 推荐分期实施顺序
+
+- [ ] **Phase A（个人版收尾与稳定性）**：
+  - [x] `PR #58` 临时画板分享（隔离快照 / 密码 / TTL 自动销毁 / 查看器缩放 / 节选跳转）
+  - [x] `PR #59` 日历关联日程层级与拐弯箭头 + 聊天栏气泡引用/撤回/删除
+  - [x] `PR #60` 核心持久化存储与分享客户端 `JSON.parse` 防崩溃加固
+  - [ ] `Issue #53`（`es2abc Signal 11`）观察及编译 WARN / 大文件拆分评估
 - [ ] **Phase B（跨服分享最小闭环）**：在 `backend/shares/` 新增免主 Token 的 `/public/shares/:id` + Scoped `tok` + `.gnxshare` 分享卡片导出与点击解析。
-- [ ] **Phase C（账号隔离与站内投递）**：新增 `backend/auth/`（账号/登录/设备 Token）与 `inbox`，把剪贴板、笔记、文件库、日程、项目自动按 `u_<userId>` 隔离，复用现有 `WorkspaceRegistry`。
-- [ ] **Phase D（企业管理员与分组）**：新增 `orgId`、`role === 'admin'` 管理 API、分组/部门模型、日程/项目抄送权限（`read` / `collaborate`）与管理员专属「团队管理」页面。
-- [ ] **Phase E（云中继可选）**：为无公网 IP 环境接入 `cloudRelay` 临时加密中继。
+- [ ] **Phase C（账号隔离、通讯录同步与站内投递）**：新增 `backend/auth/`（账号/登录/设备 Token）、`contacts`（预留 `kind / handle / endpoint`）与 `inbox`，按 `u_<userId>` 隔离个人空间，复用现有 `WorkspaceRegistry`。
+- [ ] **Phase D（企业管理员、组织目录与分组）**：新增 `orgId`、`role === 'admin'` 管理 API、只读组织目录、分组/部门、外部联邦域名策略、日程/项目抄送权限（`read` / `collaborate`）与管理员专属「团队管理」页面。
+- [ ] **Phase E（联邦联系人与云中继）**：落地 `.well-known/gnx-profile` 握手协议与可选 `cloudRelay` 临时加密中继。
