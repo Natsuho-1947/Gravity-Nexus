@@ -7,6 +7,7 @@ import { BoardShareViewerOverlay } from '../components/BoardShareViewerOverlay';
 import { Contact, ContactStore } from '../model/Contact';
 import {
   ChatMsg,
+  chatMsgQuoteSummary,
   ChatStore,
   ChatThread,
   formatShareTtlLabel,
@@ -176,7 +177,7 @@ export struct TeamPage {
   @State chatNotice: string = '';
   @State chatNoticeError: boolean = false;
   @State activeBubbleMenuIdx: number = -1;
-  @State activeShareMenuIdx: number = -1;
+  @State quotingMsg: ChatMsg | null = null;
   @State viewingShareMsg: ChatMsg | null = null;
   private lastBubbleTapIdx: number = -1;
   private lastBubbleTapTime: number = 0;
@@ -317,6 +318,8 @@ export struct TeamPage {
       return;
     }
     this.selectedId = id;
+    this.activeBubbleMenuIdx = -1;
+    this.quotingMsg = null;
     this.chatNotice = '';
     this.chatNoticeError = false;
     let cached: ChatMsg[] | undefined = TeamPage.chatCache.get(id);
@@ -340,8 +343,83 @@ export struct TeamPage {
     if (text === '' || this.selectedId === '') {
       return;
     }
-    this.appendMsg(new ChatMsg(true, text));
+    const msg: ChatMsg = new ChatMsg(true, text);
+    if (this.quotingMsg !== null) {
+      msg.replyToId = this.quotingMsg.id;
+      msg.replyToFromMe = this.quotingMsg.fromMe;
+      msg.replyToText = chatMsgQuoteSummary(this.quotingMsg);
+    }
+    this.appendMsg(msg);
     this.inputText = '';
+    this.quotingMsg = null;
+  }
+
+  private quoteMessage(m: ChatMsg): void {
+    if (m.recalled) {
+      return;
+    }
+    this.quotingMsg = m;
+  }
+
+  private recallMessage(idx: number): void {
+    const list: ChatMsg[] | undefined = TeamPage.chatCache.get(this.selectedId);
+    if (list === undefined || idx < 0 || idx >= list.length) {
+      return;
+    }
+    const target: ChatMsg = list[idx];
+    if (!target.fromMe || target.recalled) {
+      return;
+    }
+    if (target.shareId !== '' && !isShareMsgExpired(target)) {
+      const sid: string = target.shareId;
+      BoardShareClient.destroy(sid)
+        .then(() => {
+          NoteBoardFileService.purgeShareCache(this.ctx(), sid);
+        })
+        .catch(() => {
+          NoteBoardFileService.purgeShareCache(this.ctx(), sid);
+        });
+    }
+    if (this.quotingMsg !== null && this.quotingMsg.id === target.id) {
+      this.quotingMsg = null;
+    }
+    const copy: ChatMsg = JSON.parse(JSON.stringify(target)) as ChatMsg;
+    copy.recalled = true;
+    copy.text = '';
+    copy.fileName = '';
+    copy.fileId = '';
+    copy.shareDestroyed = true;
+    copy.replyToId = '';
+    copy.replyToText = '';
+    const next: ChatMsg[] = [];
+    for (let i = 0; i < list.length; i++) {
+      next.push(i === idx ? copy : list[i]);
+    }
+    TeamPage.chatCache.set(this.selectedId, next);
+    this.messages = next;
+    TeamPage.persistChats();
+    this.setNotice('已撤回消息', false);
+  }
+
+  private deleteMessage(idx: number): void {
+    const list: ChatMsg[] | undefined = TeamPage.chatCache.get(this.selectedId);
+    if (list === undefined || idx < 0 || idx >= list.length) {
+      return;
+    }
+    const target: ChatMsg = list[idx];
+    if (this.quotingMsg !== null && this.quotingMsg.id === target.id) {
+      this.quotingMsg = null;
+    }
+    const next: ChatMsg[] = [];
+    for (let i = 0; i < list.length; i++) {
+      if (i !== idx) {
+        next.push(list[i]);
+      }
+    }
+    TeamPage.chatCache.set(this.selectedId, next);
+    this.messages = next;
+    TeamPage.persistChats();
+    this.setNotice('已删除消息记录', false);
   }
 
   private pasteAndSendFile(): void {
@@ -428,6 +506,11 @@ export struct TeamPage {
       old.fileRelPath,
       path
     );
+    updated.id = old.id;
+    updated.recalled = old.recalled;
+    updated.replyToId = old.replyToId;
+    updated.replyToFromMe = old.replyToFromMe;
+    updated.replyToText = old.replyToText;
     const next: ChatMsg[] = [];
     for (let i = 0; i < list.length; i++) {
       next.push(i === idx ? updated : list[i]);
@@ -687,6 +770,61 @@ export struct TeamPage {
   }
 
   @Builder
+  quoteSnippetInBubble(m: ChatMsg) {
+    if (m.replyToText !== '') {
+      Row({ space: 6 }) {
+        Column()
+          .width(2)
+          .height(14)
+          .borderRadius(1)
+          .backgroundColor(m.fromMe ? '#B8FFFFFF' : ThemeStore.accent(this.themeId))
+        Text((m.replyToFromMe ? '我: ' : (this.findContactName(this.selectedId) + ': ')) + m.replyToText)
+          .fontSize(10)
+          .fontColor(m.fromMe ? '#DCEEFF' : ThemeStore.textTertiary(this.textLight))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+      .borderRadius(6)
+      .backgroundColor(m.fromMe ? '#22FFFFFF' : $r('app.color.gnx_surface'))
+      .margin({ bottom: 4 })
+    }
+  }
+
+  @Builder
+  commonBubbleMenuItems(m: ChatMsg, idx: number) {
+    if (!m.recalled) {
+      MenuItem({ content: '引用' })
+        .onClick(() => {
+          this.activeBubbleMenuIdx = -1;
+          this.quoteMessage(m);
+        })
+    }
+    if (m.fromMe && !m.recalled) {
+      MenuItem({ content: '撤回' })
+        .onClick(() => {
+          this.activeBubbleMenuIdx = -1;
+          this.recallMessage(idx);
+        })
+    }
+    MenuItem({ content: '删除' })
+      .contentFontColor($r('app.color.gnx_error'))
+      .onClick(() => {
+        this.activeBubbleMenuIdx = -1;
+        this.deleteMessage(idx);
+      })
+  }
+
+  @Builder
+  textBubbleMenu(m: ChatMsg, idx: number) {
+    Menu() {
+      this.commonBubbleMenuItems(m, idx)
+    }
+  }
+
+  @Builder
   attachmentBubbleMenu(m: ChatMsg, idx: number) {
     Menu() {
       MenuItem({ content: '打开' })
@@ -706,6 +844,7 @@ export struct TeamPage {
             this.downloadAttachment(m, idx, false);
           })
       }
+      this.commonBubbleMenuItems(m, idx)
     }
   }
 
@@ -715,24 +854,52 @@ export struct TeamPage {
       if (!isShareMsgExpired(m)) {
         MenuItem({ content: '打开画板' })
           .onClick(() => {
-            this.activeShareMenuIdx = -1;
+            this.activeBubbleMenuIdx = -1;
             this.openBoardShare(m);
           })
         MenuItem({ content: '立即销毁分享' })
           .contentFontColor($r('app.color.gnx_error'))
           .onClick(() => {
-            this.activeShareMenuIdx = -1;
+            this.activeBubbleMenuIdx = -1;
             this.destroyBoardShareFromMenu(m);
           })
       } else {
         MenuItem({ content: '已到期销毁' })
           .enabled(false)
       }
+      this.commonBubbleMenuItems(m, idx)
     }
   }
 
   @Builder
   chatBubble(m: ChatMsg, idx: number) {
+    if (m.recalled) {
+      Row() {
+        Text('你撤回了一条消息')
+          .fontSize(11)
+          .fontColor(ThemeStore.textTertiary(this.textLight))
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .borderRadius(8)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onMouse((ev: MouseEvent) => {
+            if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+              this.activeBubbleMenuIdx = idx;
+            }
+          })
+          .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+            this.activeBubbleMenuIdx = idx;
+          }))
+          .bindContextMenu(this.activeBubbleMenuIdx === idx, this.textBubbleMenu(m, idx), {
+            onDisappear: () => {
+              if (this.activeBubbleMenuIdx === idx) {
+                this.activeBubbleMenuIdx = -1;
+              }
+            }
+          })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+    } else {
     Row() {
       if (m.shareId !== '') {
         Row() {
@@ -812,16 +979,16 @@ export struct TeamPage {
           })
           .onMouse((ev: MouseEvent) => {
             if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
-              this.activeShareMenuIdx = idx;
+              this.activeBubbleMenuIdx = idx;
             }
           })
           .gesture(LongPressGesture({ repeat: false }).onAction(() => {
-            this.activeShareMenuIdx = idx;
+            this.activeBubbleMenuIdx = idx;
           }))
-          .bindContextMenu(this.activeShareMenuIdx === idx, this.shareBubbleMenu(m, idx), {
+          .bindContextMenu(this.activeBubbleMenuIdx === idx, this.shareBubbleMenu(m, idx), {
             onDisappear: () => {
-              if (this.activeShareMenuIdx === idx) {
-                this.activeShareMenuIdx = -1;
+              if (this.activeBubbleMenuIdx === idx) {
+                this.activeBubbleMenuIdx = -1;
               }
             }
           })
@@ -934,17 +1101,37 @@ export struct TeamPage {
         })
         }
       } else {
-        Text(m.text)
-          .fontSize(13)
-          .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
-          .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-          .borderRadius(12)
-          .constraintSize({ maxWidth: '72%' })
-          .backgroundColor(m.fromMe ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+        Column({ space: 2 }) {
+          this.quoteSnippetInBubble(m)
+          Text(m.text)
+            .fontSize(13)
+            .fontColor(m.fromMe ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight))
+        }
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+        .borderRadius(12)
+        .constraintSize({ maxWidth: '72%' })
+        .backgroundColor(m.fromMe ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+        .onMouse((ev: MouseEvent) => {
+          if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+            this.activeBubbleMenuIdx = idx;
+          }
+        })
+        .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+          this.activeBubbleMenuIdx = idx;
+        }))
+        .bindContextMenu(this.activeBubbleMenuIdx === idx, this.textBubbleMenu(m, idx), {
+          onDisappear: () => {
+            if (this.activeBubbleMenuIdx === idx) {
+              this.activeBubbleMenuIdx = -1;
+            }
+          }
+        })
       }
     }
     .width('100%')
     .justifyContent(m.fromMe ? FlexAlign.End : FlexAlign.Start)
+    }
   }
 
   @Builder
@@ -1007,9 +1194,10 @@ export struct TeamPage {
           Column({ space: 8 }) {
             ForEach(this.messages, (m: ChatMsg, idx: number) => {
               this.chatBubble(m, idx)
-            }, (m: ChatMsg, idx: number) => idx + '-' + m.text + '-' + m.fileId + '-' + m.fileName +
-              '-' + m.savedPath + '-' + m.shareId + '-' + String(m.shareDestroyed) +
-              '-' + (this.activeBubbleMenuIdx === idx) + '-' + (this.activeShareMenuIdx === idx))
+            }, (m: ChatMsg, idx: number) => m.id + '-' + idx + '-' + String(m.recalled) + '-' + m.replyToText
+              + '-' + m.text + '-' + m.fileId + '-' + m.fileName + '-' + m.savedPath
+              + '-' + m.shareId + '-' + String(m.shareDestroyed)
+              + '-' + (this.activeBubbleMenuIdx === idx))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1063,6 +1251,35 @@ export struct TeamPage {
           .padding({ left: 10, right: 10, top: 6, bottom: 6 })
           .margin({ top: 8 })
           .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+        }
+
+        if (this.quotingMsg !== null) {
+          Row({ space: 8 }) {
+            Column()
+              .width(3)
+              .height(20)
+              .borderRadius(1.5)
+              .backgroundColor(ThemeStore.accent(this.themeId))
+            Text((this.quotingMsg.fromMe ? '回复 我：' : ('回复 ' + this.findContactName(this.selectedId) + '：'))
+              + chatMsgQuoteSummary(this.quotingMsg))
+              .fontSize(11)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(12)
+              .fontColor([ThemeStore.textTertiary(this.textLight)])
+              .padding(4)
+              .onClick(() => {
+                this.quotingMsg = null;
+              })
+          }
+          .width('100%')
+          .padding({ left: 10, right: 8, top: 6, bottom: 6 })
+          .margin({ top: 8 })
+          .borderRadius(9)
           .backgroundColor(ThemeStore.navBg(this.themeId))
         }
 

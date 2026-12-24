@@ -1,6 +1,14 @@
 import { ReliableStore } from './ReliableStore';
 
+let gnxChatMsgSeq: number = 0;
+
+function nextChatMsgId(): string {
+  gnxChatMsgSeq += 1;
+  return 'm-' + String(Date.now()) + '-' + String(gnxChatMsgSeq);
+}
+
 export class ChatMsg {
+  id: string = '';
   fromMe: boolean = false;
   text: string = '';
   fileName: string = '';
@@ -20,8 +28,14 @@ export class ChatMsg {
   shareDestroyed: boolean = false;
   shareNodeCount: number = 0;
   shareFileCount: number = 0;
+  // 撤回与引用字段
+  recalled: boolean = false;
+  replyToId: string = '';
+  replyToFromMe: boolean = false;
+  replyToText: string = '';
 
   constructor(fromMe: boolean, text: string) {
+    this.id = nextChatMsgId();
     this.fromMe = fromMe;
     this.text = text;
   }
@@ -63,6 +77,20 @@ export class ChatMsg {
     m.shareFileCount = fileCount;
     return m;
   }
+}
+
+export function chatMsgQuoteSummary(m: ChatMsg): string {
+  if (m.recalled) {
+    return '已撤回的消息';
+  }
+  if (m.shareId !== '') {
+    return '[画板] ' + (m.shareTitle !== '' ? m.shareTitle : '思维画板分享');
+  }
+  if (m.fileName !== '') {
+    return '[文件] ' + m.fileName;
+  }
+  const clean: string = m.text.trim().replace(/\s+/g, ' ');
+  return clean.length > 60 ? (clean.slice(0, 60) + '…') : clean;
 }
 
 export class ChatThread {
@@ -140,6 +168,7 @@ export class ChatStore {
         t.messages = [];
       }
       for (const m of t.messages) {
+        if (!m.id) m.id = nextChatMsgId();
         if (!m.text) m.text = '';
         if (!m.fileName) m.fileName = '';
         if (!m.fileKind) m.fileKind = '';
@@ -157,6 +186,10 @@ export class ChatStore {
         if (m.shareDestroyed === undefined) m.shareDestroyed = false;
         if (m.shareNodeCount === undefined) m.shareNodeCount = 0;
         if (m.shareFileCount === undefined) m.shareFileCount = 0;
+        if (m.recalled === undefined) m.recalled = false;
+        if (!m.replyToId) m.replyToId = '';
+        if (m.replyToFromMe === undefined) m.replyToFromMe = false;
+        if (!m.replyToText) m.replyToText = '';
       }
     }
     return parsed;

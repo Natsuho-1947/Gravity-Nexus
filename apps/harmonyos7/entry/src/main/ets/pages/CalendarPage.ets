@@ -1,4 +1,5 @@
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
+import { Schedule, ScheduleStore } from '../model/Schedule';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkDone, questDelete } from '../model/UnifiedTasks';
 import { common } from '@kit.AbilityKit';
@@ -35,6 +36,21 @@ class MonthItem {
   month: number = 0; // 1-12
 }
 
+// 右侧任务栏渲染项：关联到可见项目的日程紧跟在父项目下方并带拐弯箭头
+class QuestRowItem {
+  item: Project;
+  isLinkedChild: boolean = false;
+  parentId: string = '';
+  parentColor: string = '';
+
+  constructor(item: Project, isLinkedChild: boolean = false, parentId: string = '', parentColor: string = '') {
+    this.item = item;
+    this.isLinkedChild = isLinkedChild;
+    this.parentId = parentId;
+    this.parentColor = parentColor;
+  }
+}
+
 @Component
 export struct CalendarPage {
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
@@ -55,6 +71,7 @@ export struct CalendarPage {
   @State selectedIds: string[] = []; // 已勾选任务 id
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
+  private scheduleProjectLinks: Map<string, string> = new Map<string, string>();
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
   @State mapMsg: string = ''; // PR #21：日历地图跳转降级提示
   @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片缩放原点）
@@ -208,13 +225,25 @@ export struct CalendarPage {
   // 日历页挂载期间重载合并读，任务栏/月视图条带随之刷新
   @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
 
-  private onDataTick(): void {
+  private reloadProjectsAndLinks(): void {
+    const linkMap: Map<string, string> = new Map<string, string>();
+    const schedules: Schedule[] = ScheduleStore.load();
+    for (const s of schedules) {
+      if (s.id !== '' && s.projectId !== '') {
+        linkMap.set(s.id, s.projectId);
+      }
+    }
+    this.scheduleProjectLinks = linkMap;
     this.projects = loadProjectsAndSchedules();
+  }
+
+  private onDataTick(): void {
+    this.reloadProjectsAndLinks();
   }
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
-    this.projects = loadProjectsAndSchedules();
+    this.reloadProjectsAndLinks();
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
     const now: Date = new Date();
@@ -931,6 +960,54 @@ export struct CalendarPage {
     return this.projects.filter((p: Project) => !p.hidden && !p.done);
   }
 
+  // 任务栏层级排序：关联了某个可见项目的日程归到该项目下面，并用拐弯箭头指示关联；
+  // 指向已隐藏/已完成/已删项目的日程仍保留在顶层，避免凭空消失。
+  private orderedQuestRows(): QuestRowItem[] {
+    const visible: Project[] = this.visibleProjects();
+    const realProjectIds: Set<string> = new Set<string>();
+    const realProjectColors: Map<string, string> = new Map<string, string>();
+    for (const p of visible) {
+      if (!isSchedule(p)) {
+        realProjectIds.add(p.id);
+        realProjectColors.set(p.id, p.color);
+      }
+    }
+    const childrenByParent: Map<string, Project[]> = new Map<string, Project[]>();
+    const attachedIds: Set<string> = new Set<string>();
+    for (const p of visible) {
+      if (!isSchedule(p)) {
+        continue;
+      }
+      const pid: string | undefined = this.scheduleProjectLinks.get(p.id);
+      if (pid !== undefined && pid !== '' && realProjectIds.has(pid)) {
+        let bucket: Project[] | undefined = childrenByParent.get(pid);
+        if (bucket === undefined) {
+          bucket = [];
+          childrenByParent.set(pid, bucket);
+        }
+        bucket.push(p);
+        attachedIds.add(p.id);
+      }
+    }
+    const rows: QuestRowItem[] = [];
+    for (const p of visible) {
+      if (attachedIds.has(p.id)) {
+        continue;
+      }
+      rows.push(new QuestRowItem(p, false, '', ''));
+      if (!isSchedule(p)) {
+        const linked: Project[] | undefined = childrenByParent.get(p.id);
+        if (linked !== undefined) {
+          const pColor: string = realProjectColors.get(p.id) || p.color;
+          for (const child of linked) {
+            rows.push(new QuestRowItem(child, true, p.id, pColor));
+          }
+        }
+      }
+    }
+    return rows;
+  }
+
   private hiddenProjects(): Project[] {
     return this.projects.filter((p: Project) => p.hidden);
   }
@@ -1448,10 +1525,48 @@ export struct CalendarPage {
         }
 
         Scroll() {
-          Column({ space: 10 }) {
-            ForEach(this.visibleProjects(), (p: Project) => {
-              this.questItem(p)
-            }, (p: Project) => p.id + '-' + p.startDate + '-' + p.endDate + '-' + p.color + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.done + '-' + (this.questExpandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
+          Column({ space: 8 }) {
+            ForEach(this.orderedQuestRows(), (row: QuestRowItem) => {
+              if (row.isLinkedChild) {
+                Row({ space: 4 }) {
+                  // 拐弯箭头：指示该日程关联于上方项目
+                  Row({ space: 0 }) {
+                    Column()
+                      .width(10)
+                      .height(14)
+                      .border({
+                        width: { left: 1.5, bottom: 1.5 },
+                        color: row.parentColor !== '' ? row.parentColor : ThemeStore.textTertiary(this.textLight)
+                      })
+                      .borderRadius({ bottomLeft: 5 })
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(8)
+                      .fontColor([row.parentColor !== '' ? row.parentColor : ThemeStore.textTertiary(this.textLight)])
+                      .margin({ left: -2, top: 10 })
+                  }
+                  .width(16)
+                  .height(26)
+                  .margin({ left: 6, top: 2 })
+                  .alignItems(VerticalAlign.Top)
+                  .opacity(0.8)
+                  .flexShrink(0)
+
+                  Column() {
+                    this.questItem(row.item)
+                  }
+                  .layoutWeight(1)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              } else {
+                this.questItem(row.item)
+              }
+            }, (row: QuestRowItem) => row.item.id + '-' + String(row.isLinkedChild) + '-' + row.parentId
+              + '-' + row.parentColor + '-' + row.item.startDate + '-' + row.item.endDate
+              + '-' + row.item.color + '-' + row.item.cc.join(',') + '-' + row.item.ccSent.join(',')
+              + '-' + row.item.done + '-' + (this.questExpandedId === row.item.id)
+              + '-' + (this.ccPickerId === row.item.id)
+              + '-' + (this.selectedIds.indexOf(row.item.id) >= 0))
 
             if (this.visibleProjects().length === 0 && this.hiddenProjects().length === 0) {
               Text('暂无任务')
