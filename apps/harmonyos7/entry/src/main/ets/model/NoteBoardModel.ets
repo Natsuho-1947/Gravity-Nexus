@@ -53,6 +53,10 @@ export const BOARD_MIN_NODE_W: number = 104;
 export const BOARD_MAX_NODE_W: number = 420;
 export const BOARD_MIN_NODE_H: number = 42;
 export const BOARD_MAX_NODE_H: number = 320;
+export const BOARD_MIN_IMAGE_W: number = 120;
+export const BOARD_MAX_IMAGE_W: number = 840;
+export const BOARD_MIN_IMAGE_H: number = 104;
+export const BOARD_MAX_IMAGE_H: number = 680;
 export const BOARD_MAX_TEXT_CHARS: number = 800;
 export const BOARD_MAX_EDGE_LABEL_CHARS: number = 40;
 export const BOARD_MIN_SCALE: number = 0.25;
@@ -941,14 +945,18 @@ export function normalizeBoardNodes(raw: Object[] | undefined): MindBoardNode[] 
             : (kindStr === BOARD_NODE_KIND_MAP
               ? BOARD_MAP_NODE_W
               : (kindStr === BOARD_NODE_KIND_CONTACT ? BOARD_CONTACT_NODE_W : BOARD_DEFAULT_NODE_W)))));
+    const minWBound: number = isImgFile ? BOARD_MIN_IMAGE_W : BOARD_MIN_NODE_W;
+    const maxWBound: number = isImgFile ? BOARD_MAX_IMAGE_W : BOARD_MAX_NODE_W;
     const wNum: number = (typeof r.w === 'number' && !isNaN(r.w) && r.w > 0)
-      ? Math.max(BOARD_MIN_NODE_W, Math.min(BOARD_MAX_NODE_W, roundBoardNum(r.w)))
+      ? Math.max(minWBound, Math.min(maxWBound, roundBoardNum(r.w)))
       : fallbackW;
     const minAutoH: number = isImgFile
       ? BOARD_IMAGE_NODE_H
       : autoEstimateNodeHeight(textStr, wNum, kindStr, shapeStr);
+    const minHBound: number = isImgFile ? BOARD_MIN_IMAGE_H : minAutoH;
+    const maxHBound: number = isImgFile ? BOARD_MAX_IMAGE_H : BOARD_MAX_NODE_H;
     const hNum: number = (typeof r.h === 'number' && !isNaN(r.h) && r.h > 0)
-      ? Math.max(minAutoH, Math.min(BOARD_MAX_NODE_H, roundBoardNum(r.h)))
+      ? Math.max(minHBound, Math.min(maxHBound, roundBoardNum(r.h)))
       : minAutoH;
     const clean: MindBoardNode = {
       id: idStr,

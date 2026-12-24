@@ -11,6 +11,7 @@ const path = require('path');
 const { FileStore } = require('../storage/store');
 const { ClipboardStore } = require('../clipboard/store');
 const { NoteStore } = require('../notes/store');
+const { ShareStore } = require('../shares/store');
 const { EntitlementError, normalizeWorkspaceId } = require('./entitlements');
 
 function writeJsonAtomic(filePath, data) {
@@ -128,6 +129,7 @@ class WorkspaceRegistry {
       });
       const clipboardStore = new ClipboardStore({ dataDir: metaDir });
       const noteStore = new NoteStore({ dataDir: metaDir });
+      const shareStore = new ShareStore({ dataDir: metaDir });
       const devices = new DeviceRegistry(path.join(metaDir, 'devices.json'));
       rec = {
         workspaceId: wid,
@@ -135,6 +137,7 @@ class WorkspaceRegistry {
         fileStore,
         clipboardStore,
         noteStore,
+        shareStore,
         devices,
       };
       this.workspaces.set(wid, rec);
@@ -156,6 +159,14 @@ class WorkspaceRegistry {
 
   closeAllClipboardStreams() {
     // Kept as convenience hook alongside route stream registry
+  }
+
+  purgeExpiredShares() {
+    for (const rec of this.workspaces.values()) {
+      if (rec.shareStore && typeof rec.shareStore.purgeExpired === 'function') {
+        rec.shareStore.purgeExpired();
+      }
+    }
   }
 
   usageSummary(workspaceId, entitlements) {

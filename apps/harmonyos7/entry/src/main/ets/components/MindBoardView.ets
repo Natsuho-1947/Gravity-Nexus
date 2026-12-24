@@ -33,9 +33,13 @@ import {
   BOARD_EDGE_STYLE_STEP,
   BOARD_EDGE_STYLE_STRAIGHT,
   BOARD_MAX_CANVAS_BYTES,
+  BOARD_MAX_IMAGE_H,
+  BOARD_MAX_IMAGE_W,
   BOARD_MAX_NODE_H,
   BOARD_MAX_NODE_W,
   BOARD_MAX_NODES,
+  BOARD_MIN_IMAGE_H,
+  BOARD_MIN_IMAGE_W,
   BOARD_MIN_NODE_H,
   BOARD_MIN_NODE_W,
   BOARD_NODE_KIND_CONTACT,
@@ -93,6 +97,8 @@ import {
   zoomViewportAroundPoint
 } from '../model/NoteBoardModel';
 import { BoardImageThumb, NoteBoardFileService } from '../model/NoteBoardFileService';
+import { ChatMsg, ChatStore } from '../model/ChatStore';
+import { BoardShareClient, BoardShareMeta } from '../net/BoardShareClient';
 import {
   drawBoardDotGrid,
   drawBoardEdge,
@@ -180,6 +186,8 @@ export struct MindBoardView {
   @State private packStatus: string = '';
   @State private packScopeEdges: number = 0;
   @State private packScopeFiles: number = 0;
+  @State private packScopeFileRefs: MindBoardFileRef[] = [];
+  @State private packInitialTitle: string = '思维画板分享';
   @State private showLinkEditor: boolean = false;
   @State private showMapEditor: boolean = false;
   @State private showContactPicker: boolean = false;
@@ -539,7 +547,13 @@ export struct MindBoardView {
       return null;
     }
     const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.selectedIds[0]);
-    if (n === null || normalizeBoardNodeKind(n.kind) === BOARD_NODE_KIND_FILE) {
+    if (n === null) {
+      return null;
+    }
+    const nKind: string = normalizeBoardNodeKind(n.kind);
+    const isImgNode: boolean = nKind === BOARD_NODE_KIND_FILE && n.fileRef !== undefined
+      && isBoardImageName(n.fileRef.name, n.fileRef.mime);
+    if (nKind === BOARD_NODE_KIND_FILE && !isImgNode) {
       return null;
     }
     const hs: number = RESIZE_HANDLE_SIZE / Math.max(0.5, this.viewport.scale);
@@ -1065,7 +1079,7 @@ export struct MindBoardView {
     this.showToast('已生成节选卡片');
   }
 
-  // 打包发送 / 导入还原
+  // 打包发送给联系人 / 备份导入还原
   private refreshPackMeta(useSel: boolean): void {
     this.packUseSelection = useSel;
     const pack: MindBoardPack = buildBoardPack(
@@ -1076,18 +1090,41 @@ export struct MindBoardView {
     );
     this.packScopeEdges = pack.edges.length;
     this.packScopeFiles = pack.fileRefs.length;
+    this.packScopeFileRefs = pack.fileRefs;
   }
 
   private openPackOverlay(): void {
     this.packStatus = '';
     this.packBusy = false;
+    let suggested: string = this.noteTitle.trim();
+    if (this.selectedIds.length === 1) {
+      const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.selectedIds[0]);
+      if (n !== null && n.text.trim() !== '') {
+        const firstLine: string = n.text.trim().split('\n')[0];
+        if (firstLine.trim() !== '') {
+          suggested = firstLine.trim().slice(0, 32);
+        }
+      }
+    }
+    this.packInitialTitle = suggested !== '' ? suggested : '思维画板分享';
     this.refreshPackMeta(this.selectedIds.length > 0);
     this.showPackOverlay = true;
   }
 
-  private handleCopyPack(title: string, useSel: boolean): void {
+  private handleSendShareToContacts(
+    title: string,
+    useSel: boolean,
+    contactIds: string[],
+    password: string,
+    ttlHours: number
+  ): void {
+    if (contactIds.length === 0) {
+      this.packStatus = '请先选择至少一位联系人';
+      return;
+    }
+    const cleanTitle: string = title.trim() !== '' ? title.trim() : this.packInitialTitle;
     const pack: MindBoardPack = buildBoardPack(
-      title.trim() !== '' ? title : this.noteTitle,
+      cleanTitle,
       this.nodes,
       this.edges,
       useSel ? this.selectedIds : []
@@ -1096,12 +1133,34 @@ export struct MindBoardView {
       this.packStatus = '当前没有可打包的节点';
       return;
     }
-    NoteBoardFileService.copyTextToClipboard(serializeBoardPack(pack))
-      .then(() => {
-        this.packStatus = '已复制分享包，可直接发送给联系人';
+    this.packBusy = true;
+    this.packStatus = '';
+    BoardShareClient.create(cleanTitle, pack, password, ttlHours, contactIds)
+      .then((meta: BoardShareMeta) => {
+        for (const cid of contactIds) {
+          const msg: ChatMsg = ChatMsg.boardShare(
+            true,
+            meta.id,
+            meta.title,
+            meta.hasPassword,
+            meta.expiresAt,
+            meta.ttlHours,
+            meta.nodeCount,
+            meta.fileCount
+          );
+          ChatStore.appendToContact(cid, msg);
+        }
+        this.showPackOverlay = false;
+        const missingNote: string = meta.missingFileIds.length > 0
+          ? ('（' + String(meta.missingFileIds.length) + ' 个离线引用未找到）')
+          : '';
+        this.showToast('已发送给 ' + String(contactIds.length) + ' 位联系人' + missingNote);
       })
-      .catch(() => {
-        this.packStatus = '复制失败，请稍后重试';
+      .catch((err: Error) => {
+        this.packStatus = '发送失败：' + err.message;
+      })
+      .finally(() => {
+        this.packBusy = false;
       });
   }
 
@@ -1347,10 +1406,16 @@ export struct MindBoardView {
       } else if (this.dragKind === 'resizeNode') {
         const target: MindBoardNode | null = findBoardNodeById(this.nodes, this.resizeTargetId);
         if (target !== null) {
+          const isImgTarget: boolean = normalizeBoardNodeKind(target.kind) === BOARD_NODE_KIND_FILE
+            && target.fileRef !== undefined && isBoardImageName(target.fileRef.name, target.fileRef.mime);
+          const minW: number = isImgTarget ? BOARD_MIN_IMAGE_W : BOARD_MIN_NODE_W;
+          const maxW: number = isImgTarget ? BOARD_MAX_IMAGE_W : BOARD_MAX_NODE_W;
+          const minH: number = isImgTarget ? BOARD_MIN_IMAGE_H : BOARD_MIN_NODE_H;
+          const maxH: number = isImgTarget ? BOARD_MAX_IMAGE_H : BOARD_MAX_NODE_H;
           const nextW: number = this.resizeOriginW + dxS / this.viewport.scale;
           const nextH: number = this.resizeOriginH + dyS / this.viewport.scale;
-          target.w = Math.max(BOARD_MIN_NODE_W, Math.min(BOARD_MAX_NODE_W, roundBoardNum(nextW)));
-          target.h = Math.max(BOARD_MIN_NODE_H, Math.min(BOARD_MAX_NODE_H, roundBoardNum(nextH)));
+          target.w = Math.max(minW, Math.min(maxW, roundBoardNum(nextW)));
+          target.h = Math.max(minH, Math.min(maxH, roundBoardNum(nextH)));
           this.scheduleInteractiveDraw();
         }
       } else if (this.dragKind === 'connect') {
@@ -1580,7 +1645,7 @@ export struct MindBoardView {
         this.toolChip('整理', () => {
           this.handleAutoLayout();
         })
-        this.toolChip('打包', () => {
+        this.toolChip('发送', () => {
           this.openPackOverlay();
         })
 
@@ -1742,7 +1807,7 @@ export struct MindBoardView {
         this.toolChip('复制', () => {
           this.handleDuplicateSelection();
         })
-        this.toolChip('打包选中', () => {
+        this.toolChip('打包发送', () => {
           this.openPackOverlay();
         })
         this.toolChip('删除', () => {
@@ -1809,7 +1874,7 @@ export struct MindBoardView {
           this.ctxMenuItem('复制节点', false, () => {
             this.handleDuplicateSelection();
           })
-          this.ctxMenuItem('打包分享选中', false, () => {
+          this.ctxMenuItem('打包发给联系人…', false, () => {
             this.openPackOverlay();
           })
           Divider().height(0.6).color($r('app.color.gnx_separator')).margin({ top: 2, bottom: 2 })
@@ -2144,18 +2209,26 @@ export struct MindBoardView {
 
         if (this.showPackOverlay) {
           BoardPackOverlay({
+            initialTitle: this.packInitialTitle,
             hasSelection: this.selectedIds.length > 0,
             selectedCount: this.selectedIds.length,
             totalNodeCount: this.nodeCount,
             packEdgeCount: this.packScopeEdges,
             packFileRefCount: this.packScopeFiles,
+            packFileRefs: this.packScopeFileRefs,
             busy: this.packBusy,
             statusMsg: this.packStatus,
             onScopeChange: (useSel: boolean): void => {
               this.refreshPackMeta(useSel);
             },
-            onCopyPack: (title: string): void => {
-              this.handleCopyPack(title, this.packUseSelection && this.selectedIds.length > 0);
+            onSendToContacts: (title: string, contactIds: string[], password: string, ttlHours: number): void => {
+              this.handleSendShareToContacts(
+                title,
+                this.packUseSelection && this.selectedIds.length > 0,
+                contactIds,
+                password,
+                ttlHours
+              );
             },
             onUploadPack: (title: string): void => {
               this.handleUploadPack(title, this.packUseSelection && this.selectedIds.length > 0);

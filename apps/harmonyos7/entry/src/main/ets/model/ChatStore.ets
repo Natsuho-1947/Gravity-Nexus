@@ -11,6 +11,15 @@ export class ChatMsg {
   fileSynced: boolean = false;
   fileRelPath: string = '';
   savedPath: string = '';
+  // 临时画板分享气泡字段（shareId 非空时渲染为画板分享卡片）
+  shareId: string = '';
+  shareTitle: string = '';
+  shareHasPassword: boolean = false;
+  shareExpiresAt: string = '';
+  shareTtlHours: number = 0;
+  shareDestroyed: boolean = false;
+  shareNodeCount: number = 0;
+  shareFileCount: number = 0;
 
   constructor(fromMe: boolean, text: string) {
     this.fromMe = fromMe;
@@ -31,6 +40,29 @@ export class ChatMsg {
     m.savedPath = savedPath;
     return m;
   }
+
+  static boardShare(
+    fromMe: boolean,
+    shareId: string,
+    shareTitle: string,
+    hasPassword: boolean,
+    expiresAt: string,
+    ttlHours: number,
+    nodeCount: number,
+    fileCount: number
+  ): ChatMsg {
+    const m: ChatMsg = new ChatMsg(fromMe, '');
+    m.fileKind = 'board';
+    m.shareId = shareId;
+    m.shareTitle = shareTitle;
+    m.shareHasPassword = hasPassword;
+    m.shareExpiresAt = expiresAt;
+    m.shareTtlHours = ttlHours;
+    m.shareDestroyed = false;
+    m.shareNodeCount = nodeCount;
+    m.shareFileCount = fileCount;
+    return m;
+  }
 }
 
 export class ChatThread {
@@ -43,9 +75,48 @@ export class ChatThread {
   }
 }
 
+export function isShareMsgExpired(m: ChatMsg, nowMs: number = Date.now()): boolean {
+  if (m.shareDestroyed) {
+    return true;
+  }
+  if (m.shareExpiresAt === '') {
+    return false;
+  }
+  const expMs: number = Date.parse(m.shareExpiresAt);
+  if (isNaN(expMs)) {
+    return false;
+  }
+  return nowMs >= expMs;
+}
+
+export function formatShareTtlLabel(expiresAt: string, ttlHours: number, nowMs: number = Date.now()): string {
+  if (expiresAt === '') {
+    return ttlHours > 0 ? (String(Math.round(ttlHours)) + 'h') : '';
+  }
+  const expMs: number = Date.parse(expiresAt);
+  if (isNaN(expMs)) {
+    return ttlHours > 0 ? (String(Math.round(ttlHours)) + 'h') : '';
+  }
+  const diffMs: number = expMs - nowMs;
+  if (diffMs <= 0) {
+    return '已过期';
+  }
+  const totalMins: number = Math.ceil(diffMs / 60000);
+  if (totalMins < 60) {
+    return String(totalMins) + 'm';
+  }
+  const totalHours: number = Math.ceil(diffMs / 3600000);
+  if (totalHours <= 72) {
+    return String(totalHours) + 'h';
+  }
+  const days: number = Math.ceil(diffMs / 86400000);
+  return String(days) + 'd';
+}
+
 // 聊天记录本地持久化：写穿透到 gnx_store.json，进程被杀/重启后文件气泡不丢
 export class ChatStore {
   static readonly KEY: string = 'gnx_chat_messages';
+  static readonly TICK_KEY: string = 'gnx_chat_updated_tick';
 
   static load(): ChatThread[] {
     const text: string | undefined = AppStorage.get<string>(ChatStore.KEY);
@@ -69,33 +140,23 @@ export class ChatStore {
         t.messages = [];
       }
       for (const m of t.messages) {
-        if (!m.text) {
-          m.text = '';
-        }
-        if (!m.fileName) {
-          m.fileName = '';
-        }
-        if (!m.fileKind) {
-          m.fileKind = '';
-        }
-        if (!m.fileId) {
-          m.fileId = '';
-        }
-        if (!m.fileSha256) {
-          m.fileSha256 = '';
-        }
-        if (!m.fileRelPath) {
-          m.fileRelPath = '';
-        }
-        if (!m.savedPath) {
-          m.savedPath = '';
-        }
-        if (m.fileSize === undefined) {
-          m.fileSize = 0;
-        }
-        if (m.fileSynced === undefined) {
-          m.fileSynced = false;
-        }
+        if (!m.text) m.text = '';
+        if (!m.fileName) m.fileName = '';
+        if (!m.fileKind) m.fileKind = '';
+        if (!m.fileId) m.fileId = '';
+        if (!m.fileSha256) m.fileSha256 = '';
+        if (!m.fileRelPath) m.fileRelPath = '';
+        if (!m.savedPath) m.savedPath = '';
+        if (m.fileSize === undefined) m.fileSize = 0;
+        if (m.fileSynced === undefined) m.fileSynced = false;
+        if (!m.shareId) m.shareId = '';
+        if (!m.shareTitle) m.shareTitle = '';
+        if (m.shareHasPassword === undefined) m.shareHasPassword = false;
+        if (!m.shareExpiresAt) m.shareExpiresAt = '';
+        if (m.shareTtlHours === undefined) m.shareTtlHours = 0;
+        if (m.shareDestroyed === undefined) m.shareDestroyed = false;
+        if (m.shareNodeCount === undefined) m.shareNodeCount = 0;
+        if (m.shareFileCount === undefined) m.shareFileCount = 0;
       }
     }
     return parsed;
@@ -103,5 +164,29 @@ export class ChatStore {
 
   static save(threads: ChatThread[]): void {
     ReliableStore.setString(ChatStore.KEY, JSON.stringify(threads));
+  }
+
+  static notifyUpdated(): void {
+    AppStorage.setOrCreate<number>(ChatStore.TICK_KEY, Date.now());
+  }
+
+  static appendToContact(contactId: string, msg: ChatMsg): void {
+    if (contactId === '') {
+      return;
+    }
+    const threads: ChatThread[] = ChatStore.load();
+    let found: boolean = false;
+    for (const t of threads) {
+      if (t.contactId === contactId) {
+        t.messages.push(msg);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      threads.push(new ChatThread(contactId, [msg]));
+    }
+    ChatStore.save(threads);
+    ChatStore.notifyUpdated();
   }
 }
