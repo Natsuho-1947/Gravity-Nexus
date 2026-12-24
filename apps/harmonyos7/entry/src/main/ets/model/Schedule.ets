@@ -133,7 +133,16 @@ export class ScheduleStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: Schedule[] = JSON.parse(text);
+    let parsed: Schedule[] = [];
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      if (!(raw instanceof Array)) {
+        return [];
+      }
+      parsed = raw as Schedule[];
+    } catch (_err) {
+      return [];
+    }
     // 兜底：畸形/部分记录（远端 JSON 不受本地类型约束）不得把 undefined 带进本地状态
     for (const s of parsed) {
       if (!s.name) {
@@ -480,7 +489,16 @@ export class ScheduleProposalStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: Schedule[] = JSON.parse(text);
+    let parsed: Schedule[] = [];
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      if (!(raw instanceof Array)) {
+        return [];
+      }
+      parsed = raw as Schedule[];
+    } catch (_err) {
+      return [];
+    }
     for (const s of parsed) {
       if (!s.name) {
         s.name = '';
@@ -605,7 +623,16 @@ export class ScheduleProposalStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: ProposalDecision[] = JSON.parse(text);
+    let parsed: ProposalDecision[] = [];
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      if (!(raw instanceof Array)) {
+        return [];
+      }
+      parsed = raw as ProposalDecision[];
+    } catch (_err) {
+      return [];
+    }
     for (const d of parsed) {
       if (!d.decision) {
         d.decision = '';

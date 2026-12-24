@@ -222,7 +222,16 @@ export class ProjectStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: Project[] = JSON.parse(text);
+    let parsed: Project[] = [];
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      if (!(raw instanceof Array)) {
+        return [];
+      }
+      parsed = raw as Project[];
+    } catch (_err) {
+      return [];
+    }
     // 兼容旧数据：补齐新字段 / 迁移旧格式（cc 曾为单字符串，ccSent 曾为 boolean）
     for (const p of parsed) {
       if (!(p.cc instanceof Array)) {
