@@ -239,40 +239,53 @@ export struct BoardShareViewerOverlay {
     return null;
   }
 
+  private openShareFileRef(ref: MindBoardFileRef): void {
+    this.previewRef = ref;
+    this.previewText = '';
+    this.previewPath = '';
+    this.previewError = '';
+    this.previewLoading = true;
+    this.previewOpen = true;
+    NoteBoardFileService.downloadAndCacheShareFile(this.hostCtx(), this.shareMsg.shareId, ref, this.activePassword)
+      .then((localPath: string) => {
+        this.previewPath = localPath;
+        if (NoteBoardFileService.isTextPreviewable(ref.name, ref.mime)) {
+          this.previewText = NoteBoardFileService.readTextPreview(localPath);
+        }
+      })
+      .catch((err: Error) => {
+        this.previewError = '读取随包附件失败：' + err.message;
+      })
+      .finally(() => {
+        this.previewLoading = false;
+      });
+  }
+
   private openNodePreview(node: MindBoardNode): void {
     const kind: string = normalizeBoardNodeKind(node.kind);
-    if (kind === BOARD_NODE_KIND_LINK && node.linkRef !== undefined) {
+    if ((kind === BOARD_NODE_KIND_LINK || node.linkRef !== undefined) && node.linkRef !== undefined && node.linkRef.url !== '') {
       NoteBoardFileService.openWebUrl(this.uiCtx(), node.linkRef.url);
       return;
     }
-    if (kind === BOARD_NODE_KIND_MAP && node.mapRef !== undefined) {
+    if ((kind === BOARD_NODE_KIND_MAP || node.mapRef !== undefined) && node.mapRef !== undefined) {
       const query: string = (node.mapRef.address !== undefined && node.mapRef.address.trim() !== '')
         ? node.mapRef.address.trim()
         : node.mapRef.label;
       MapLauncher.open(query, this.uiCtx());
       return;
     }
-    if (kind === BOARD_NODE_KIND_FILE && node.fileRef !== undefined) {
-      const ref: MindBoardFileRef = node.fileRef;
-      this.previewRef = ref;
-      this.previewText = '';
-      this.previewPath = '';
-      this.previewError = '';
-      this.previewLoading = true;
-      this.previewOpen = true;
-      NoteBoardFileService.downloadAndCacheShareFile(this.hostCtx(), this.shareMsg.shareId, ref, this.activePassword)
-        .then((localPath: string) => {
-          this.previewPath = localPath;
-          if (NoteBoardFileService.isTextPreviewable(ref.name, ref.mime)) {
-            this.previewText = NoteBoardFileService.readTextPreview(localPath);
-          }
-        })
-        .catch((err: Error) => {
-          this.previewError = '读取随包附件失败：' + err.message;
-        })
-        .finally(() => {
-          this.previewLoading = false;
-        });
+    if ((kind === BOARD_NODE_KIND_FILE || node.fileRef !== undefined) && node.fileRef !== undefined) {
+      this.openShareFileRef(node.fileRef);
+      return;
+    }
+    if (node.excerpt !== undefined && node.excerpt.sourceFileId !== '') {
+      this.openShareFileRef({
+        fileId: node.excerpt.sourceFileId,
+        name: node.excerpt.sourceName,
+        mime: node.excerpt.sourceMime !== undefined ? node.excerpt.sourceMime : '',
+        size: 0
+      });
+      return;
     }
   }
 

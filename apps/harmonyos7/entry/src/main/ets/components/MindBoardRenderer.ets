@@ -513,8 +513,10 @@ export function drawBoardNode(
     ctx.lineTo(px, py + 4);
     ctx.stroke();
 
-    // 缩放角标
-    if (kind !== BOARD_NODE_KIND_FILE) {
+    // 缩放角标（文字/节选/链接/地图/联系人与图片卡片均支持自由拖拽缩放）
+    const isImgCard: boolean = kind === BOARD_NODE_KIND_FILE && node.fileRef !== undefined
+      && isBoardImageName(node.fileRef.name, node.fileRef.mime);
+    if (kind !== BOARD_NODE_KIND_FILE || isImgCard) {
       ctx.strokeStyle = nodeColor;
       ctx.lineWidth = 1.8;
       ctx.lineCap = 'round';

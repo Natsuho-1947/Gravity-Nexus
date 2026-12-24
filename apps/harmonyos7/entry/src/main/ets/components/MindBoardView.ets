@@ -33,9 +33,13 @@ import {
   BOARD_EDGE_STYLE_STEP,
   BOARD_EDGE_STYLE_STRAIGHT,
   BOARD_MAX_CANVAS_BYTES,
+  BOARD_MAX_IMAGE_H,
+  BOARD_MAX_IMAGE_W,
   BOARD_MAX_NODE_H,
   BOARD_MAX_NODE_W,
   BOARD_MAX_NODES,
+  BOARD_MIN_IMAGE_H,
+  BOARD_MIN_IMAGE_W,
   BOARD_MIN_NODE_H,
   BOARD_MIN_NODE_W,
   BOARD_NODE_KIND_CONTACT,
@@ -543,7 +547,13 @@ export struct MindBoardView {
       return null;
     }
     const n: MindBoardNode | null = findBoardNodeById(this.nodes, this.selectedIds[0]);
-    if (n === null || normalizeBoardNodeKind(n.kind) === BOARD_NODE_KIND_FILE) {
+    if (n === null) {
+      return null;
+    }
+    const nKind: string = normalizeBoardNodeKind(n.kind);
+    const isImgNode: boolean = nKind === BOARD_NODE_KIND_FILE && n.fileRef !== undefined
+      && isBoardImageName(n.fileRef.name, n.fileRef.mime);
+    if (nKind === BOARD_NODE_KIND_FILE && !isImgNode) {
       return null;
     }
     const hs: number = RESIZE_HANDLE_SIZE / Math.max(0.5, this.viewport.scale);
@@ -1396,10 +1406,16 @@ export struct MindBoardView {
       } else if (this.dragKind === 'resizeNode') {
         const target: MindBoardNode | null = findBoardNodeById(this.nodes, this.resizeTargetId);
         if (target !== null) {
+          const isImgTarget: boolean = normalizeBoardNodeKind(target.kind) === BOARD_NODE_KIND_FILE
+            && target.fileRef !== undefined && isBoardImageName(target.fileRef.name, target.fileRef.mime);
+          const minW: number = isImgTarget ? BOARD_MIN_IMAGE_W : BOARD_MIN_NODE_W;
+          const maxW: number = isImgTarget ? BOARD_MAX_IMAGE_W : BOARD_MAX_NODE_W;
+          const minH: number = isImgTarget ? BOARD_MIN_IMAGE_H : BOARD_MIN_NODE_H;
+          const maxH: number = isImgTarget ? BOARD_MAX_IMAGE_H : BOARD_MAX_NODE_H;
           const nextW: number = this.resizeOriginW + dxS / this.viewport.scale;
           const nextH: number = this.resizeOriginH + dyS / this.viewport.scale;
-          target.w = Math.max(BOARD_MIN_NODE_W, Math.min(BOARD_MAX_NODE_W, roundBoardNum(nextW)));
-          target.h = Math.max(BOARD_MIN_NODE_H, Math.min(BOARD_MAX_NODE_H, roundBoardNum(nextH)));
+          target.w = Math.max(minW, Math.min(maxW, roundBoardNum(nextW)));
+          target.h = Math.max(minH, Math.min(maxH, roundBoardNum(nextH)));
           this.scheduleInteractiveDraw();
         }
       } else if (this.dragKind === 'connect') {
