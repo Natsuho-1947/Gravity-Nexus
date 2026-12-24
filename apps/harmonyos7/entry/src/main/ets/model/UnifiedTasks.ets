@@ -347,7 +347,16 @@ export function migrationRecords(): MigrationRecord[] {
   if (text === undefined || text === '') {
     return [];
   }
-  const parsed: MigrationRecord[] = JSON.parse(text) as MigrationRecord[];
+  let parsed: MigrationRecord[] = [];
+  try {
+    const raw: Object = JSON.parse(text) as Object;
+    if (!(raw instanceof Array)) {
+      return [];
+    }
+    parsed = raw as MigrationRecord[];
+  } catch (_err) {
+    return [];
+  }
   // 旧记录（状态机 v1/v2 之前落盘）缺新字段：归一为安全默认值（falsy 语义不变）
   for (const r of parsed) {
     if (!r.sourceRev) {

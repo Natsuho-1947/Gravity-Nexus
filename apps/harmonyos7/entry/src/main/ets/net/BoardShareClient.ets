@@ -230,7 +230,12 @@ export class BoardShareClient {
     if (resp.status !== 201 && resp.status !== 200) {
       throw StorageClient.makeError(resp, '创建分享包失败');
     }
-    const raw: RawShareMeta = JSON.parse(resp.bodyText) as RawShareMeta;
+    let raw: RawShareMeta;
+    try {
+      raw = JSON.parse(resp.bodyText) as RawShareMeta;
+    } catch (_e) {
+      throw new Error('服务端返回了无效的分享响应');
+    }
     return normalizeShareMeta(raw);
   }
 
@@ -246,8 +251,12 @@ export class BoardShareClient {
     if (resp.status !== 200) {
       throw StorageClient.makeError(resp, '读取分享状态失败');
     }
-    const raw: RawShareMeta = JSON.parse(resp.bodyText) as RawShareMeta;
-    return normalizeShareMeta(raw);
+    try {
+      const raw: RawShareMeta = JSON.parse(resp.bodyText) as RawShareMeta;
+      return normalizeShareMeta(raw);
+    } catch (_e) {
+      throw new Error('服务端返回了无效的分享元数据');
+    }
   }
 
   static async open(shareId: string, password: string): Promise<BoardShareOpenResult> {
@@ -282,7 +291,20 @@ export class BoardShareClient {
         files: []
       };
     }
-    const raw: RawShareOpenResp = JSON.parse(resp.bodyText) as RawShareOpenResp;
+    let raw: RawShareOpenResp;
+    try {
+      raw = JSON.parse(resp.bodyText) as RawShareOpenResp;
+    } catch (_e) {
+      return {
+        ok: false,
+        status: 502,
+        errorCode: 'INVALID_RESPONSE',
+        errorMessage: '服务端返回了无效的分享数据',
+        meta: null,
+        pack: null,
+        files: []
+      };
+    }
     const meta: BoardShareMeta = normalizeShareMeta(raw.meta);
     let pack: MindBoardPack | null = null;
     if (raw.pack !== undefined && raw.pack !== null) {
@@ -351,7 +373,17 @@ export class BoardShareClient {
         errorMessage: extractErrorMessage(resp.bodyText, '恢复随包文件失败')
       };
     }
-    const raw: RawRestoreResp = JSON.parse(resp.bodyText) as RawRestoreResp;
+    let raw: RawRestoreResp;
+    try {
+      raw = JSON.parse(resp.bodyText) as RawRestoreResp;
+    } catch (_e) {
+      return {
+        ok: false,
+        restoredCount: 0,
+        mapping: map,
+        errorMessage: '服务端返回了无效的恢复结果'
+      };
+    }
     if (raw.mapping !== undefined && raw.mapping !== null) {
       const keys: string[] = Object.keys(raw.mapping);
       for (const k of keys) {

@@ -173,8 +173,12 @@ export class SyncStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: ActivityEvent[] = JSON.parse(text);
-    return parsed;
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      return raw instanceof Array ? (raw as ActivityEvent[]) : [];
+    } catch (_err) {
+      return [];
+    }
   }
 
   static record(event: ActivityEvent): void {
@@ -246,7 +250,12 @@ export class SyncStore {
     if (text === undefined || text === '') {
       return [];
     }
-    return JSON.parse(text) as ConflictItem[];
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      return raw instanceof Array ? (raw as ConflictItem[]) : [];
+    } catch (_err) {
+      return [];
+    }
   }
 
   // 同实体去重（PR #11 审查修复：按 (entityType, entityId) 复合键）：
@@ -325,8 +334,12 @@ export class SyncStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: string[] = JSON.parse(text);
-    return parsed;
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      return raw instanceof Array ? (raw as string[]) : [];
+    } catch (_err) {
+      return [];
+    }
   }
 
   static hasOverdueMark(mark: string): boolean {

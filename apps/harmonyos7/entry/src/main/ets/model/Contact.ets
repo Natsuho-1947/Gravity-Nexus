@@ -38,7 +38,16 @@ export class ContactStore {
     if (text === undefined || text === '') {
       return [];
     }
-    const parsed: Contact[] = JSON.parse(text);
+    let parsed: Contact[] = [];
+    try {
+      const raw: Object = JSON.parse(text) as Object;
+      if (!(raw instanceof Array)) {
+        return [];
+      }
+      parsed = raw as Contact[];
+    } catch (_err) {
+      return [];
+    }
     for (const c of parsed) {
       if (!c.title) {
         c.title = '';
