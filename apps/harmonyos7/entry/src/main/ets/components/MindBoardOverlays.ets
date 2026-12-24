@@ -17,7 +17,8 @@ import {
   ThemeStore
 } from '../model/ThemeStore';
 import { FileMeta } from '../net/StorageClient';
-import { formatFileSize } from '../model/FileWorkspace';
+import { BreadcrumbSegment, breadcrumbsOf, formatFileSize } from '../model/FileWorkspace';
+import { normalizeRelPath } from '../model/SyncFolderFs';
 import {
   BOARD_NODE_SHAPE_CARD,
   BOARD_NODE_SHAPE_DIAMOND,
@@ -194,6 +195,16 @@ export struct BoardTextEditorOverlay {
   }
 }
 
+class BoardPickerEntry {
+  key: string = '';
+  isFolder: boolean = false;
+  name: string = '';
+  relPath: string = '';
+  parentDir: string = '';
+  childCount: number = 0;
+  meta: FileMeta | null = null;
+}
+
 @Component
 export struct BoardFilePickerOverlay {
   @Prop files: FileMeta[] = [];
@@ -214,19 +225,128 @@ export struct BoardFilePickerOverlay {
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
 
   @State private query: string = '';
+  @State private currentDir: string = '';
+  @State private overlayH: number = 640;
 
-  private filteredFiles(): FileMeta[] {
-    const q: string = this.query.trim().toLowerCase();
-    if (q === '') {
-      return this.files;
+  private cardMaxH(): number {
+    return Math.max(260, this.overlayH - 28);
+  }
+
+  private scrollMaxH(): number {
+    return Math.max(110, this.cardMaxH() - 168);
+  }
+
+  private enterDir(relDir: string): void {
+    this.currentDir = normalizeRelPath(relDir);
+  }
+
+  private goUpDir(): void {
+    if (this.currentDir === '') {
+      return;
     }
-    const out: FileMeta[] = [];
+    const idx: number = this.currentDir.lastIndexOf('/');
+    this.currentDir = idx >= 0 ? this.currentDir.substring(0, idx) : '';
+  }
+
+  private baseNameOf(relPath: string): string {
+    const idx: number = relPath.lastIndexOf('/');
+    return idx >= 0 ? relPath.substring(idx + 1) : relPath;
+  }
+
+  private parentDirOf(relPath: string): string {
+    const idx: number = relPath.lastIndexOf('/');
+    return idx >= 0 ? relPath.substring(0, idx) : '';
+  }
+
+  private pickerEntries(): BoardPickerEntry[] {
+    const q: string = this.query.trim().toLowerCase();
+    if (q !== '') {
+      // 搜索时跨全部文件夹匹配，并在副标题显示所属目录
+      const found: BoardPickerEntry[] = [];
+      for (const f of this.files) {
+        const norm: string = normalizeRelPath(f.name);
+        if (norm === '' || norm.toLowerCase().indexOf(q) < 0) {
+          continue;
+        }
+        const entry: BoardPickerEntry = new BoardPickerEntry();
+        entry.key = 'f:' + f.id + ':' + String(f.rev);
+        entry.isFolder = false;
+        entry.name = this.baseNameOf(norm);
+        entry.relPath = norm;
+        entry.parentDir = this.parentDirOf(norm);
+        entry.meta = f;
+        found.push(entry);
+      }
+      found.sort((a: BoardPickerEntry, b: BoardPickerEntry) =>
+        a.name.toLowerCase() < b.name.toLowerCase() ? -1 : (a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
+      return found;
+    }
+
+    const normDir: string = normalizeRelPath(this.currentDir);
+    const prefix: string = normDir === '' ? '' : (normDir + '/');
+    const folderMap: Map<string, BoardPickerEntry> = new Map<string, BoardPickerEntry>();
+    const fileList: BoardPickerEntry[] = [];
+
     for (const f of this.files) {
-      if (f.name.toLowerCase().indexOf(q) >= 0) {
-        out.push(f);
+      const norm: string = normalizeRelPath(f.name);
+      if (norm === '') {
+        continue;
+      }
+      if (prefix !== '' && norm.indexOf(prefix) !== 0) {
+        continue;
+      }
+      const tail: string = prefix === '' ? norm : norm.substring(prefix.length);
+      if (tail === '') {
+        continue;
+      }
+      const slash: number = tail.indexOf('/');
+      if (slash >= 0) {
+        const folderName: string = tail.substring(0, slash);
+        const folderRel: string = prefix + folderName;
+        let existing: BoardPickerEntry | undefined = folderMap.get(folderRel);
+        if (existing === undefined) {
+          existing = new BoardPickerEntry();
+          existing.key = 'd:' + folderRel;
+          existing.isFolder = true;
+          existing.name = folderName;
+          existing.relPath = folderRel;
+          existing.childCount = 0;
+          folderMap.set(folderRel, existing);
+        }
+        existing.childCount += 1;
+      } else {
+        const entry: BoardPickerEntry = new BoardPickerEntry();
+        entry.key = 'f:' + f.id + ':' + String(f.rev);
+        entry.isFolder = false;
+        entry.name = tail;
+        entry.relPath = norm;
+        entry.parentDir = normDir;
+        entry.meta = f;
+        fileList.push(entry);
       }
     }
+
+    const folders: BoardPickerEntry[] = [];
+    folderMap.forEach((v: BoardPickerEntry) => {
+      folders.push(v);
+    });
+    folders.sort((a: BoardPickerEntry, b: BoardPickerEntry) =>
+      a.name.toLowerCase() < b.name.toLowerCase() ? -1 : (a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
+    fileList.sort((a: BoardPickerEntry, b: BoardPickerEntry) =>
+      a.name.toLowerCase() < b.name.toLowerCase() ? -1 : (a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0));
+
+    const out: BoardPickerEntry[] = [];
+    for (const d of folders) out.push(d);
+    for (const f of fileList) out.push(f);
     return out;
+  }
+
+  private fileSubtitle(entry: BoardPickerEntry): string {
+    const sizeText: string = entry.meta !== null ? formatFileSize(entry.meta.size) : '';
+    if (this.query.trim() !== '' && entry.parentDir !== '') {
+      return entry.parentDir + ' · ' + sizeText;
+    }
+    return sizeText;
   }
 
   build() {
@@ -266,7 +386,7 @@ export struct BoardFilePickerOverlay {
         }
         .width('100%')
 
-        TextInput({ text: this.query, placeholder: '搜索文件名…' })
+        TextInput({ text: this.query, placeholder: '搜索全部文件…' })
           .height(34)
           .fontSize(12)
           .fontColor(ThemeStore.textPrimary(this.textLight))
@@ -277,6 +397,60 @@ export struct BoardFilePickerOverlay {
           .onChange((val: string) => {
             this.query = val;
           })
+
+        // 面包屑导航条（搜索时显示搜索提示）
+        if (this.query.trim() === '') {
+          Row({ space: 4 }) {
+            if (this.currentDir !== '') {
+              Row() {
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(11)
+                  .fontColor([ThemeStore.textSecondary(this.textLight)])
+              }
+              .width(22)
+              .height(22)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(6)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.goUpDir();
+              })
+            }
+
+            Scroll() {
+              Row({ space: 2 }) {
+                ForEach(breadcrumbsOf(this.currentDir), (seg: BreadcrumbSegment, sIdx: number) => {
+                  if (sIdx > 0) {
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(9)
+                      .fontColor([ThemeStore.textTertiary(this.textLight)])
+                  }
+                  Text(seg.relPath === '' ? '全部文件' : seg.label)
+                    .fontSize(11)
+                    .fontWeight(seg.relPath === this.currentDir ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(seg.relPath === this.currentDir
+                      ? ThemeStore.accent(this.themeId)
+                      : ThemeStore.textSecondary(this.textLight))
+                    .padding({ left: 5, right: 5, top: 3, bottom: 3 })
+                    .borderRadius(6)
+                    .onClick(() => {
+                      this.enterDir(seg.relPath);
+                    })
+                }, (seg: BreadcrumbSegment) => seg.relPath + '_' + String(seg.relPath === this.currentDir))
+              }
+              .alignItems(VerticalAlign.Center)
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .layoutWeight(1)
+          }
+          .width('100%')
+        } else {
+          Text('跨目录搜索结果（共 ' + String(this.pickerEntries().length) + ' 项）')
+            .fontSize(10)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .width('100%')
+        }
 
         if (this.loading) {
           Text('正在加载文件库…')
@@ -292,8 +466,10 @@ export struct BoardFilePickerOverlay {
             .width('100%')
             .textAlign(TextAlign.Center)
             .padding({ top: 20, bottom: 20 })
-        } else if (this.filteredFiles().length === 0) {
-          Text(this.files.length === 0 ? '文件库暂时为空，可先在「文件」或笔记上传文件' : '没有匹配的文件')
+        } else if (this.pickerEntries().length === 0) {
+          Text(this.files.length === 0
+            ? '文件库暂时为空，可先在「文件」或笔记上传文件'
+            : (this.query.trim() !== '' ? '没有匹配的文件' : '此文件夹为空'))
             .fontSize(12)
             .fontColor(ThemeStore.textTertiary(this.textLight))
             .width('100%')
@@ -302,80 +478,133 @@ export struct BoardFilePickerOverlay {
         } else {
           Scroll() {
             Column({ space: 6 }) {
-              ForEach(this.filteredFiles(), (item: FileMeta) => {
-                Row({ space: 8 }) {
-                  Stack({ alignContent: Alignment.Center }) {
-                    FileThumbnailView({
-                      fileId: item.id,
-                      fileName: item.name,
-                      mimeType: item.mimeType,
-                      fileSize: item.size,
-                      thumbW: 34,
-                      thumbH: 34,
-                      cornerRadius: 7,
-                      fallbackIcon: NoteBoardFileService.isBoardPackFile(item.name)
-                        ? $r('sys.symbol.square_grid_2x2')
-                        : (NoteBoardFileService.isImageFile(item.name, item.mimeType)
-                          ? $r('sys.symbol.picture')
-                          : $r('sys.symbol.doc_plaintext')),
-                      fallbackColor: ThemeStore.accent(this.themeId),
-                      fallbackSize: 18
-                    })
-                  }
-                  .width(34)
-                  .height(34)
-                  Column({ space: 2 }) {
-                    Text(item.name)
-                      .fontSize(12)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(ThemeStore.textPrimary(this.textLight))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                    Text(formatFileSize(item.size))
-                      .fontSize(10)
-                      .fontColor(ThemeStore.textTertiary(this.textLight))
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+              ForEach(this.pickerEntries(), (entry: BoardPickerEntry) => {
+                if (entry.isFolder) {
+                  Row({ space: 8 }) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      SymbolGlyph($r('sys.symbol.folder_fill'))
+                        .fontSize(20)
+                        .fontColor([ThemeStore.accent(this.themeId)])
+                    }
+                    .width(34)
+                    .height(34)
+                    .borderRadius(8)
+                    .backgroundColor($r('app.color.gnx_surface'))
 
-                  if (NoteBoardFileService.isBoardPackFile(item.name)) {
-                    Text('导入画板')
-                      .fontSize(11)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(ThemeStore.onAccent(this.themeId))
-                      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                      .borderRadius(8)
-                      .backgroundColor(ThemeStore.accent(this.themeId))
-                      .onClick(() => {
-                        this.onImportPack(item);
-                      })
-                  } else {
-                    Text('贴入')
-                      .fontSize(11)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(ThemeStore.accent(this.themeId))
-                      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                      .borderRadius(8)
-                      .backgroundColor(ThemeStore.navBg(this.themeId))
-                      .onClick(() => {
-                        this.onPickFile(item);
-                      })
+                    Column({ space: 2 }) {
+                      Text(entry.name)
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(ThemeStore.textPrimary(this.textLight))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                      Text(String(entry.childCount) + ' 项')
+                        .fontSize(10)
+                        .fontColor(ThemeStore.textTertiary(this.textLight))
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(12)
+                      .fontColor([ThemeStore.textTertiary(this.textLight)])
+                      .margin({ right: 2 })
                   }
+                  .width('100%')
+                  .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                  .borderRadius(10)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    this.enterDir(entry.relPath);
+                  })
+                } else if (entry.meta !== null) {
+                  Row({ space: 8 }) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      FileThumbnailView({
+                        fileId: entry.meta.id,
+                        fileName: entry.meta.name,
+                        mimeType: entry.meta.mimeType,
+                        fileSize: entry.meta.size,
+                        thumbW: 34,
+                        thumbH: 34,
+                        cornerRadius: 7,
+                        fallbackIcon: NoteBoardFileService.isBoardPackFile(entry.meta.name)
+                          ? $r('sys.symbol.square_grid_2x2')
+                          : (NoteBoardFileService.isImageFile(entry.meta.name, entry.meta.mimeType)
+                            ? $r('sys.symbol.picture')
+                            : $r('sys.symbol.doc_plaintext')),
+                        fallbackColor: ThemeStore.accent(this.themeId),
+                        fallbackSize: 18
+                      })
+                    }
+                    .width(34)
+                    .height(34)
+                    Column({ space: 2 }) {
+                      Text(entry.name)
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(ThemeStore.textPrimary(this.textLight))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                      Text(this.fileSubtitle(entry))
+                        .fontSize(10)
+                        .fontColor(ThemeStore.textTertiary(this.textLight))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    if (NoteBoardFileService.isBoardPackFile(entry.meta.name)) {
+                      Text('导入画板')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(ThemeStore.onAccent(this.themeId))
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(8)
+                        .backgroundColor(ThemeStore.accent(this.themeId))
+                        .onClick(() => {
+                          if (entry.meta !== null) {
+                            this.onImportPack(entry.meta);
+                          }
+                        })
+                    } else {
+                      Text('贴入')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(ThemeStore.accent(this.themeId))
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(8)
+                        .backgroundColor(ThemeStore.navBg(this.themeId))
+                        .onClick(() => {
+                          if (entry.meta !== null) {
+                            this.onPickFile(entry.meta);
+                          }
+                        })
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                  .borderRadius(10)
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
                 }
-                .width('100%')
-                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                .borderRadius(10)
-                .backgroundColor(ThemeStore.navBg(this.themeId))
-              }, (item: FileMeta) => item.id + '_' + String(item.rev))
+              }, (entry: BoardPickerEntry) => entry.key + '_' + String(entry.childCount))
             }
             .width('100%')
+            .padding({ right: 2 })
           }
-          .constraintSize({ maxHeight: 280 })
+          .width('100%')
+          .constraintSize({ maxHeight: this.scrollMaxH() })
           .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
         }
       }
-      .width(400)
+      .width('92%')
+      .constraintSize({ maxWidth: 440, maxHeight: this.cardMaxH() })
+      .clip(true)
       .padding(16)
       .borderRadius(16)
       .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
@@ -385,6 +614,12 @@ export struct BoardFilePickerOverlay {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, now: Area) => {
+      const h: number = Number(now.height);
+      if (h > 0 && Math.abs(h - this.overlayH) > 2) {
+        this.overlayH = h;
+      }
+    })
   }
 }
 

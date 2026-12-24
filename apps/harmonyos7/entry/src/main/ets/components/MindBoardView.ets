@@ -252,6 +252,10 @@ export struct MindBoardView {
   private pinchActive: boolean = false;
   private pinchStartDist: number = 0;
   private pinchStartVp: MindBoardViewport = defaultBoardViewport();
+  private axisPinchActive: boolean = false;
+  private axisPinchStartVp: MindBoardViewport = defaultBoardViewport();
+  private imageThumbQueue: MindBoardFileRef[] = [];
+  private imageThumbInFlight: number = 0;
   private lastTapAt: number = 0;
   private lastTapTarget: string = '';
   private lastTapX: number = 0;
@@ -275,6 +279,7 @@ export struct MindBoardView {
       clearTimeout(this.settleTimerId);
       this.settleTimerId = -1;
     }
+    this.imageThumbQueue = [];
   }
 
   private getHostCtx(): common.Context | undefined {
@@ -440,14 +445,40 @@ export struct MindBoardView {
     ctx.clearRect(0, 0, this.canvasW, this.canvasH);
     drawBoardDotGrid(ctx, this.canvasW, this.canvasH, this.viewport, dark);
 
+    // 视口裁剪（Frustum Culling）：屏幕外节点与连线完全跳过绘制，显著提升多图画板帧率
+    const invScale: number = 1.0 / Math.max(0.1, this.viewport.scale);
+    const padW: number = 56 * invScale;
+    const viewMinX: number = -this.viewport.tx * invScale - padW;
+    const viewMinY: number = -this.viewport.ty * invScale - padW;
+    const viewMaxX: number = (this.canvasW - this.viewport.tx) * invScale + padW;
+    const viewMaxY: number = (this.canvasH - this.viewport.ty) * invScale + padW;
+    const nodeMap: Map<string, MindBoardNode> = new Map<string, MindBoardNode>();
+    for (const n of this.nodes) {
+      nodeMap.set(n.id, n);
+    }
+
     ctx.save();
     ctx.translate(this.viewport.tx, this.viewport.ty);
     ctx.scale(this.viewport.scale, this.viewport.scale);
     for (const e of this.edges) {
+      const fn: MindBoardNode | undefined = nodeMap.get(e.from);
+      const tn: MindBoardNode | undefined = nodeMap.get(e.to);
+      if (fn !== undefined && tn !== undefined) {
+        const eminX: number = Math.min(fn.x, tn.x);
+        const eminY: number = Math.min(fn.y, tn.y);
+        const emaxX: number = Math.max(fn.x + fn.w, tn.x + tn.w);
+        const emaxY: number = Math.max(fn.y + fn.h, tn.y + tn.h);
+        if (emaxX < viewMinX || eminX > viewMaxX || emaxY < viewMinY || eminY > viewMaxY) {
+          continue;
+        }
+      }
       drawBoardEdge(ctx, e, this.nodes, e.id === this.selectedEdgeId, accent, dark);
     }
     const singleSel: boolean = this.selectedIds.length === 1;
     for (const n of this.nodes) {
+      if (n.x + n.w < viewMinX || n.x > viewMaxX || n.y + n.h < viewMinY || n.y > viewMaxY) {
+        continue;
+      }
       const sel: boolean = this.selectedIds.indexOf(n.id) >= 0;
       const hi: boolean = this.dragKind === 'connect' && this.connectHoverId === n.id;
       drawBoardNode(ctx, n, sel, sel && singleSel, hi, accent, dark, this.toolMode === 'select', this.imageThumbs, fastMode);
@@ -629,13 +660,31 @@ export struct MindBoardView {
         continue;
       }
       this.imageThumbLoading.add(fid);
-      const ref: MindBoardFileRef = n.fileRef;
+      this.imageThumbQueue.push(n.fileRef);
+    }
+    this.pumpThumbQueue();
+  }
+
+  // 限制并发解码缩略图（最多 2 张），避免打开多图画板时解码风暴卡死主线程
+  private pumpThumbQueue(): void {
+    const ctx: common.Context | undefined = this.getHostCtx();
+    if (ctx === undefined) {
+      return;
+    }
+    while (this.imageThumbInFlight < 2 && this.imageThumbQueue.length > 0) {
+      const ref: MindBoardFileRef | undefined = this.imageThumbQueue.shift();
+      if (ref === undefined) {
+        break;
+      }
+      const fid: string = ref.fileId;
+      this.imageThumbInFlight += 1;
       NoteBoardFileService.downloadAndCacheFile(ctx, ref)
         .then(async (localPath: string) => {
-          const thumb: BoardImageThumb | null = await NoteBoardFileService.loadImageThumb(localPath, 380, 240);
+          const thumb: BoardImageThumb | null = await NoteBoardFileService.loadImageThumb(localPath, 320, 220);
           if (thumb !== null) {
             this.imageThumbs.set(fid, thumb);
-            this.redrawBase(false);
+            this.scheduleInteractiveDraw();
+            this.scheduleViewSettle();
           }
         })
         .catch(() => {
@@ -643,6 +692,8 @@ export struct MindBoardView {
         })
         .finally(() => {
           this.imageThumbLoading.delete(fid);
+          this.imageThumbInFlight = Math.max(0, this.imageThumbInFlight - 1);
+          this.pumpThumbQueue();
         });
     }
   }
@@ -2018,17 +2069,66 @@ export struct MindBoardView {
             if (ev === undefined) {
               return;
             }
-            const vertical: number = ev.getVerticalAxisValue();
-            if (vertical === 0 || isNaN(vertical)) {
-              return;
-            }
-            const factorRaw: number = Math.pow(0.994, vertical);
-            const factor: number = Math.max(0.76, Math.min(1.32, factorRaw));
             const anchorX: number = !isNaN(ev.x) ? ev.x : (this.canvasW / 2);
             const anchorY: number = !isNaN(ev.y) ? ev.y : (this.canvasH / 2);
-            this.viewport = zoomViewportAroundPoint(this.viewport, this.viewport.scale * factor, anchorX, anchorY);
-            this.scheduleInteractiveDraw();
-            this.scheduleViewSettle();
+            // 1. 触控板双指捏合缩放（API 21+ getPinchAxisScaleValue 返回相对 BEGIN 的累积比值）
+            const pinchScale: number = ev.getPinchAxisScaleValue();
+            if (pinchScale > 0 && !isNaN(pinchScale)) {
+              if (ev.action === AxisAction.BEGIN || !this.axisPinchActive) {
+                this.axisPinchActive = true;
+                this.axisPinchStartVp = {
+                  tx: this.viewport.tx,
+                  ty: this.viewport.ty,
+                  scale: this.viewport.scale
+                };
+              }
+              if (ev.action === AxisAction.END || ev.action === AxisAction.CANCEL) {
+                this.axisPinchActive = false;
+                this.scheduleViewSettle();
+                return;
+              }
+              this.viewport = zoomViewportAroundPoint(
+                this.axisPinchStartVp,
+                this.axisPinchStartVp.scale * pinchScale,
+                anchorX,
+                anchorY
+              );
+              this.scheduleInteractiveDraw();
+              this.scheduleViewSettle();
+              return;
+            }
+            if (this.axisPinchActive && (ev.action === AxisAction.END || ev.action === AxisAction.CANCEL)) {
+              this.axisPinchActive = false;
+              this.scheduleViewSettle();
+              return;
+            }
+
+            const horiz: number = ev.getHorizontalAxisValue();
+            const vert: number = ev.getVerticalAxisValue();
+            const hSafe: number = isNaN(horiz) ? 0 : horiz;
+            const vSafe: number = isNaN(vert) ? 0 : vert;
+            if (hSafe === 0 && vSafe === 0) {
+              return;
+            }
+            // 2. 触控板双指滑动（或含水平分量）：平滑平移画板
+            if (ev.sourceTool === SourceTool.TOUCHPAD || Math.abs(hSafe) > 0.001) {
+              this.viewport = {
+                tx: this.viewport.tx - hSafe,
+                ty: this.viewport.ty - vSafe,
+                scale: this.viewport.scale
+              };
+              this.scheduleInteractiveDraw();
+              this.scheduleViewSettle();
+              return;
+            }
+            // 3. 物理鼠标滚轮：围绕光标缩放
+            if (vSafe !== 0) {
+              const factorRaw: number = Math.pow(0.994, vSafe);
+              const factor: number = Math.max(0.76, Math.min(1.32, factorRaw));
+              this.viewport = zoomViewportAroundPoint(this.viewport, this.viewport.scale * factor, anchorX, anchorY);
+              this.scheduleInteractiveDraw();
+              this.scheduleViewSettle();
+            }
           })
           .onMouse((ev: MouseEvent) => {
             if (ev.button === MouseButton.Right) {

@@ -63,6 +63,9 @@ export function drawBoardDotGrid(
   vp: MindBoardViewport,
   darkSurface: boolean
 ): void {
+  if (vp.scale < 0.42) {
+    return;
+  }
   let stepWorld: number = 24;
   while (stepWorld * vp.scale < 14) {
     stepWorld *= 2;
@@ -211,18 +214,31 @@ export function drawBoardEdge(
   }
 }
 
+const TEXT_WRAP_CACHE_LIMIT: number = 400;
+const TEXT_WRAP_CACHE: Map<string, string[]> = new Map<string, string[]>();
+
 function wrapTextLines(
   ctx: CanvasRenderingContext2D,
   rawText: string,
   maxW: number,
   maxLines: number
 ): string[] {
+  const safeMaxW: number = Math.round(maxW);
+  const cacheKey: string = ctx.font + '|' + String(safeMaxW) + '|' + String(maxLines) + '|' + rawText;
+  const cached: string[] | undefined = TEXT_WRAP_CACHE.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
   const out: string[] = [];
   const paragraphs: string[] = rawText.split('\n');
+  let truncated: boolean = false;
   for (const para of paragraphs) {
     if (para === '') {
       out.push('');
-      if (out.length >= maxLines) return out;
+      if (out.length >= maxLines) {
+        truncated = true;
+        break;
+      }
       continue;
     }
     let line: string = '';
@@ -234,18 +250,26 @@ function wrapTextLines(
         if (out.length >= maxLines) {
           const lastIdx: number = out.length - 1;
           out[lastIdx] = out[lastIdx].slice(0, Math.max(1, out[lastIdx].length - 1)) + '…';
-          return out;
+          truncated = true;
+          break;
         }
         line = ch;
       } else {
         line = next;
       }
     }
+    if (truncated) {
+      break;
+    }
     out.push(line);
     if (out.length >= maxLines) {
-      return out;
+      break;
     }
   }
+  if (TEXT_WRAP_CACHE.size >= TEXT_WRAP_CACHE_LIMIT) {
+    TEXT_WRAP_CACHE.clear();
+  }
+  TEXT_WRAP_CACHE.set(cacheKey, out);
   return out;
 }
 
@@ -341,10 +365,17 @@ export function drawBoardNode(
       const imgW: number = Math.max(40, w - imgPad * 2);
       const imgH: number = Math.max(40, h - 38);
       ctx.save();
-      pathRoundedRect(ctx, imgX, imgY, imgW, imgH, 8);
       ctx.fillStyle = '#FFFFFF';
-      ctx.fill();
-      ctx.clip();
+      if (fastMode) {
+        // 交互拖拽/缩放期间跳过圆角 clip 蒙版与高阶插值，避免多图重绘掉帧；松手后 settle 恢复锐利圆角
+        ctx.fillRect(imgX, imgY, imgW, imgH);
+        ctx.imageSmoothingEnabled = false;
+      } else {
+        pathRoundedRect(ctx, imgX, imgY, imgW, imgH, 8);
+        ctx.fill();
+        ctx.clip();
+        ctx.imageSmoothingEnabled = true;
+      }
       if (thumb !== undefined && thumb.w > 0 && thumb.h > 0) {
         try {
           const fitScale: number = Math.min(imgW / thumb.w, imgH / thumb.h);

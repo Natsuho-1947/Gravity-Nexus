@@ -100,6 +100,11 @@ export struct BoardShareViewerOverlay {
   private pinchActive: boolean = false;
   private pinchStartDist: number = 0;
   private pinchStartVp: MindBoardViewport = { tx: 0, ty: 0, scale: 1.0 };
+  private axisPinchActive: boolean = false;
+  private axisPinchStartVp: MindBoardViewport = { tx: 0, ty: 0, scale: 1.0 };
+  private thumbQueue: MindBoardFileRef[] = [];
+  private thumbInFlight: number = 0;
+  private settleTimerId: number = -1;
   private lastDrawMs: number = 0;
 
   aboutToAppear(): void {
@@ -110,6 +115,10 @@ export struct BoardShareViewerOverlay {
   }
 
   aboutToDisappear(): void {
+    if (this.settleTimerId >= 0) {
+      clearTimeout(this.settleTimerId);
+      this.settleTimerId = -1;
+    }
     this.releaseThumbs();
   }
 
@@ -123,6 +132,7 @@ export struct BoardShareViewerOverlay {
     });
     this.imageThumbs.clear();
     this.loadingThumbIds.clear();
+    this.thumbQueue = [];
   }
 
   private hostCtx(): common.Context | undefined {
@@ -173,6 +183,17 @@ export struct BoardShareViewerOverlay {
       });
   }
 
+  private scheduleSettle(): void {
+    if (this.settleTimerId >= 0) {
+      clearTimeout(this.settleTimerId);
+    }
+    this.settleTimerId = setTimeout(() => {
+      this.settleTimerId = -1;
+      this.zoomPct = Math.round(this.vp.scale * 100);
+      this.redraw(false);
+    }, 120);
+  }
+
   private loadImageThumbnails(): void {
     const ctx: common.Context | undefined = this.hostCtx();
     if (ctx === undefined) {
@@ -190,12 +211,29 @@ export struct BoardShareViewerOverlay {
         continue;
       }
       this.loadingThumbIds.add(ref.fileId);
+      this.thumbQueue.push(ref);
+    }
+    this.pumpThumbQueue();
+  }
+
+  private pumpThumbQueue(): void {
+    const ctx: common.Context | undefined = this.hostCtx();
+    if (ctx === undefined) {
+      return;
+    }
+    while (this.thumbInFlight < 2 && this.thumbQueue.length > 0) {
+      const ref: MindBoardFileRef | undefined = this.thumbQueue.shift();
+      if (ref === undefined) {
+        break;
+      }
+      this.thumbInFlight += 1;
       NoteBoardFileService.downloadAndCacheShareFile(ctx, this.shareMsg.shareId, ref, this.activePassword)
-        .then((localPath: string) => NoteBoardFileService.loadImageThumb(localPath, 384, 280))
+        .then((localPath: string) => NoteBoardFileService.loadImageThumb(localPath, 320, 220))
         .then((thumb: BoardImageThumb | null) => {
           if (thumb !== null) {
             this.imageThumbs.set(ref.fileId, thumb);
-            this.redraw(false);
+            this.redraw(true);
+            this.scheduleSettle();
           }
         })
         .catch(() => {
@@ -203,6 +241,8 @@ export struct BoardShareViewerOverlay {
         })
         .finally(() => {
           this.loadingThumbIds.delete(ref.fileId);
+          this.thumbInFlight = Math.max(0, this.thumbInFlight - 1);
+          this.pumpThumbQueue();
         });
     }
   }
@@ -216,13 +256,39 @@ export struct BoardShareViewerOverlay {
     const ctx: CanvasRenderingContext2D = this.ctx2d;
     ctx.clearRect(0, 0, this.viewW, this.viewH);
     drawBoardDotGrid(ctx, this.viewW, this.viewH, this.vp, darkSurface);
+
+    const invScale: number = 1.0 / Math.max(0.1, this.vp.scale);
+    const padW: number = 56 * invScale;
+    const viewMinX: number = -this.vp.tx * invScale - padW;
+    const viewMinY: number = -this.vp.ty * invScale - padW;
+    const viewMaxX: number = (this.viewW - this.vp.tx) * invScale + padW;
+    const viewMaxY: number = (this.viewH - this.vp.ty) * invScale + padW;
+    const nodeMap: Map<string, MindBoardNode> = new Map<string, MindBoardNode>();
+    for (const n of this.nodes) {
+      nodeMap.set(n.id, n);
+    }
+
     ctx.save();
     ctx.translate(this.vp.tx, this.vp.ty);
     ctx.scale(this.vp.scale, this.vp.scale);
     for (const e of this.edges) {
+      const fn: MindBoardNode | undefined = nodeMap.get(e.from);
+      const tn: MindBoardNode | undefined = nodeMap.get(e.to);
+      if (fn !== undefined && tn !== undefined) {
+        const eminX: number = Math.min(fn.x, tn.x);
+        const eminY: number = Math.min(fn.y, tn.y);
+        const emaxX: number = Math.max(fn.x + fn.w, tn.x + tn.w);
+        const emaxY: number = Math.max(fn.y + fn.h, tn.y + tn.h);
+        if (emaxX < viewMinX || eminX > viewMaxX || emaxY < viewMinY || eminY > viewMaxY) {
+          continue;
+        }
+      }
       drawBoardEdge(ctx, e, this.nodes, false, accentHex, darkSurface);
     }
     for (const n of this.nodes) {
+      if (n.x + n.w < viewMinX || n.x > viewMaxX || n.y + n.h < viewMinY || n.y > viewMaxY) {
+        continue;
+      }
       drawBoardNode(ctx, n, false, false, false, accentHex, darkSurface, false, this.imageThumbs, fastMode);
     }
     ctx.restore();
@@ -705,21 +771,79 @@ export struct BoardShareViewerOverlay {
                 if (ev === undefined) {
                   return;
                 }
-                const vertical: number = ev.getVerticalAxisValue();
-                if (vertical === 0 || isNaN(vertical)) {
-                  return;
-                }
-                const factorRaw: number = Math.pow(0.994, vertical);
-                const factor: number = Math.max(0.76, Math.min(1.32, factorRaw));
                 const anchorX: number = !isNaN(ev.x) ? ev.x : (this.viewW / 2);
                 const anchorY: number = !isNaN(ev.y) ? ev.y : (this.viewH / 2);
-                this.vp = zoomViewportAroundPoint(this.vp, this.vp.scale * factor, anchorX, anchorY);
-                this.zoomPct = Math.round(this.vp.scale * 100);
-                this.redraw(false);
+                const pinchScale: number = ev.getPinchAxisScaleValue();
+                if (pinchScale > 0 && !isNaN(pinchScale)) {
+                  if (ev.action === AxisAction.BEGIN || !this.axisPinchActive) {
+                    this.axisPinchActive = true;
+                    this.axisPinchStartVp = {
+                      tx: this.vp.tx,
+                      ty: this.vp.ty,
+                      scale: this.vp.scale
+                    };
+                  }
+                  if (ev.action === AxisAction.END || ev.action === AxisAction.CANCEL) {
+                    this.axisPinchActive = false;
+                    this.scheduleSettle();
+                    return;
+                  }
+                  this.vp = zoomViewportAroundPoint(
+                    this.axisPinchStartVp,
+                    this.axisPinchStartVp.scale * pinchScale,
+                    anchorX,
+                    anchorY
+                  );
+                  const nowP: number = Date.now();
+                  if (nowP - this.lastDrawMs >= 16) {
+                    this.lastDrawMs = nowP;
+                    this.redraw(true);
+                  }
+                  this.scheduleSettle();
+                  return;
+                }
+                if (this.axisPinchActive && (ev.action === AxisAction.END || ev.action === AxisAction.CANCEL)) {
+                  this.axisPinchActive = false;
+                  this.scheduleSettle();
+                  return;
+                }
+
+                const horiz: number = ev.getHorizontalAxisValue();
+                const vert: number = ev.getVerticalAxisValue();
+                const hSafe: number = isNaN(horiz) ? 0 : horiz;
+                const vSafe: number = isNaN(vert) ? 0 : vert;
+                if (hSafe === 0 && vSafe === 0) {
+                  return;
+                }
+                if (ev.sourceTool === SourceTool.TOUCHPAD || Math.abs(hSafe) > 0.001) {
+                  this.vp = {
+                    tx: this.vp.tx - hSafe,
+                    ty: this.vp.ty - vSafe,
+                    scale: this.vp.scale
+                  };
+                  const nowPan: number = Date.now();
+                  if (nowPan - this.lastDrawMs >= 16) {
+                    this.lastDrawMs = nowPan;
+                    this.redraw(true);
+                  }
+                  this.scheduleSettle();
+                  return;
+                }
+                if (vSafe !== 0) {
+                  const factorRaw: number = Math.pow(0.994, vSafe);
+                  const factor: number = Math.max(0.76, Math.min(1.32, factorRaw));
+                  this.vp = zoomViewportAroundPoint(this.vp, this.vp.scale * factor, anchorX, anchorY);
+                  const nowZ: number = Date.now();
+                  if (nowZ - this.lastDrawMs >= 16) {
+                    this.lastDrawMs = nowZ;
+                    this.redraw(true);
+                  }
+                  this.scheduleSettle();
+                }
               })
 
             Row({ space: 10 }) {
-              Text(String(this.zoomPct) + '% · 拖拽平移 · 双指/滚轮缩放 · 点击文件/图片/音频/链接预览')
+              Text(String(this.zoomPct) + '% · 触控板双指平移/捏合 · 滚轮缩放 · 点击文件/图片/音频/链接预览')
                 .fontSize(10)
                 .fontColor(ThemeStore.textSecondary(this.textLight))
               if (this.statusMsg !== '') {
