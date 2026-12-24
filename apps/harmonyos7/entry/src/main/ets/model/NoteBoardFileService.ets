@@ -12,6 +12,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { DownloadResult, FileMeta, StorageClient } from '../net/StorageClient';
+import { BoardShareClient } from '../net/BoardShareClient';
 import { FileOpener, FileOpenResult } from './FileOpener';
 import {
   BOARD_PACK_EXT,
@@ -273,5 +274,73 @@ export class NoteBoardFileService {
     const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
     const text: string = decoder.decodeToString(downloaded.bytes);
     return parseBoardPack(text);
+  }
+
+  static async downloadAndCacheShareFile(
+    context: common.Context | undefined,
+    shareId: string,
+    fileRef: MindBoardFileRef,
+    password: string
+  ): Promise<string> {
+    if (context === undefined) {
+      throw new Error('无法获取应用上下文');
+    }
+    if (shareId.trim() === '' || fileRef.fileId.trim() === '') {
+      throw new Error('分享文件引用无效');
+    }
+    const dir: string = ensureCacheDir(context);
+    const ext: string = fileExtOf(fileRef.name);
+    const destPath: string = dir + '/share_' + sanitizeId(shareId) + '_' + sanitizeId(fileRef.fileId) + ext;
+    if (NoteBoardFileService.fileExists(destPath)) {
+      try {
+        const st: fileIo.Stat = fileIo.statSync(destPath);
+        if (st.size > 0 && (fileRef.size <= 0 || st.size === fileRef.size)) {
+          return destPath;
+        }
+      } catch (_e) {
+        // re-download if stat fails
+      }
+    }
+    const bytes: Uint8Array = await BoardShareClient.downloadBundledFile(shareId, fileRef.fileId, password);
+    let f: fileIo.File | null = null;
+    try {
+      f = fileIo.openSync(destPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      const ab: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      fileIo.writeSync(f.fd, ab);
+    } finally {
+      if (f !== null) {
+        try {
+          fileIo.closeSync(f);
+        } catch (_e) {
+          // ignore
+        }
+      }
+    }
+    return destPath;
+  }
+
+  static purgeShareCache(context: common.Context | undefined, shareId: string): void {
+    if (context === undefined || shareId.trim() === '') {
+      return;
+    }
+    const prefix: string = 'share_' + sanitizeId(shareId) + '_';
+    const dir: string = context.filesDir + '/' + CACHE_DIR_NAME;
+    try {
+      if (!fileIo.accessSync(dir)) {
+        return;
+      }
+      const names: string[] = fileIo.listFileSync(dir);
+      for (const name of names) {
+        if (name.startsWith(prefix)) {
+          try {
+            fileIo.unlinkSync(dir + '/' + name);
+          } catch (_e) {
+            // ignore
+          }
+        }
+      }
+    } catch (_e) {
+      // ignore cache cleanup error
+    }
   }
 }

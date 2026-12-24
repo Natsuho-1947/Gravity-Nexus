@@ -24,9 +24,11 @@ import {
   BOARD_NODE_SHAPE_NOTE,
   BOARD_NODE_SHAPE_PILL,
   boardShapeLabel,
+  isBoardImageName,
   MindBoardFileRef,
   MindBoardPack
 } from '../model/NoteBoardModel';
+import { Contact, ContactStore } from '../model/Contact';
 import { NoteBoardFileService } from '../model/NoteBoardFileService';
 import { FileThumbnailView } from './FileThumbnailView';
 import { MacFloat } from './MacFloat';
@@ -578,16 +580,23 @@ export struct BoardFilePreviewOverlay {
 
 @Component
 export struct BoardPackOverlay {
+  @Prop initialTitle: string = '思维画板分享';
   @Prop hasSelection: boolean = false;
   @Prop selectedCount: number = 0;
   @Prop totalNodeCount: number = 0;
   @Prop packEdgeCount: number = 0;
   @Prop packFileRefCount: number = 0;
+  @Prop packFileRefs: MindBoardFileRef[] = [];
   @Prop busy: boolean = false;
   @Prop statusMsg: string = '';
   onScopeChange: (useSelection: boolean) => void = (_u: boolean) => {
   };
-  onCopyPack: (title: string) => void = (_t: string) => {
+  onSendToContacts: (
+    title: string,
+    contactIds: string[],
+    password: string,
+    ttlHours: number
+  ) => void = (_t: string, _c: string[], _p: string, _h: number) => {
   };
   onUploadPack: (title: string) => void = (_t: string) => {
   };
@@ -601,13 +610,81 @@ export struct BoardPackOverlay {
   @StorageLink(KEY_WALLPAPER_URI) private wallpaperUri: string = DEFAULT_WALLPAPER_URI;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
 
-  @State private tab: string = 'export'; // 'export' | 'import'
-  @State private packTitle: string = '思维画板片段';
+  @State private tab: string = 'send'; // 'send' | 'library'
+  @State private packTitle: string = '思维画板分享';
   @State private useSelection: boolean = true;
+  @State private contacts: Contact[] = [];
+  @State private selectedContactIds: string[] = [];
+  @State private enablePassword: boolean = false;
+  @State private passwordDraft: string = '';
+  @State private ttlHours: number = 24;
   @State private importDraft: string = '';
+
+  private readonly ttlOptions: number[] = [0, 1, 6, 24, 72, 168];
 
   aboutToAppear(): void {
     this.useSelection = this.hasSelection;
+    this.packTitle = this.initialTitle.trim() !== '' ? this.initialTitle.trim() : '思维画板分享';
+    ContactStore.ensureSeeded();
+    this.contacts = ContactStore.load();
+  }
+
+  private ttlLabel(h: number): string {
+    if (h <= 0) return '不限';
+    if (h === 168) return '7d';
+    return String(h) + 'h';
+  }
+
+  private isContactSelected(id: string): boolean {
+    return this.selectedContactIds.indexOf(id) >= 0;
+  }
+
+  private toggleContact(id: string): void {
+    const idx: number = this.selectedContactIds.indexOf(id);
+    if (idx >= 0) {
+      const next: string[] = [];
+      for (const item of this.selectedContactIds) {
+        if (item !== id) next.push(item);
+      }
+      this.selectedContactIds = next;
+    } else {
+      this.selectedContactIds = this.selectedContactIds.concat([id]);
+    }
+  }
+
+  private canSend(): boolean {
+    if (this.busy || this.selectedContactIds.length === 0) {
+      return false;
+    }
+    if (this.enablePassword && this.passwordDraft.trim() === '') {
+      return false;
+    }
+    return true;
+  }
+
+  private fileChipLabel(ref: MindBoardFileRef): string {
+    if (isBoardImageName(ref.name, ref.mime)) return '图片 · ' + ref.name;
+    const lowerMime: string = ref.mime.toLowerCase();
+    if (lowerMime.startsWith('audio/')) return '音频 · ' + ref.name;
+    return '文件 · ' + ref.name;
+  }
+
+  @Builder
+  ttlChip(hours: number) {
+    Text(this.ttlLabel(hours))
+      .fontSize(11)
+      .fontWeight(this.ttlHours === hours ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.ttlHours === hours
+        ? ThemeStore.onAccent(this.themeId)
+        : ThemeStore.textSecondary(this.textLight))
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .borderRadius(8)
+      .backgroundColor(this.ttlHours === hours
+        ? ThemeStore.accent(this.themeId)
+        : ThemeStore.navBg(this.themeId))
+      .onClick(() => {
+        this.ttlHours = hours;
+      })
   }
 
   build() {
@@ -622,7 +699,10 @@ export struct BoardPackOverlay {
 
       Column({ space: 12 }) {
         Row({ space: 8 }) {
-          Text('打包发送 / 导入')
+          SymbolGlyph($r('sys.symbol.paperplane'))
+            .fontSize(15)
+            .fontColor([ThemeStore.accent(this.themeId)])
+          Text('打包发送给联系人')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeStore.textPrimary(this.textLight))
@@ -638,41 +718,41 @@ export struct BoardPackOverlay {
         .width('100%')
 
         Row({ space: 6 }) {
-          Text('打包发送')
+          Text('发给联系人')
             .fontSize(12)
-            .fontWeight(this.tab === 'export' ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.tab === 'export'
+            .fontWeight(this.tab === 'send' ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.tab === 'send'
               ? ThemeStore.onAccent(this.themeId)
               : ThemeStore.textSecondary(this.textLight))
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(9)
-            .backgroundColor(this.tab === 'export'
+            .backgroundColor(this.tab === 'send'
               ? ThemeStore.accent(this.themeId)
               : ThemeStore.navBg(this.themeId))
             .onClick(() => {
-              this.tab = 'export';
+              this.tab = 'send';
             })
 
-          Text('导入画板包')
+          Text('文件库备份 / 导入')
             .fontSize(12)
-            .fontWeight(this.tab === 'import' ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.tab === 'import'
+            .fontWeight(this.tab === 'library' ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.tab === 'library'
               ? ThemeStore.onAccent(this.themeId)
               : ThemeStore.textSecondary(this.textLight))
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(9)
-            .backgroundColor(this.tab === 'import'
+            .backgroundColor(this.tab === 'library'
               ? ThemeStore.accent(this.themeId)
               : ThemeStore.navBg(this.themeId))
             .onClick(() => {
-              this.tab = 'import';
+              this.tab = 'library';
             })
         }
         .width('100%')
 
-        if (this.tab === 'export') {
-          Column({ space: 8 }) {
-            TextInput({ text: this.packTitle, placeholder: '分享包标题' })
+        if (this.tab === 'send') {
+          Column({ space: 10 }) {
+            TextInput({ text: this.packTitle, placeholder: '分享名称（将显示在联系人消息卡片上）' })
               .height(36)
               .fontSize(12)
               .fontColor(ThemeStore.textPrimary(this.textLight))
@@ -724,34 +804,209 @@ export struct BoardPackOverlay {
               .width('100%')
             }
 
-            Text('将打包 ' + String(this.useSelection && this.hasSelection ? this.selectedCount : this.totalNodeCount)
-              + ' 个节点 · ' + String(this.packEdgeCount) + ' 条连线 · ' + String(this.packFileRefCount) + ' 个关联文件引用')
-              .fontSize(11)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
+            Column({ space: 4 }) {
+              Text('随包打包 ' + String(this.useSelection && this.hasSelection ? this.selectedCount : this.totalNodeCount)
+                + ' 个节点 · ' + String(this.packEdgeCount) + ' 条连线 · '
+                + String(this.packFileRefCount) + ' 个随包文件/图片/音频快照')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+                .width('100%')
+
+              if (this.packFileRefs.length > 0) {
+                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                  ForEach(this.packFileRefs.slice(0, 6), (ref: MindBoardFileRef) => {
+                    Text(this.fileChipLabel(ref))
+                      .fontSize(10)
+                      .fontColor(ThemeStore.textSecondary(this.textLight))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .constraintSize({ maxWidth: 165 })
+                      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                      .margin({ right: 6, bottom: 4 })
+                      .borderRadius(6)
+                      .backgroundColor(ThemeStore.navBg(this.themeId))
+                  }, (ref: MindBoardFileRef) => ref.fileId + '-' + ref.name)
+                  if (this.packFileRefs.length > 6) {
+                    Text('+' + String(this.packFileRefs.length - 6))
+                      .fontSize(10)
+                      .fontColor(ThemeStore.textTertiary(this.textLight))
+                      .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                      .margin({ bottom: 4 })
+                  }
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+
+            // 联系人多选
+            Column({ space: 6 }) {
+              Text('选择联系人')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .width('100%')
+
+              if (this.contacts.length === 0) {
+                Text('暂无联系人，请先在「联系人」页添加')
+                  .fontSize(11)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                  .width('100%')
+              } else {
+                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+                  ForEach(this.contacts, (c: Contact) => {
+                    Row({ space: 6 }) {
+                      Stack() {
+                        Circle({ width: 20, height: 20 })
+                          .fill(this.isContactSelected(c.id)
+                            ? ThemeStore.accent(this.themeId)
+                            : $r('app.color.gnx_surface'))
+                        Text(c.name.substring(0, 1))
+                          .fontSize(10)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.isContactSelected(c.id)
+                            ? ThemeStore.onAccent(this.themeId)
+                            : ThemeStore.textSecondary(this.textLight))
+                      }
+                      .width(20)
+                      .height(20)
+                      Text(c.name)
+                        .fontSize(12)
+                        .fontColor(this.isContactSelected(c.id)
+                          ? ThemeStore.accent(this.themeId)
+                          : ThemeStore.textPrimary(this.textLight))
+                    }
+                    .padding({ left: 6, right: 10, top: 4, bottom: 4 })
+                    .margin({ right: 6, bottom: 6 })
+                    .borderRadius(14)
+                    .backgroundColor(ThemeStore.navBg(this.themeId))
+                    .border({
+                      width: this.isContactSelected(c.id) ? 1.2 : 0.6,
+                      color: this.isContactSelected(c.id)
+                        ? ThemeStore.accent(this.themeId)
+                        : $r('app.color.gnx_glass_border')
+                    })
+                    .onClick(() => {
+                      this.toggleContact(c.id);
+                    })
+                  }, (c: Contact) => c.id + '-' + String(this.isContactSelected(c.id)))
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+
+            // 访问密码（可选）
+            Column({ space: 6 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.lock_fill'))
+                  .fontSize(13)
+                  .fontColor([this.enablePassword ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight)])
+                Text('访问密码保护')
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.enablePassword })
+                  .selectedColor(ThemeStore.accent(this.themeId))
+                  .onChange((on: boolean) => {
+                    this.enablePassword = on;
+                    if (!on) {
+                      this.passwordDraft = '';
+                    }
+                  })
+              }
               .width('100%')
 
+              if (this.enablePassword) {
+                TextInput({ text: this.passwordDraft, placeholder: '设置打开密码' })
+                  .type(InputType.Password)
+                  .height(34)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textPrimary(this.textLight))
+                  .placeholderColor(ThemeStore.textTertiary(this.textLight))
+                  .backgroundColor(ThemeStore.navBg(this.themeId))
+                  .borderRadius(9)
+                  .padding({ left: 10, right: 10 })
+                  .maxLength(64)
+                  .onChange((v: string) => {
+                    this.passwordDraft = v;
+                  })
+              }
+            }
+            .width('100%')
+
+            // 有效期（到期自动销毁）
+            Column({ space: 6 }) {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.clock'))
+                  .fontSize(12)
+                  .fontColor([ThemeStore.textSecondary(this.textLight)])
+                Text('有效期（到期自动销毁）')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+              }
+              .width('100%')
+
+              Row({ space: 6 }) {
+                ForEach(this.ttlOptions, (h: number) => {
+                  this.ttlChip(h)
+                }, (h: number) => String(h) + '-' + String(this.ttlHours === h))
+              }
+              .width('100%')
+            }
+            .width('100%')
+
             Row({ space: 8 }) {
-              Text('复制分享包')
+              Blank()
+              Text('取消')
                 .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeStore.accent(this.themeId))
+                .fontColor(ThemeStore.textSecondary(this.textLight))
                 .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-                .borderRadius(9)
-                .backgroundColor(ThemeStore.navBg(this.themeId))
-                .layoutWeight(1)
-                .textAlign(TextAlign.Center)
                 .onClick(() => {
-                  if (!this.busy) {
-                    this.onCopyPack(this.packTitle);
-                  }
+                  this.onClose();
                 })
 
               MacFloat({ radius: 9, showShadow: false }) {
-                Text(this.busy ? '上传中…' : '存入文件库')
+                Text(this.busy ? '打包发送中…' : '发送给联系人')
                   .fontSize(12)
                   .fontWeight(FontWeight.Medium)
+                  .fontColor(this.canSend()
+                    ? ThemeStore.onAccent(this.themeId)
+                    : ThemeStore.textTertiary(this.textLight))
+                  .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+                  .borderRadius(9)
+                  .backgroundColor(this.canSend()
+                    ? ThemeStore.accent(this.themeId)
+                    : ThemeStore.navBg(this.themeId))
+                  .onClick(() => {
+                    if (this.canSend()) {
+                      this.onSendToContacts(
+                        this.packTitle,
+                        this.selectedContactIds.slice(),
+                        this.enablePassword ? this.passwordDraft : '',
+                        this.ttlHours
+                      );
+                    }
+                  })
+              }
+            }
+            .width('100%')
+          }
+          .width('100%')
+        } else {
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Text('可将当前画板备份为 .gnxboard.json 存入文件库，或粘贴外部包导入还原。')
+                .fontSize(11)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+                .layoutWeight(1)
+              MacFloat({ radius: 9, showShadow: false }) {
+                Text(this.busy ? '上传中…' : '存入文件库')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
                   .fontColor(ThemeStore.onAccent(this.themeId))
-                  .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                   .borderRadius(9)
                   .backgroundColor(ThemeStore.accent(this.themeId))
                   .onClick(() => {
@@ -762,16 +1017,13 @@ export struct BoardPackOverlay {
               }
             }
             .width('100%')
-          }
-          .width('100%')
-        } else {
-          Column({ space: 8 }) {
+
             TextArea({
               text: this.importDraft,
-              placeholder: '粘贴联系人发来的 .gnxboard.json 分享包内容…'
+              placeholder: '粘贴 .gnxboard.json 内容导入到当前画板…'
             })
               .width('100%')
-              .height(120)
+              .height(104)
               .fontSize(11)
               .fontColor(ThemeStore.textPrimary(this.textLight))
               .placeholderColor(ThemeStore.textTertiary(this.textLight))
@@ -815,7 +1067,7 @@ export struct BoardPackOverlay {
             .width('100%')
         }
       }
-      .width(380)
+      .width(420)
       .padding(16)
       .borderRadius(16)
       .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))

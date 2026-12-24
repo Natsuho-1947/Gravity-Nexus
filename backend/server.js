@@ -24,6 +24,7 @@ const { handleStorageRoutes } = require('./storage/routes');
 const { ClipboardStore } = require('./clipboard/store');
 const { handleClipboardRoutes, closeAllClipboardStreams } = require('./clipboard/routes');
 const { handleNotesRoutes, closeAllNoteStreams } = require('./notes/routes');
+const { handleShareRoutes } = require('./shares/routes');
 const { NetworkConfigStore } = require('./lucky/config');
 const { DdnsScheduler } = require('./lucky/ddns');
 const { resolveActiveCertFiles, issueCertificateDns01, needsAutoRenew } = require('./lucky/acme');
@@ -734,6 +735,21 @@ const storageStore = defaultWs.fileStore;
 const clipboardStore = defaultWs.clipboardStore;
 const ddnsScheduler = new DdnsScheduler(networkStore);
 
+// Periodically purge expired ephemeral board shares and their snapshot blobs.
+const shareSweepIntervalMs = Number(process.env.GNX_SHARE_SWEEP_MS) >= 50
+  ? Math.round(Number(process.env.GNX_SHARE_SWEEP_MS))
+  : 60000;
+const shareSweepTimer = setInterval(() => {
+  try {
+    workspaceRegistry.purgeExpiredShares();
+  } catch (e) {
+    // ignore transient cleanup failure
+  }
+}, shareSweepIntervalMs);
+if (shareSweepTimer.unref) {
+  shareSweepTimer.unref();
+}
+
 let httpsServer = null;
 let httpsRuntime = { active: false, port: 0, lastError: '' };
 
@@ -835,6 +851,15 @@ function requestHandler(req, res) {
   if (handleNotesRoutes(req, res, url, {
     store: workspace.noteStore,
     workspaceId: workspace.workspaceId,
+    send: send,
+    sendError: sendError,
+  })) {
+    return;
+  }
+
+  if (handleShareRoutes(req, res, url, {
+    store: workspace.shareStore,
+    fileStore: workspace.fileStore,
     send: send,
     sendError: sendError,
   })) {

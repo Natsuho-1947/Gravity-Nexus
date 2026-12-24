@@ -3,13 +3,22 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
+import { BoardShareViewerOverlay } from '../components/BoardShareViewerOverlay';
 import { Contact, ContactStore } from '../model/Contact';
-import { ChatMsg, ChatStore, ChatThread } from '../model/ChatStore';
+import {
+  ChatMsg,
+  ChatStore,
+  ChatThread,
+  formatShareTtlLabel,
+  isShareMsgExpired
+} from '../model/ChatStore';
 import { FileClipboardItem, FileClipboardStore, formatFileSize, shortSha256 } from '../model/FileWorkspace';
 import { FolderSyncConfig, FolderSyncEngine } from '../model/FolderSync';
 import { getSyncFolderFs, resolveSyncFileTarget } from '../model/SyncFolderFs';
 import { FileOpener, FileOpenResult } from '../model/FileOpener';
+import { NoteBoardFileService } from '../model/NoteBoardFileService';
 import { FilePickerBridge, FileStream } from '../net/FilePickerBridge';
+import { BoardShareClient } from '../net/BoardShareClient';
 import { DownloadResult, FileMeta, StorageClient, StorageClientChunked } from '../net/StorageClient';
 import {
   DEFAULT_GLASS_BLUR,
@@ -144,6 +153,7 @@ struct TeamSplitHandle {
 @Component
 export struct TeamPage {
   @StorageLink('gnx_file_clipboard') @Watch('onGlobalClipboardChange') fileClipboardRaw: string = '';
+  @StorageLink(ChatStore.TICK_KEY) @Watch('onExternalChatUpdate') chatTick: number = 0;
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
   @StorageLink(KEY_GLASS_BLUR) private glassBlur: string = DEFAULT_GLASS_BLUR;
@@ -166,6 +176,8 @@ export struct TeamPage {
   @State chatNotice: string = '';
   @State chatNoticeError: boolean = false;
   @State activeBubbleMenuIdx: number = -1;
+  @State activeShareMenuIdx: number = -1;
+  @State viewingShareMsg: ChatMsg | null = null;
   private lastBubbleTapIdx: number = -1;
   private lastBubbleTapTime: number = 0;
   // 模块级静态历史：TeamPage 因条件渲染重建时聊天记录不丢（内存级保留）
@@ -188,6 +200,80 @@ export struct TeamPage {
 
   private onGlobalClipboardChange(): void {
     this.pendingClip = FileClipboardStore.load();
+  }
+
+  private onExternalChatUpdate(): void {
+    const threads: ChatThread[] = ChatStore.load();
+    for (const t of threads) {
+      if (t.contactId !== '') {
+        TeamPage.chatCache.set(t.contactId, t.messages);
+      }
+    }
+    if (this.selectedId !== '') {
+      const updated: ChatMsg[] | undefined = TeamPage.chatCache.get(this.selectedId);
+      if (updated !== undefined) {
+        this.messages = updated.slice();
+      }
+    }
+  }
+
+  private markShareDestroyedEverywhere(shareId: string): void {
+    if (shareId === '') {
+      return;
+    }
+    NoteBoardFileService.purgeShareCache(this.ctx(), shareId);
+    let changed: boolean = false;
+    TeamPage.chatCache.forEach((msgs: ChatMsg[], contactId: string) => {
+      let threadChanged: boolean = false;
+      const next: ChatMsg[] = [];
+      for (const item of msgs) {
+        if (item.shareId === shareId && !item.shareDestroyed) {
+          const copy: ChatMsg = JSON.parse(JSON.stringify(item)) as ChatMsg;
+          copy.shareDestroyed = true;
+          next.push(copy);
+          threadChanged = true;
+          changed = true;
+        } else {
+          next.push(item);
+        }
+      }
+      if (threadChanged) {
+        TeamPage.chatCache.set(contactId, next);
+        if (this.selectedId === contactId) {
+          this.messages = next;
+        }
+      }
+    });
+    if (changed) {
+      TeamPage.persistChats();
+    }
+  }
+
+  private openBoardShare(m: ChatMsg): void {
+    if (m.shareId === '') {
+      return;
+    }
+    if (isShareMsgExpired(m)) {
+      this.markShareDestroyedEverywhere(m.shareId);
+      this.setNotice('该分享已到期并自动销毁', true);
+      return;
+    }
+    this.viewingShareMsg = m;
+  }
+
+  private destroyBoardShareFromMenu(m: ChatMsg): void {
+    if (m.shareId === '') {
+      return;
+    }
+    BoardShareClient.destroy(m.shareId)
+      .then(() => {
+        this.markShareDestroyedEverywhere(m.shareId);
+        this.setNotice('已销毁分享「' + m.shareTitle + '」', false);
+      })
+      .catch(() => {
+        this.markShareDestroyedEverywhere(m.shareId);
+        this.setNotice('已清理本地分享记录（请检查同步服务状态）', true);
+      });
   }
 
   // 冷启动恢复：把持久化的聊天线程灌回内存缓存（只做一次，之后的写入以内存为准）
@@ -624,9 +710,123 @@ export struct TeamPage {
   }
 
   @Builder
+  shareBubbleMenu(m: ChatMsg, idx: number) {
+    Menu() {
+      if (!isShareMsgExpired(m)) {
+        MenuItem({ content: '打开画板' })
+          .onClick(() => {
+            this.activeShareMenuIdx = -1;
+            this.openBoardShare(m);
+          })
+        MenuItem({ content: '立即销毁分享' })
+          .contentFontColor($r('app.color.gnx_error'))
+          .onClick(() => {
+            this.activeShareMenuIdx = -1;
+            this.destroyBoardShareFromMenu(m);
+          })
+      } else {
+        MenuItem({ content: '已到期销毁' })
+          .enabled(false)
+      }
+    }
+  }
+
+  @Builder
   chatBubble(m: ChatMsg, idx: number) {
     Row() {
-      if (m.fileName !== '') {
+      if (m.shareId !== '') {
+        Row() {
+          Column({ space: 6 }) {
+            Row({ space: 10 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph(isShareMsgExpired(m) ? $r('sys.symbol.xmark_circle') : $r('sys.symbol.square_grid_2x2'))
+                  .fontSize(17)
+                  .fontColor([isShareMsgExpired(m)
+                    ? ThemeStore.textTertiary(this.textLight)
+                    : (m.fromMe ? ThemeStore.onAccent(this.themeId) : ThemeStore.accent(this.themeId))])
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(9)
+              .backgroundColor(isShareMsgExpired(m)
+                ? (m.fromMe ? '#22FFFFFF' : $r('app.color.gnx_surface'))
+                : (m.fromMe ? '#28FFFFFF' : $r('app.color.gnx_surface')))
+              .flexShrink(0)
+
+              Column({ space: 4 }) {
+                Text(m.shareTitle !== '' ? m.shareTitle : '思维画板分享')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(isShareMsgExpired(m)
+                    ? ThemeStore.textTertiary(this.textLight)
+                    : (m.fromMe ? ThemeStore.onAccent(this.themeId) : ThemeStore.textPrimary(this.textLight)))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+
+                // 名称下方小图标：锁（密码）、钟+时长（时效），已销毁则置灰提示
+                Row({ space: 8 }) {
+                  if (isShareMsgExpired(m)) {
+                    Text('已销毁')
+                      .fontSize(10)
+                      .fontColor(m.fromMe ? '#E0FFFFFF' : $r('app.color.gnx_error'))
+                  } else {
+                    if (m.shareHasPassword) {
+                      SymbolGlyph($r('sys.symbol.lock_fill'))
+                        .fontSize(11)
+                        .fontColor([m.fromMe ? '#F0FFFFFF' : ThemeStore.textSecondary(this.textLight)])
+                    }
+                    if (m.shareExpiresAt !== '') {
+                      Row({ space: 2 }) {
+                        SymbolGlyph($r('sys.symbol.clock'))
+                          .fontSize(11)
+                          .fontColor([m.fromMe ? '#F0FFFFFF' : ThemeStore.textSecondary(this.textLight)])
+                        Text(formatShareTtlLabel(m.shareExpiresAt, m.shareTtlHours))
+                          .fontSize(10)
+                          .fontColor(m.fromMe ? '#F0FFFFFF' : ThemeStore.textSecondary(this.textLight))
+                      }
+                    }
+                    Text(String(m.shareNodeCount) + ' 节点'
+                      + (m.shareFileCount > 0 ? (' · ' + String(m.shareFileCount) + ' 附件') : ''))
+                      .fontSize(10)
+                      .fontColor(m.fromMe ? '#D8FFFFFF' : ThemeStore.textTertiary(this.textLight))
+                  }
+                }
+                .alignItems(VerticalAlign.Center)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .width('78%')
+          .padding({ left: 12, right: 14, top: 10, bottom: 10 })
+          .borderRadius(12)
+          .clip(true)
+          .opacity(isShareMsgExpired(m) ? 0.62 : 1.0)
+          .backgroundColor(m.fromMe ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.openBoardShare(m);
+          })
+          .onMouse((ev: MouseEvent) => {
+            if (ev.button === MouseButton.Right && ev.action === MouseAction.Release) {
+              this.activeShareMenuIdx = idx;
+            }
+          })
+          .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+            this.activeShareMenuIdx = idx;
+          }))
+          .bindContextMenu(this.activeShareMenuIdx === idx, this.shareBubbleMenu(m, idx), {
+            onDisappear: () => {
+              if (this.activeShareMenuIdx === idx) {
+                this.activeShareMenuIdx = -1;
+              }
+            }
+          })
+        }
+      } else if (m.fileName !== '') {
         Row() {
           Column({ space: 6 }) {
           Row({ space: 8 }) {
@@ -808,7 +1008,8 @@ export struct TeamPage {
             ForEach(this.messages, (m: ChatMsg, idx: number) => {
               this.chatBubble(m, idx)
             }, (m: ChatMsg, idx: number) => idx + '-' + m.text + '-' + m.fileId + '-' + m.fileName +
-              '-' + m.savedPath + '-' + (this.activeBubbleMenuIdx === idx))
+              '-' + m.savedPath + '-' + m.shareId + '-' + String(m.shareDestroyed) +
+              '-' + (this.activeBubbleMenuIdx === idx) + '-' + (this.activeShareMenuIdx === idx))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -934,7 +1135,8 @@ export struct TeamPage {
   }
 
   build() {
-    Row() {
+    Stack({ alignContent: Alignment.Center }) {
+      Row() {
       // 左：联系人面板
       Column() {
         Row({ space: 8 }) {
@@ -1005,13 +1207,31 @@ export struct TeamPage {
         }
       })
 
-      // 右：聊天卡片（同页）
-      Column() {
-        this.chatCard()
+        // 右：聊天卡片（同页）
+        Column() {
+          this.chatCard()
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .padding({ left: 24, right: 24, top: 28, bottom: 24 })
       }
-      .layoutWeight(1)
+      .width('100%')
       .height('100%')
-      .padding({ left: 24, right: 24, top: 28, bottom: 24 })
+
+      if (this.viewingShareMsg !== null) {
+        BoardShareViewerOverlay({
+          shareMsg: this.viewingShareMsg,
+          onDestroyed: (shareId: string): void => {
+            this.markShareDestroyedEverywhere(shareId);
+          },
+          onSavedToNotes: (title: string): void => {
+            this.setNotice('已保存到笔记：「' + title + '」', false);
+          },
+          onClose: (): void => {
+            this.viewingShareMsg = null;
+          }
+        })
+      }
     }
     .width('100%')
     .height('100%')
