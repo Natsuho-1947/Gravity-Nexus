@@ -97,6 +97,9 @@ export struct BoardShareViewerOverlay {
   private panStartY: number = 0;
   private panStartTx: number = 0;
   private panStartTy: number = 0;
+  private pinchActive: boolean = false;
+  private pinchStartDist: number = 0;
+  private pinchStartVp: MindBoardViewport = { tx: 0, ty: 0, scale: 1.0 };
   private lastDrawMs: number = 0;
 
   aboutToAppear(): void {
@@ -344,6 +347,14 @@ export struct BoardShareViewerOverlay {
     this.redraw(false);
   }
 
+  private zoomBy(factor: number): void {
+    const cx: number = this.viewW > 0 ? (this.viewW / 2) : 0;
+    const cy: number = this.viewH > 0 ? (this.viewH / 2) : 0;
+    this.vp = zoomViewportAroundPoint(this.vp, this.vp.scale * factor, cx, cy);
+    this.zoomPct = Math.round(this.vp.scale * 100);
+    this.redraw(false);
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
@@ -500,15 +511,39 @@ export struct BoardShareViewerOverlay {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
-            Text('自适应')
-              .fontSize(11)
-              .fontColor(ThemeStore.textSecondary(this.textLight))
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(8)
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .onClick(() => {
-                this.fitView();
-              })
+            Row({ space: 2 }) {
+              Text('−')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                .borderRadius(7)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  this.zoomBy(0.8);
+                })
+
+              Text('自适应')
+                .fontSize(11)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                .borderRadius(7)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  this.fitView();
+                })
+
+              Text('+')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                .borderRadius(7)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  this.zoomBy(1.25);
+                })
+            }
 
             Text(this.destroying ? '销毁中…' : '销毁')
               .fontSize(11)
@@ -571,10 +606,51 @@ export struct BoardShareViewerOverlay {
               })
               .onTouch((ev: TouchEvent) => {
                 ev.stopPropagation();
-                if (ev.touches.length === 0) {
+                // 双指捏合缩放
+                if (ev.touches.length >= 2) {
+                  const t0: TouchObject = ev.touches[0];
+                  const t1: TouchObject = ev.touches[1];
+                  const pdx: number = t1.x - t0.x;
+                  const pdy: number = t1.y - t0.y;
+                  const dist: number = Math.sqrt(pdx * pdx + pdy * pdy);
+                  const midX: number = (t0.x + t1.x) / 2;
+                  const midY: number = (t0.y + t1.y) / 2;
+                  if (!this.pinchActive) {
+                    this.pinchActive = true;
+                    this.panActive = false;
+                    this.panMoved = true;
+                    this.pinchStartDist = Math.max(10, dist);
+                    this.pinchStartVp = {
+                      tx: this.vp.tx,
+                      ty: this.vp.ty,
+                      scale: this.vp.scale
+                    };
+                  } else if (dist > 10) {
+                    const nextScale: number = this.pinchStartVp.scale * (dist / this.pinchStartDist);
+                    this.vp = zoomViewportAroundPoint(this.pinchStartVp, nextScale, midX, midY);
+                    const nowMs: number = Date.now();
+                    if (nowMs - this.lastDrawMs >= 16) {
+                      this.lastDrawMs = nowMs;
+                      this.redraw(true);
+                    }
+                  }
                   return;
                 }
-                const t: TouchObject = ev.touches[0];
+                if (this.pinchActive) {
+                  if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                    this.pinchActive = false;
+                    this.zoomPct = Math.round(this.vp.scale * 100);
+                    this.redraw(false);
+                  }
+                  return;
+                }
+
+                const t: TouchObject | undefined = ev.changedTouches.length > 0
+                  ? ev.changedTouches[0]
+                  : (ev.touches.length > 0 ? ev.touches[0] : undefined);
+                if (t === undefined) {
+                  return;
+                }
                 if (ev.type === TouchType.Down) {
                   this.panActive = true;
                   this.panMoved = false;
@@ -628,7 +704,7 @@ export struct BoardShareViewerOverlay {
               })
 
             Row({ space: 10 }) {
-              Text(String(this.zoomPct) + '% · 拖拽平移 · 滚轮缩放 · 点击文件/图片/音频/链接预览')
+              Text(String(this.zoomPct) + '% · 拖拽平移 · 双指/滚轮缩放 · 点击文件/图片/音频/链接预览')
                 .fontSize(10)
                 .fontColor(ThemeStore.textSecondary(this.textLight))
               if (this.statusMsg !== '') {

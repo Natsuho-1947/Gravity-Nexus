@@ -751,7 +751,8 @@ export struct BoardPackOverlay {
         .width('100%')
 
         if (this.tab === 'send') {
-          Column({ space: 10 }) {
+          Scroll() {
+            Column({ space: 10 }) {
             TextInput({ text: this.packTitle, placeholder: '分享名称（将显示在联系人消息卡片上）' })
               .height(36)
               .fontSize(12)
@@ -956,106 +957,119 @@ export struct BoardPackOverlay {
               .width('100%')
             }
             .width('100%')
-
-            Row({ space: 8 }) {
-              Blank()
-              Text('取消')
-                .fontSize(12)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-                .onClick(() => {
-                  this.onClose();
-                })
-
-              MacFloat({ radius: 9, showShadow: false }) {
-                Text(this.busy ? '打包发送中…' : '发送给联系人')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.canSend()
-                    ? ThemeStore.onAccent(this.themeId)
-                    : ThemeStore.textTertiary(this.textLight))
-                  .padding({ left: 16, right: 16, top: 7, bottom: 7 })
-                  .borderRadius(9)
-                  .backgroundColor(this.canSend()
-                    ? ThemeStore.accent(this.themeId)
-                    : ThemeStore.navBg(this.themeId))
-                  .onClick(() => {
-                    if (this.canSend()) {
-                      this.onSendToContacts(
-                        this.packTitle,
-                        this.selectedContactIds.slice(),
-                        this.enablePassword ? this.passwordDraft : '',
-                        this.ttlHours
-                      );
-                    }
-                  })
-              }
             }
             .width('100%')
+            .padding({ right: 2, bottom: 2 })
+          }
+          .width('100%')
+          .flexShrink(1)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+
+          Row({ space: 8 }) {
+            Blank()
+            Text('取消')
+              .fontSize(12)
+              .fontColor(ThemeStore.textSecondary(this.textLight))
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .onClick(() => {
+                this.onClose();
+              })
+
+            MacFloat({ radius: 9, showShadow: false }) {
+              Text(this.busy ? '打包发送中…' : '发送给联系人')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.canSend()
+                  ? ThemeStore.onAccent(this.themeId)
+                  : ThemeStore.textTertiary(this.textLight))
+                .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+                .borderRadius(9)
+                .backgroundColor(this.canSend()
+                  ? ThemeStore.accent(this.themeId)
+                  : ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  if (this.canSend()) {
+                    this.onSendToContacts(
+                      this.packTitle,
+                      this.selectedContactIds.slice(),
+                      this.enablePassword ? this.passwordDraft : '',
+                      this.ttlHours
+                    );
+                  }
+                })
+            }
           }
           .width('100%')
         } else {
-          Column({ space: 10 }) {
-            Row({ space: 8 }) {
-              Text('可将当前画板备份为 .gnxboard.json 存入文件库，或粘贴外部包导入还原。')
-                .fontSize(11)
-                .fontColor(ThemeStore.textTertiary(this.textLight))
-                .layoutWeight(1)
-              MacFloat({ radius: 9, showShadow: false }) {
-                Text(this.busy ? '上传中…' : '存入文件库')
+          Scroll() {
+            Column({ space: 10 }) {
+              Row({ space: 8 }) {
+                Text('可将当前画板备份为 .gnxboard.json 存入文件库，或粘贴外部包导入还原。')
                   .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeStore.onAccent(this.themeId))
-                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                  .borderRadius(9)
-                  .backgroundColor(ThemeStore.accent(this.themeId))
-                  .onClick(() => {
-                    if (!this.busy) {
-                      this.onUploadPack(this.packTitle);
-                    }
-                  })
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                  .layoutWeight(1)
+                MacFloat({ radius: 9, showShadow: false }) {
+                  Text(this.busy ? '上传中…' : '存入文件库')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(ThemeStore.onAccent(this.themeId))
+                    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                    .borderRadius(9)
+                    .backgroundColor(ThemeStore.accent(this.themeId))
+                    .onClick(() => {
+                      if (!this.busy) {
+                        this.onUploadPack(this.packTitle);
+                      }
+                    })
+                }
               }
-            }
-            .width('100%')
-
-            TextArea({
-              text: this.importDraft,
-              placeholder: '粘贴 .gnxboard.json 内容导入到当前画板…'
-            })
               .width('100%')
-              .height(104)
-              .fontSize(11)
-              .fontColor(ThemeStore.textPrimary(this.textLight))
-              .placeholderColor(ThemeStore.textTertiary(this.textLight))
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-              .borderRadius(10)
-              .padding(8)
-              .onChange((val: string) => {
-                this.importDraft = val;
-              })
 
-            Row({ space: 8 }) {
-              Blank()
-              MacFloat({ radius: 9, showShadow: false }) {
-                Text('还原到画板')
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.importDraft.trim() !== ''
-                    ? ThemeStore.onAccent(this.themeId)
-                    : ThemeStore.textTertiary(this.textLight))
-                  .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-                  .borderRadius(9)
-                  .backgroundColor(this.importDraft.trim() !== ''
-                    ? ThemeStore.accent(this.themeId)
-                    : ThemeStore.navBg(this.themeId))
-                  .onClick(() => {
-                    if (this.importDraft.trim() !== '') {
-                      this.onImportJson(this.importDraft);
-                    }
-                  })
-              }
+              TextArea({
+                text: this.importDraft,
+                placeholder: '粘贴 .gnxboard.json 内容导入到当前画板…'
+              })
+                .width('100%')
+                .height(104)
+                .fontSize(11)
+                .fontColor(ThemeStore.textPrimary(this.textLight))
+                .placeholderColor(ThemeStore.textTertiary(this.textLight))
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .borderRadius(10)
+                .padding(8)
+                .onChange((val: string) => {
+                  this.importDraft = val;
+                })
             }
             .width('100%')
+            .padding({ right: 2, bottom: 2 })
+          }
+          .width('100%')
+          .flexShrink(1)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+
+          Row({ space: 8 }) {
+            Blank()
+            MacFloat({ radius: 9, showShadow: false }) {
+              Text('还原到画板')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.importDraft.trim() !== ''
+                  ? ThemeStore.onAccent(this.themeId)
+                  : ThemeStore.textTertiary(this.textLight))
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .borderRadius(9)
+                .backgroundColor(this.importDraft.trim() !== ''
+                  ? ThemeStore.accent(this.themeId)
+                  : ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  if (this.importDraft.trim() !== '') {
+                    this.onImportJson(this.importDraft);
+                  }
+                })
+            }
           }
           .width('100%')
         }
@@ -1067,7 +1081,8 @@ export struct BoardPackOverlay {
             .width('100%')
         }
       }
-      .width(420)
+      .width('92%')
+      .constraintSize({ maxWidth: 420, maxHeight: '88%' })
       .padding(16)
       .borderRadius(16)
       .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
