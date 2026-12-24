@@ -619,8 +619,18 @@ export struct BoardPackOverlay {
   @State private passwordDraft: string = '';
   @State private ttlHours: number = 24;
   @State private importDraft: string = '';
+  @State private overlayH: number = 640;
 
   private readonly ttlOptions: number[] = [0, 1, 6, 24, 72, 168];
+
+  private cardMaxH(): number {
+    return Math.max(240, this.overlayH - 24);
+  }
+
+  private scrollMaxH(): number {
+    const statusReserve: number = this.statusMsg !== '' ? 32 : 0;
+    return Math.max(88, this.cardMaxH() - 172 - statusReserve);
+  }
 
   aboutToAppear(): void {
     this.useSelection = this.hasSelection;
@@ -678,6 +688,7 @@ export struct BoardPackOverlay {
         ? ThemeStore.onAccent(this.themeId)
         : ThemeStore.textSecondary(this.textLight))
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .margin({ right: 6, bottom: 4 })
       .borderRadius(8)
       .backgroundColor(this.ttlHours === hours
         ? ThemeStore.accent(this.themeId)
@@ -949,7 +960,7 @@ export struct BoardPackOverlay {
               }
               .width('100%')
 
-              Row({ space: 6 }) {
+              Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
                 ForEach(this.ttlOptions, (h: number) => {
                   this.ttlChip(h)
                 }, (h: number) => String(h) + '-' + String(this.ttlHours === h))
@@ -959,10 +970,10 @@ export struct BoardPackOverlay {
             .width('100%')
             }
             .width('100%')
-            .padding({ right: 2, bottom: 2 })
+            .padding({ right: 4, bottom: 4 })
           }
           .width('100%')
-          .flexShrink(1)
+          .constraintSize({ maxHeight: this.scrollMaxH() })
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
 
@@ -1046,7 +1057,7 @@ export struct BoardPackOverlay {
             .padding({ right: 2, bottom: 2 })
           }
           .width('100%')
-          .flexShrink(1)
+          .constraintSize({ maxHeight: this.scrollMaxH() })
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
 
@@ -1082,7 +1093,8 @@ export struct BoardPackOverlay {
         }
       }
       .width('92%')
-      .constraintSize({ maxWidth: 420, maxHeight: '88%' })
+      .constraintSize({ maxWidth: 420, maxHeight: this.cardMaxH() })
+      .clip(true)
       .padding(16)
       .borderRadius(16)
       .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
@@ -1092,5 +1104,11 @@ export struct BoardPackOverlay {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, now: Area) => {
+      const h: number = Number(now.height);
+      if (h > 0 && Math.abs(h - this.overlayH) > 2) {
+        this.overlayH = h;
+      }
+    })
   }
 }

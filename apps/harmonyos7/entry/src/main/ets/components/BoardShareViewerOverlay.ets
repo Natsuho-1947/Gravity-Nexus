@@ -461,7 +461,9 @@ export struct BoardShareViewerOverlay {
             .width('100%')
           }
         }
-        .width(340)
+        .width('90%')
+        .constraintSize({ maxWidth: 340, maxHeight: '88%' })
+        .clip(true)
         .padding(18)
         .borderRadius(16)
         .backgroundColor(ThemeStore.adaptiveSidebarSolid(this.themeId, this.wallpaperUri, this.wallpaperLumaDark))
