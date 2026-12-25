@@ -77,11 +77,13 @@ public final class SyncAppModel: ObservableObject {
     private var clipboardSSETask: Task<Void, Never>?
     private var clipboardSSEConnected: Bool = false
     private var notesTimer: Timer?
+    private var notesTickCounter: Int = 0
     private var notesSSETask: Task<Void, Never>?
     private var clipboardTickCounter: Int = 0
     private var isClipboardSyncing: Bool = false
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var dirWatcher: DispatchSourceFileSystemObject?
+    private var dirDebounceTask: Task<Void, Never>?
     private var dirFD: Int32 = -1
     private var appearanceObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
@@ -175,6 +177,7 @@ public final class SyncAppModel: ObservableObject {
         notesSSETask?.cancel()
         networkDdnsDebounceTask?.cancel()
         pathMonitor?.cancel()
+        dirDebounceTask?.cancel()
         dirWatcher?.cancel()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
@@ -843,11 +846,12 @@ public final class SyncAppModel: ObservableObject {
         guard extensions.clipboard.enabled else { return }
         lastPasteboardChangeCount = NSPasteboard.general.changeCount
 
-        let t = Timer(timeInterval: 0.7, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.pollClipboardTick()
             }
         }
+        t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common)
         clipboardTimer = t
 
@@ -923,7 +927,7 @@ public final class SyncAppModel: ObservableObject {
             return
         }
 
-        // SSE 实时通道在线时不进行周期性 GET /clipboard 空轮询；仅在 SSE 断线重连期间以 30s 兜底对账
+        // SSE 实时通道在线时不进行周期性 GET /clipboard 空轮询；仅在 SSE 断线重连期间以 ~30s 兜底对账
         if !clipboardSSEConnected && clipboardTickCounter % 25 == 0 {
             isClipboardSyncing = true
             let client = StorageClient(baseURL: config.serverURL, token: config.serverToken)
@@ -937,17 +941,25 @@ public final class SyncAppModel: ObservableObject {
     public func restartNotesWatcher() {
         notesTimer?.invalidate()
         notesTimer = nil
+        notesTickCounter = 0
         notesSSETask?.cancel()
         notesSSETask = nil
         notesSSEConnected = false
 
         guard extensions.notes.enabled else { return }
 
-        let t = Timer(timeInterval: 18.0, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                await self?.syncNotesNow()
+                guard let self else { return }
+                self.notesTickCounter += 1
+                // SSE 实时在线时降低定时对账频率（每 4 次 ≈ 2 分钟兜底一次）；离线时每 30s 对账
+                if self.notesSSEConnected && self.notesTickCounter % 4 != 0 {
+                    return
+                }
+                await self.syncNotesNow()
             }
         }
+        t.tolerance = 6.0
         RunLoop.main.add(t, forMode: .common)
         notesTimer = t
 
@@ -1237,6 +1249,8 @@ public final class SyncAppModel: ObservableObject {
     public func restartBackgroundWatchers() {
         timer?.invalidate()
         timer = nil
+        dirDebounceTask?.cancel()
+        dirDebounceTask = nil
         dirWatcher?.cancel()
         dirWatcher = nil
         if dirFD >= 0 {
@@ -1252,6 +1266,7 @@ public final class SyncAppModel: ObservableObject {
                 await self?.syncNow()
             }
         }
+        folderTimer.tolerance = max(2.0, interval * 0.2)
         RunLoop.main.add(folderTimer, forMode: .common)
         timer = folderTimer
 
@@ -1265,7 +1280,13 @@ public final class SyncAppModel: ObservableObject {
             )
             source.setEventHandler { [weak self] in
                 Task { @MainActor in
-                    await self?.refreshLocalScan()
+                    guard let self else { return }
+                    self.dirDebounceTask?.cancel()
+                    self.dirDebounceTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        guard !Task.isCancelled else { return }
+                        await self?.refreshLocalScan()
+                    }
                 }
             }
             source.resume()
