@@ -1,3 +1,5 @@
+![Gravity Nexus (GNX) — Personal AI Workspace](assets/brand/github-cover.png)
+
 # Gravity Nexus (GNX) — 引枢
 
 **Personal AI Workspace / 个人 AI 工作空间**  
