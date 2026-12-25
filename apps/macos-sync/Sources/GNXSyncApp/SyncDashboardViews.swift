@@ -4,6 +4,29 @@ import SwiftUI
 
 // MARK: - 1. 文件库（Mac Finder 树形工作区 · 与 GNX 保持一致）
 
+/// 仅在同步进行中挂载，避免 SwiftUI repeatForever 动画在空闲期持续空转烧 CPU
+private struct SyncSpinningIcon: View {
+    @State private var angle: Double = 0
+
+    var body: some View {
+        Image(systemName: "arrow.triangle.2.circlepath")
+            .font(.system(size: 11, weight: .semibold))
+            .rotationEffect(.degrees(angle))
+            .onAppear {
+                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                    angle = 360
+                }
+            }
+            .onDisappear {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    angle = 0
+                }
+            }
+    }
+}
+
 private enum WorkspaceIconHelper {
     static func symbol(for kind: WorkspaceFileKind) -> String {
         switch kind {
@@ -57,7 +80,6 @@ public struct FilesStatusSectionView: View {
     @State private var showNewFolderPrompt: Bool = false
     @State private var newFolderName: String = ""
     @State private var pendingDeleteNode: WorkspaceNode?
-    @State private var syncSpinAngle: Double = 0
 
     private let gridColumns = [GridItem(.adaptive(minimum: 112, maximum: 136), spacing: 10)]
 
@@ -120,15 +142,6 @@ public struct FilesStatusSectionView: View {
                 Text(target.isFolder
                      ? "确定删除文件夹「\(target.name)」及其所有内容吗？开启自动同步时将同步移除云端对应文件。"
                      : "确定删除「\(target.name)」吗？")
-            }
-        }
-        .onChange(of: model.isSyncing) { _, syncing in
-            if syncing && !model.theme.reduceMotion {
-                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
-                    syncSpinAngle = 360
-                }
-            } else {
-                syncSpinAngle = 0
             }
         }
     }
@@ -232,9 +245,12 @@ public struct FilesStatusSectionView: View {
                 Task { await model.syncNow() }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 11, weight: .semibold))
-                        .rotationEffect(.degrees(syncSpinAngle))
+                    if model.isSyncing && !model.theme.reduceMotion {
+                        SyncSpinningIcon()
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
                     Text(model.isSyncing ? "同步中" : "同步")
                         .font(.system(size: 12, weight: .medium))
                 }
