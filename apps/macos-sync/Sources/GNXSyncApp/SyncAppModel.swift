@@ -1091,10 +1091,14 @@ public final class SyncAppModel: ObservableObject {
     }
 
     public func copyNoteToPasteboard(_ note: GnxNoteRecord) {
-        let text = NotesFormatHelpers.formatMarkdownFile(title: note.title, content: note.content)
+        let text = note.kind == "board"
+            ? NotesFormatHelpers.formatBoardOutlineMarkdown(note: note)
+            : NotesFormatHelpers.formatMarkdownFile(title: note.title, content: note.content)
         writePasteboardText(text)
         notesIsError = false
-        notesStatus = "已复制「\(note.title)」到剪贴板"
+        notesStatus = note.kind == "board"
+            ? "已复制画板「\(note.title)」大纲到剪贴板"
+            : "已复制「\(note.title)」到剪贴板"
     }
 
     // MARK: - Theme

@@ -1,5 +1,62 @@
 import Foundation
 
+// MARK: - Generic Lossless JSON Value (for canvasData on board/sketch notes)
+
+public enum GNXJSONValue: Codable, Equatable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: GNXJSONValue])
+    case array([GNXJSONValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let b = try? container.decode(Bool.self) {
+            self = .bool(b)
+        } else if let n = try? container.decode(Double.self) {
+            self = .number(n)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
+        } else if let arr = try? container.decode([GNXJSONValue].self) {
+            self = .array(arr)
+        } else if let dict = try? container.decode([String: GNXJSONValue].self) {
+            self = .object(dict)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try container.encode(s)
+        case .number(let n): try container.encode(n)
+        case .bool(let b): try container.encode(b)
+        case .object(let dict): try container.encode(dict)
+        case .array(let arr): try container.encode(arr)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    public var objectValue: [String: GNXJSONValue]? {
+        if case .object(let dict) = self { return dict }
+        return nil
+    }
+
+    public var arrayValue: [GNXJSONValue]? {
+        if case .array(let arr) = self { return arr }
+        return nil
+    }
+
+    public var stringValue: String? {
+        if case .string(let s) = self { return s }
+        return nil
+    }
+}
+
 // MARK: - Notes Wire Models
 
 public struct GnxNoteRecord: Codable, Equatable, Identifiable, Sendable {
@@ -7,6 +64,7 @@ public struct GnxNoteRecord: Codable, Equatable, Identifiable, Sendable {
     public let title: String
     public let kind: String
     public let content: String
+    public let canvasData: GNXJSONValue?
     public let tags: [String]
     public let color: String
     public let pinned: Bool
@@ -24,6 +82,7 @@ public struct GnxNoteRecord: Codable, Equatable, Identifiable, Sendable {
         title: String,
         kind: String = "markdown",
         content: String,
+        canvasData: GNXJSONValue? = nil,
         tags: [String] = [],
         color: String = "",
         pinned: Bool = false,
@@ -40,6 +99,7 @@ public struct GnxNoteRecord: Codable, Equatable, Identifiable, Sendable {
         self.title = title
         self.kind = kind
         self.content = content
+        self.canvasData = canvasData
         self.tags = tags
         self.color = color
         self.pinned = pinned
@@ -54,7 +114,7 @@ public struct GnxNoteRecord: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, kind, content, tags, color, pinned, sourceApp, sourceDevice, externalId, rev, deleted, createdAt, updatedAt, sha256
+        case id, title, kind, content, canvasData, tags, color, pinned, sourceApp, sourceDevice, externalId, rev, deleted, createdAt, updatedAt, sha256
     }
 
     public init(from decoder: Decoder) throws {
@@ -63,6 +123,7 @@ public struct GnxNoteRecord: Codable, Equatable, Identifiable, Sendable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "markdown"
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        canvasData = try c.decodeIfPresent(GNXJSONValue.self, forKey: .canvasData)
         tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         color = try c.decodeIfPresent(String.self, forKey: .color) ?? ""
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
@@ -388,6 +449,123 @@ public enum NotesFormatHelpers {
         return last.isEmpty ? "无标题笔记" : last
     }
 
+    // MARK: - Board (.gnxboard.json) Helpers
+
+    public static func sanitizedBoardFilename(title: String, existingNames: Set<String> = []) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var stem = trimmed.isEmpty ? "无标题画板" : trimmed
+        let invalidChars = CharacterSet(charactersIn: "/\\:*?\"<>|\r\n\t")
+        stem = stem.components(separatedBy: invalidChars).joined(separator: "_")
+        if stem.hasPrefix(".") {
+            stem = "_" + stem.dropFirst()
+        }
+        if stem.count > 80 {
+            stem = String(stem.prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if stem.isEmpty {
+            stem = "无标题画板"
+        }
+        let candidate = "\(stem).gnxboard.json"
+        if !existingNames.contains(candidate) {
+            return candidate
+        }
+        var n = 2
+        while n < 500 {
+            let alt = "\(stem) (\(n)).gnxboard.json"
+            if !existingNames.contains(alt) {
+                return alt
+            }
+            n += 1
+        }
+        return "\(stem)-\(Int(Date().timeIntervalSince1970)).gnxboard.json"
+    }
+
+    public static func boardStats(canvasData: GNXJSONValue?) -> (nodeCount: Int, edgeCount: Int) {
+        guard let root = canvasData?.objectValue else { return (0, 0) }
+        let nodes = root["nodes"]?.arrayValue?.count ?? 0
+        let edges = root["edges"]?.arrayValue?.count ?? 0
+        return (nodes, edges)
+    }
+
+    public static func boardSummaryLine(note: GnxNoteRecord) -> String {
+        if note.kind == "board" {
+            let stats = boardStats(canvasData: note.canvasData)
+            if stats.nodeCount == 0 && stats.edgeCount == 0 {
+                return "思维画板（空白）"
+            }
+            return "思维画板 · \(stats.nodeCount) 个节点 · \(stats.edgeCount) 条连线"
+        }
+        if note.kind == "sketch" {
+            let strokes = note.canvasData?.objectValue?["strokes"]?.arrayValue?.count ?? 0
+            return strokes > 0 ? "手写画板 · \(strokes) 笔" : "手写画板"
+        }
+        let trimmed = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "（空白笔记）" : note.content
+    }
+
+    private struct BoardExportEnvelope: Encodable {
+        let format: String = "gnx-board-mirror"
+        let version: Int = 1
+        let id: String
+        let title: String
+        let kind: String
+        let rev: Int
+        let updatedAt: String
+        let tags: [String]
+        let content: String
+        let canvasData: GNXJSONValue?
+    }
+
+    public static func formatBoardExportData(note: GnxNoteRecord) -> Data {
+        let envelope = BoardExportEnvelope(
+            id: note.id,
+            title: note.title,
+            kind: note.kind,
+            rev: note.rev,
+            updatedAt: note.updatedAt,
+            tags: note.tags,
+            content: note.content,
+            canvasData: note.canvasData
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(envelope)) ?? Data("{}".utf8)
+    }
+
+    public static func formatBoardOutlineMarkdown(note: GnxNoteRecord) -> String {
+        let heading = note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "无标题画板" : note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines: [String] = ["# \(heading)"]
+        let body = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty {
+            lines.append("")
+            lines.append(body)
+        }
+        if let root = note.canvasData?.objectValue,
+           let nodes = root["nodes"]?.arrayValue, !nodes.isEmpty {
+            lines.append("")
+            lines.append("## 画板节点（\(nodes.count)）")
+            for node in nodes {
+                guard let obj = node.objectValue else { continue }
+                let label = obj["text"]?.stringValue
+                    ?? obj["label"]?.stringValue
+                    ?? obj["title"]?.stringValue
+                    ?? obj["fileName"]?.stringValue
+                    ?? obj["url"]?.stringValue
+                    ?? obj["location"]?.stringValue
+                    ?? ""
+                let clean = label.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    lines.append("- \(clean)")
+                }
+            }
+            if let edges = root["edges"]?.arrayValue, !edges.isEmpty {
+                lines.append("")
+                lines.append("> 共 \(edges.count) 条连线")
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     public static func markdownToAppleNotesHtml(title: String, content: String) -> String {
         let cleanTitle = escapeHtml(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "无标题笔记" : title)
         let lines = content.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -692,10 +870,10 @@ public actor NotesSyncCoordinator {
             let localFiles = scanMarkdownFiles(in: dirURL)
             var linksByNoteId = Dictionary(uniqueKeysWithValues: index.links.map { ($0.noteId, $0) })
             var linksByFilename: [String: NotesLinkRecord] = [:]
-            for link in index.links where !link.filename.isEmpty {
+            for link in index.links where !link.filename.isEmpty && link.filename.lowercased().hasSuffix(".md") {
                 linksByFilename[link.filename] = link
             }
-            var usedFilenames = Set(localFiles.keys)
+            var usedFilenames = Set(localFiles.keys).union(scanBoardFilenames(in: dirURL))
 
             // 1. Handle local `.md` additions & modifications
             for (filename, fileData) in localFiles.sorted(by: { $0.key < $1.key }) {
@@ -800,8 +978,8 @@ public actor NotesSyncCoordinator {
                 }
             }
 
-            // 2. Detect local `.md` deletions
-            for link in index.links where !link.filename.isEmpty {
+            // 2. Detect local `.md` deletions (strictly ignore `.gnxboard.json` board mirrors)
+            for link in index.links where !link.filename.isEmpty && link.filename.lowercased().hasSuffix(".md") {
                 if localFiles[link.filename] == nil {
                     if let r = remoteById[link.noteId], !r.deleted, r.rev == link.lastSyncedRev {
                         _ = try? await client.deleteNote(id: r.id, baseRev: r.rev)
@@ -842,6 +1020,49 @@ public actor NotesSyncCoordinator {
                     }
                 } else {
                     let filename = NotesFormatHelpers.sanitizedMarkdownFilename(title: note.title, existingNames: usedFilenames)
+                    usedFilenames.insert(filename)
+                    try data.write(to: dirURL.appendingPathComponent(filename, isDirectory: false), options: .atomic)
+                    linksByNoteId[note.id] = NotesLinkRecord(
+                        noteId: note.id,
+                        filename: filename,
+                        lastSyncedRev: note.rev,
+                        lastSyncedSha256: remoteLocalSha
+                    )
+                    summary.downloaded += 1
+                }
+            }
+
+            // 3b. Mirror remote `board` notes losslessly to `<title>.gnxboard.json` (read-only mirror; never deletes remote from disk removal)
+            for note in remoteById.values where note.kind == "board" {
+                let existingLink = linksByNoteId[note.id]
+                if note.deleted {
+                    if let link = existingLink, !link.filename.isEmpty, link.filename.lowercased().hasSuffix(".gnxboard.json") {
+                        let targetURL = dirURL.appendingPathComponent(link.filename, isDirectory: false)
+                        if FileManager.default.fileExists(atPath: targetURL.path) {
+                            try? FileManager.default.removeItem(at: targetURL)
+                            summary.deletedLocal += 1
+                        }
+                    }
+                    linksByNoteId.removeValue(forKey: note.id)
+                    continue
+                }
+
+                let data = NotesFormatHelpers.formatBoardExportData(note: note)
+                let remoteLocalSha = PathSafety.sha256Hex(data: data)
+
+                if let link = existingLink, !link.filename.isEmpty, link.filename.lowercased().hasSuffix(".gnxboard.json") {
+                    let targetURL = dirURL.appendingPathComponent(link.filename, isDirectory: false)
+                    let diskMissing = !FileManager.default.fileExists(atPath: targetURL.path)
+                    if diskMissing || link.lastSyncedRev != note.rev || link.lastSyncedSha256 != remoteLocalSha {
+                        try data.write(to: targetURL, options: .atomic)
+                        var nextLink = link
+                        nextLink.lastSyncedRev = note.rev
+                        nextLink.lastSyncedSha256 = remoteLocalSha
+                        linksByNoteId[note.id] = nextLink
+                        summary.downloaded += 1
+                    }
+                } else {
+                    let filename = NotesFormatHelpers.sanitizedBoardFilename(title: note.title, existingNames: usedFilenames)
                     usedFilenames.insert(filename)
                     try data.write(to: dirURL.appendingPathComponent(filename, isDirectory: false), options: .atomic)
                     linksByNoteId[note.id] = NotesLinkRecord(
@@ -1011,5 +1232,25 @@ public actor NotesSyncCoordinator {
             }
         }
         return result
+    }
+
+    private func scanBoardFilenames(in dirURL: URL) -> Set<String> {
+        var names: Set<String> = []
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: dirURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return names
+        }
+        for url in items {
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+            guard values?.isRegularFile == true else { continue }
+            let name = url.lastPathComponent
+            if name.lowercased().hasSuffix(".gnxboard.json") {
+                names.insert(name)
+            }
+        }
+        return names
     }
 }

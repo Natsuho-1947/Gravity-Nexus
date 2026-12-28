@@ -1916,10 +1916,20 @@ public struct ExtensionsSyncSectionView: View {
                             MacFloatRow(radius: 8, reduceMotion: model.theme.reduceMotion) {
                                 HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(note.title)
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .lineLimit(1)
-                                        Text(note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（空白笔记）" : note.content)
+                                        HStack(spacing: 6) {
+                                            Text(note.title)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .lineLimit(1)
+                                            if note.kind == "board" || note.kind == "sketch" {
+                                                Text(note.kind == "board" ? "画板" : "手写")
+                                                    .font(.system(size: 9.5, weight: .semibold))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color(gnxHex: palette.navActiveBgHex), in: Capsule())
+                                                    .foregroundColor(accent)
+                                            }
+                                        }
+                                        Text(NotesFormatHelpers.boardSummaryLine(note: note))
                                             .font(.system(size: 11))
                                             .foregroundColor(.secondary)
                                             .lineLimit(1)
