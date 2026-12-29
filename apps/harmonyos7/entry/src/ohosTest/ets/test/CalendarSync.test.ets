@@ -196,6 +196,27 @@ export default function calendarSyncTest() {
       expect(CalendarLinkStore.load().length).assertEqual(0);
     });
 
+    it('doneSkipsAndRemovesEvent', 0, async () => {
+      // status='done'（已完成）→ 不同步新增；若此前已同步则从系统日历移除并解绑
+      resetCalendarState();
+      const bridge: MockCalendarBridge = new MockCalendarBridge();
+      const alreadyDone: Schedule = makeSchedule('s-cal-done-1', '已完成旧日程');
+      alreadyDone.status = 'done';
+      const first: CalendarSyncReport = await CalendarSync.syncAll([alreadyDone], bridge);
+      expect(first.added).assertEqual(0);
+      expect(bridge.addCalls).assertEqual(0);
+
+      const active: Schedule = makeSchedule('s-cal-done-2', '待完成日程');
+      await CalendarSync.syncAll([active], bridge);
+      expect(CalendarLinkStore.load().length).assertEqual(1);
+      active.status = 'done';
+      active.revision = 2;
+      const afterDone: CalendarSyncReport = await CalendarSync.syncAll([active], bridge);
+      expect(afterDone.removed).assertEqual(1);
+      expect(bridge.deleteCalls).assertEqual(1);
+      expect(CalendarLinkStore.load().length).assertEqual(0);
+    });
+
     it('recreatesWhenSystemEventDeletedExternally', 0, async () => {
       // 用户在系统日历里删掉事件 → update 失败 → 重建事件并改绑，GNX 数据不变
       resetCalendarState();

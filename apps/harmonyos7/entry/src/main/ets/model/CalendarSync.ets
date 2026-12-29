@@ -305,9 +305,10 @@ function validateSystemSnapshot(ev: SystemEventSnapshot): string {
 export class CalendarSync {
   private static syncing: boolean = false;
   private static pendingResync: boolean = false;
+  private static autoAuthAttempted: boolean = false;
 
   static isSyncable(s: Schedule): boolean {
-    return s.status !== 'cancelled' && s.status !== 'proposed' && s.date !== '';
+    return s.status !== 'cancelled' && s.status !== 'proposed' && s.status !== 'done' && s.date !== '';
   }
 
   static async syncAll(schedules: Schedule[], bridge: CalendarBridge | null = null): Promise<CalendarSyncReport> {
@@ -648,5 +649,41 @@ export class CalendarSync {
     CalendarSync.syncAll(schedules).catch((err: Error) => {
       hilog.warn(DOMAIN, TAG, 'calendar background sync failed: %{public}s', err.message);
     });
+  }
+
+  /**
+   * 无感全自动同步入口（供日历页 / 日程页进入时调用）：
+   * - 已授权：直接静默执行 syncAll；
+   * - 未授权且本次会话尚未主动请求过：在场景内平滑请求一次权限，同意后立即自动同步；
+   * - 若用户拒绝或已请求过，则不再打扰，仅保留右上角手动按钮入口。
+   */
+  static ensureAutoSync(schedules: Schedule[], bridge: CalendarBridge | null = null): void {
+    if (!ThemeStore.calendarSyncEnabled()) {
+      return;
+    }
+    const b: CalendarBridge = bridge !== null ? bridge : activeCalendarBridge();
+    b.isAuthorized()
+      .then((authorized: boolean) => {
+        if (authorized) {
+          CalendarSync.syncAll(schedules, b).catch((err: Error) => {
+            hilog.warn(DOMAIN, TAG, 'calendar auto sync failed: %{public}s', err.message);
+          });
+          return;
+        }
+        if (CalendarSync.autoAuthAttempted) {
+          return;
+        }
+        CalendarSync.autoAuthAttempted = true;
+        b.requestAuthorization()
+          .then((granted: boolean) => {
+            if (granted) {
+              CalendarSync.syncAll(ScheduleStore.load(), b).catch((err: Error) => {
+                hilog.warn(DOMAIN, TAG, 'calendar auto sync after auth failed: %{public}s', err.message);
+              });
+            }
+          })
+          .catch(() => {});
+      })
+      .catch(() => {});
   }
 }

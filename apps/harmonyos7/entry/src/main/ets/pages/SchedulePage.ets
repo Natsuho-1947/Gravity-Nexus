@@ -88,6 +88,7 @@ export struct SchedulePage {
     ProjectStore.ensureSeeded();
     this.contacts = ContactStore.load();
     this.refresh();
+    CalendarSync.ensureAutoSync(this.schedules);
   }
 
   private onDataTick(): void {
