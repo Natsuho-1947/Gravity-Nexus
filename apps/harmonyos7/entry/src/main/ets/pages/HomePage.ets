@@ -35,6 +35,7 @@ const TAG = 'GNX';
 @Component
 struct ClipActionEdgeButton {
   @Prop expanded: boolean = false;
+  @Prop btnHeight: number = 52;
   isRightEdge: boolean = false;
   icon: Resource = $r('sys.symbol.arrow_2_circlepath');
   label: string = '';
@@ -62,7 +63,7 @@ struct ClipActionEdgeButton {
     }
     .width(this.expanded ? 48 : 22)
     .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .height(52)
+    .height(this.btnHeight)
     .justifyContent(FlexAlign.Center)
     .borderRadius(this.isRightEdge ? { topRight: 10, bottomRight: 10 } : 0)
     .backgroundColor(this.expanded ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
@@ -105,6 +106,7 @@ export struct HomePage {
   @State mapMsg: string = ''; // PR #21：首页地图跳转降级提示
   @State hoverRowId: string = ''; // 右侧地图边条悬停展开的行
   @State hoveredClipBtn: string = ''; // 'pull' | 'clear' | ''
+  @State clipRowHeight: number = 52;
   @State clipBusy: boolean = false;
   @State clipActionHint: string = '';
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
@@ -826,6 +828,7 @@ export struct HomePage {
     onAction: () => void) {
     ClipActionEdgeButton({
       expanded: this.hoveredClipBtn === key,
+      btnHeight: this.clipRowHeight,
       isRightEdge: isRightEdge,
       icon: icon,
       label: label,
@@ -938,6 +941,13 @@ export struct HomePage {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             .padding({ left: 10, right: 8, top: 7, bottom: 7 })
+            .onAreaChange((_oldArea: Area, newArea: Area) => {
+              const measured: number = typeof newArea.height === 'number' ? newArea.height : 52;
+              const nextH: number = measured > 52 ? measured : 52;
+              if (Math.abs(nextH - this.clipRowHeight) > 0.5) {
+                this.clipRowHeight = nextH;
+              }
+            })
 
             Row({ space: 1 }) {
               this.clipActionEdgePill(
