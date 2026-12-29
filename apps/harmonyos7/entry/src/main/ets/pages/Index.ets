@@ -25,6 +25,8 @@ import { NoteSyncEngine } from '../model/NoteStore';
 import { ClipboardNotifier, ClipboardToastPayload, KEY_CLIPBOARD_TOAST_JSON } from '../model/ClipboardNotifier';
 import { ClipboardSseManager } from '../net/ClipboardSseClient';
 import { FolderSyncEngine } from '../model/FolderSync';
+import { PrivacyConsentStore } from '../model/PrivacyPolicy';
+import { FirstLaunchPrivacyOverlay } from '../components/PrivacyAndAboutViews';
 import {
   KEY_IMMERSIVE_DECOR_ACTIVE,
   KEY_TITLE_BAR_HEIGHT_VP,
@@ -223,6 +225,7 @@ struct Index {
   @StorageLink('gnx_pending_tab_tick') @Watch('onPendingTabTick') private pendingTabTick: number = 0;
   @StorageLink(KEY_CLIPBOARD_TOAST_JSON) @Watch('onClipToastJson') private clipToastJson: string = '';
   @State private clipToast: ClipboardToastPayload | null = null;
+  @State private privacyAccepted: boolean = PrivacyConsentStore.isAccepted();
   private clipToastTimer: number = -1;
   private clipToastActionTimer: number = -1;
   private clipToastActionPending: boolean = false;
@@ -370,6 +373,7 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    this.privacyAccepted = PrivacyConsentStore.isAccepted();
     ProjectStore.ensureSeeded();
     ContactStore.ensureSeeded();
     this.searchProjects = loadProjectsAndSchedules();
@@ -1032,6 +1036,16 @@ struct Index {
 
       this.windowDragStrip()
       this.clipToastOverlay()
+
+      if (!this.privacyAccepted) {
+        FirstLaunchPrivacyOverlay({
+          onAccepted: (): void => {
+            this.privacyAccepted = true;
+            // TODO: 功能介绍引导页（后续接入）
+          }
+        })
+          .zIndex(200)
+      }
     }
     .width('100%')
     .height('100%')
