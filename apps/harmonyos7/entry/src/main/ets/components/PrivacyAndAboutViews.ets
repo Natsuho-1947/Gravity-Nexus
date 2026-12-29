@@ -615,14 +615,14 @@ export struct AboutSoftwareSection {
         .padding(16)
       }
 
-      // 协议与仓库地址
+      // 协议与支持
       GlassCard() {
         Column({ space: 12 }) {
           Row({ space: 8 }) {
             SymbolGlyph($r('sys.symbol.info_circle'))
               .fontSize(16)
               .fontColor([ThemeStore.accent(this.themeId)])
-            Text('协议与开源地址')
+            Text('协议与支持')
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
@@ -631,7 +631,7 @@ export struct AboutSoftwareSection {
 
           this.linkRow(
             '隐私政策',
-            '说明权限用途、本地优先原则与数据管理方式',
+            '说明权限用途、数据去向与个人数据管理方式',
             '查看',
             () => {
               this.onOpenDoc('privacy');
@@ -646,7 +646,7 @@ export struct AboutSoftwareSection {
 
           this.linkRow(
             '免责声明',
-            'AI 提案、自建服务器与数据备份责任说明',
+            'AI 提案、自建/订阅服务与数据备份责任说明',
             '查看',
             () => {
               this.onOpenDoc('disclaimer');
@@ -656,7 +656,7 @@ export struct AboutSoftwareSection {
           Divider().color($r('app.color.gnx_separator'))
 
           this.linkRow(
-            'GitHub 仓库',
+            '项目主页',
             GNX_GITHUB_URL,
             '打开',
             () => {
@@ -664,7 +664,7 @@ export struct AboutSoftwareSection {
             },
             '复制',
             () => {
-              this.copyUrl(GNX_GITHUB_URL, 'GitHub 地址');
+              this.copyUrl(GNX_GITHUB_URL, '项目主页地址');
             }
           )
         }
