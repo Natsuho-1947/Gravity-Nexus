@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
+import { AboutSoftwareSection, PrivacyDocModal } from '../components/PrivacyAndAboutViews';
 import { GNX_ANIM_FAST_MS } from '../components/Motion';
 import {
   DEFAULT_CALENDAR_SYNC_ENABLED,
@@ -195,6 +196,7 @@ export struct SettingsPage {
   @State private clipBusy: boolean = false;
   @State private clipLocalHint: string = '';
   @State private confirmQuitApp: boolean = false;
+  @State private aboutDocKind: string = ''; // '' | 'privacy' | 'disclaimer'
   private detailScroller: Scroller = new Scroller();
   private scrollOffsets: Record<string, number> = {};
   private pendingScrollY: number = 0;
@@ -202,13 +204,14 @@ export struct SettingsPage {
   private pendingScrollToBottom: boolean = false;
   private scrollBottomTimer: number = -1;
 
-  private readonly categories: string[] = ['appearance', 'account', 'sync', 'notify'];
-  private readonly categoryLabels: string[] = ['外观与壁纸', '账号与资料', '连接与同步', '提醒与通知'];
+  private readonly categories: string[] = ['appearance', 'account', 'sync', 'notify', 'about'];
+  private readonly categoryLabels: string[] = ['外观与壁纸', '账号与资料', '连接与同步', '提醒与通知', '关于软件'];
   private readonly categoryIcons: Resource[] = [
     $r('sys.symbol.wand_and_stars'),
     $r('sys.symbol.person'),
     $r('sys.symbol.arrow_2_circlepath'),
-    $r('sys.symbol.clock')
+    $r('sys.symbol.clock'),
+    $r('sys.symbol.info_circle')
   ];
   private readonly leadOptions: number[] = [0, 5, 15, 30, 60];
   private readonly clipRetentionOptions: number[] = [15, 60, 360, 1440];
@@ -241,7 +244,7 @@ export struct SettingsPage {
 
   private applyPendingNavigation(): void {
     const cat: string | undefined = AppStorage.get<string>('gnx_pending_settings_category');
-    if (cat === 'appearance' || cat === 'account' || cat === 'sync' || cat === 'notify') {
+    if (cat === 'appearance' || cat === 'account' || cat === 'sync' || cat === 'notify' || cat === 'about') {
       this.activeCategory = cat;
       AppStorage.setOrCreate<string>('gnx_pending_settings_category', '');
     }
@@ -1720,7 +1723,8 @@ export struct SettingsPage {
   }
 
   build() {
-    Row() {
+    Stack() {
+      Row() {
       // 左侧二级分类导航栏（macOS 系统设置风格，随时一点即切，无需回滚顶部）
       Column({ space: 6 }) {
         Text('设置')
@@ -1833,6 +1837,15 @@ export struct SettingsPage {
             this.accountSection()
           } else if (this.activeCategory === 'sync') {
             this.syncSection()
+          } else if (this.activeCategory === 'about') {
+            AboutSoftwareSection({
+              onOpenDoc: (kind: string): void => {
+                this.aboutDocKind = kind;
+              },
+              onStatus: (msg: string): void => {
+                this.statusMsg = msg;
+              }
+            })
           } else {
             this.notifySection()
           }
@@ -1864,6 +1877,18 @@ export struct SettingsPage {
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+
+    if (this.aboutDocKind !== '') {
+      PrivacyDocModal({
+        docKind: this.aboutDocKind,
+        onClose: (): void => {
+          this.aboutDocKind = '';
+        }
+      })
+    }
     }
     .width('100%')
     .height('100%')
