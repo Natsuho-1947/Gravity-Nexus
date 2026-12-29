@@ -26,6 +26,12 @@ import { ClipboardNotifier, ClipboardToastPayload, KEY_CLIPBOARD_TOAST_JSON } fr
 import { ClipboardSseManager } from '../net/ClipboardSseClient';
 import { FolderSyncEngine } from '../model/FolderSync';
 import {
+  KEY_IMMERSIVE_DECOR_ACTIVE,
+  KEY_TITLE_BAR_HEIGHT_VP,
+  KEY_TITLE_BTN_RESERVED_VP,
+  WindowCloseController
+} from '../model/WindowCloseController';
+import {
   DEFAULT_GLASS_STYLE,
   DEFAULT_PROFILE_AVATAR,
   DEFAULT_PROFILE_DEVICE_LABEL,
@@ -201,8 +207,12 @@ struct Index {
   @StorageLink(KEY_WALLPAPER_SCRIM) private wallpaperScrim: string = DEFAULT_WALLPAPER_SCRIM;
   @StorageLink(KEY_WALLPAPER_BLUR) private wallpaperBlur: string = DEFAULT_WALLPAPER_BLUR;
   @StorageLink(KEY_WALLPAPER_LUMA_DARK) private wallpaperLumaDark: string = DEFAULT_WALLPAPER_LUMA_DARK;
-  @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
+  @StorageLink(KEY_TEXT_LIGHT) @Watch('onDecorThemeChange') private textLight: string = DEFAULT_TEXT_LIGHT;
   @StorageLink(KEY_REDUCE_MOTION) private reduceMotion: string = DEFAULT_REDUCE_MOTION;
+  @StorageLink(KEY_IMMERSIVE_DECOR_ACTIVE) private immersiveDecorActive: boolean = false;
+  @StorageLink(KEY_TITLE_BAR_HEIGHT_VP) private titleBarHeightVp: number = 40;
+  @StorageLink(KEY_TITLE_BTN_RESERVED_VP) private titleBtnReservedVp: number = 0;
+  private lastTitleBarDownMs: number = 0;
   @StorageLink(KEY_PROFILE_NAME) private profileName: string = DEFAULT_PROFILE_NAME;
   @StorageLink(KEY_PROFILE_AVATAR) private profileAvatar: string = DEFAULT_PROFILE_AVATAR;
   @StorageLink(KEY_PROFILE_DEVICE_LABEL) private profileDeviceLabel: string = DEFAULT_PROFILE_DEVICE_LABEL;
@@ -290,6 +300,31 @@ struct Index {
 
   private onDataTick(): void {
     this.searchProjects = loadProjectsAndSchedules();
+  }
+
+  private onDecorThemeChange(): void {
+    WindowCloseController.syncDecorColorMode(this.textLight === '1');
+  }
+
+  private titleButtonReservedVp(): number {
+    if (this.titleBtnReservedVp > 0) {
+      return this.titleBtnReservedVp;
+    }
+    return 132;
+  }
+
+  private handleTitleStripTouch(event: TouchEvent): void {
+    if (event.type !== TouchType.Down) {
+      return;
+    }
+    const now: number = Date.now();
+    if (this.lastTitleBarDownMs > 0 && now - this.lastTitleBarDownMs <= 320) {
+      this.lastTitleBarDownMs = 0;
+      WindowCloseController.toggleMaximize();
+      return;
+    }
+    this.lastTitleBarDownMs = now;
+    WindowCloseController.startWindowMoving();
   }
 
   private onPendingTabTick(): void {
@@ -691,7 +726,7 @@ struct Index {
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 22, bottom: 18 })
+      .padding({ left: 14, right: 14, top: this.immersiveDecorActive ? 28 : 22, bottom: 18 })
     } else {
       Column() {
         Image($r('app.media.logo'))
@@ -701,7 +736,7 @@ struct Index {
       }
       .width('100%')
       .alignItems(HorizontalAlign.Center)
-      .padding({ top: 22, bottom: 18 })
+      .padding({ top: this.immersiveDecorActive ? 28 : 22, bottom: 18 })
     }
   }
 
@@ -819,8 +854,32 @@ struct Index {
           this.scheduleOpenClipToastSettings();
         })
       }
-      .margin({ top: 18, right: 20 })
+      .margin({ top: this.immersiveDecorActive ? this.titleBarHeightVp + 8 : 18, right: 20 })
       .zIndex(50)
+    }
+  }
+
+  // 方案 A：顶部透明拖动热区（左侧覆盖到三键区左边缘，按住拖动窗口 / 双击最大化还原）
+  @Builder
+  windowDragStrip() {
+    if (this.immersiveDecorActive) {
+      Row() {
+        Row()
+          .layoutWeight(1)
+          .height(28)
+          .backgroundColor(Color.Transparent)
+          .onTouch((event: TouchEvent) => {
+            this.handleTitleStripTouch(event);
+          })
+        Row()
+          .width(this.titleButtonReservedVp())
+          .height(28)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width('100%')
+      .height(28)
+      .hitTestBehavior(HitTestMode.Transparent)
+      .zIndex(40)
     }
   }
 
@@ -890,82 +949,88 @@ struct Index {
           }
         })
 
-        if (this.currentTab === 12) {
-          Column() {
-            FilesPage()
-          }
-          .layoutWeight(1)
-          .height('100%')
-        } else if (this.currentTab === 4) {
-          Column() {
-            NotesPage()
-          }
-          .layoutWeight(1)
-          .height('100%')
-        } else if (this.currentTab === 15) {
-          Column() {
-            SettingsPage({
-              onOpenTab: (tab: number): void => {
-                this.currentTab = tab;
-              }
-            })
-          }
-          .layoutWeight(1)
-          .height('100%')
-        } else {
-          Scroll() {
+        Column() {
+          if (this.currentTab === 12) {
             Column() {
-              if (this.currentTab === 0) {
-                HomePage({
-                  onOpenTab: (tab: number): void => {
-                    this.currentTab = tab;
-                  }
-                })
-              } else if (this.currentTab === 1) {
-                AgentPage()
-              } else if (this.currentTab === 2) {
-                CalendarPage()
-              } else if (this.currentTab === 3) {
-                ProjectsPage()
-              } else if (this.currentTab === 14) {
-                // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
-                // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
-                SchedulePage()
-              } else if (this.currentTab === 5) {
-                ScheduledTasksPage()
-              } else if (this.currentTab === 6) {
-                Column() {
-                  TeamPage()
-                }
-                .width('100%')
-                .height('100%')
-              } else if (this.currentTab === 7) {
-                GroupsPage()
-              } else if (this.currentTab === 8) {
-                ModelsPage()
-              } else if (this.currentTab === 9) {
-                OpenClawPage()
-              } else if (this.currentTab === 10) {
-                SkillsPage()
-              } else if (this.currentTab === 11) {
-                TerminalPage()
-              } else {
-                ActivityPage()
-              }
+              FilesPage()
             }
             .width('100%')
-            .constraintSize({ minHeight: '100%' })
-            .alignItems(HorizontalAlign.Center)
+            .layoutWeight(1)
+          } else if (this.currentTab === 4) {
+            Column() {
+              NotesPage()
+            }
+            .width('100%')
+            .layoutWeight(1)
+          } else if (this.currentTab === 15) {
+            Column() {
+              SettingsPage({
+                onOpenTab: (tab: number): void => {
+                  this.currentTab = tab;
+                }
+              })
+            }
+            .width('100%')
+            .layoutWeight(1)
+          } else {
+            Scroll() {
+              Column() {
+                if (this.currentTab === 0) {
+                  HomePage({
+                    onOpenTab: (tab: number): void => {
+                      this.currentTab = tab;
+                    }
+                  })
+                } else if (this.currentTab === 1) {
+                  AgentPage()
+                } else if (this.currentTab === 2) {
+                  CalendarPage()
+                } else if (this.currentTab === 3) {
+                  ProjectsPage()
+                } else if (this.currentTab === 14) {
+                  // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
+                  // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
+                  SchedulePage()
+                } else if (this.currentTab === 5) {
+                  ScheduledTasksPage()
+                } else if (this.currentTab === 6) {
+                  Column() {
+                    TeamPage()
+                  }
+                  .width('100%')
+                  .height('100%')
+                } else if (this.currentTab === 7) {
+                  GroupsPage()
+                } else if (this.currentTab === 8) {
+                  ModelsPage()
+                } else if (this.currentTab === 9) {
+                  OpenClawPage()
+                } else if (this.currentTab === 10) {
+                  SkillsPage()
+                } else if (this.currentTab === 11) {
+                  TerminalPage()
+                } else {
+                  ActivityPage()
+                }
+              }
+              .width('100%')
+              .constraintSize({ minHeight: '100%' })
+              .alignItems(HorizontalAlign.Center)
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
           }
-          .layoutWeight(1)
-          .height('100%')
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
         }
+        .layoutWeight(1)
+        .height('100%')
+        .padding({ top: this.immersiveDecorActive ? 18 : 0 })
       }
       .width('100%')
       .height('100%')
 
+      this.windowDragStrip()
       this.clipToastOverlay()
     }
     .width('100%')

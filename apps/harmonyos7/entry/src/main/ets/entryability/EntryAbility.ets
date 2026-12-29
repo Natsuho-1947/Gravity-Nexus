@@ -130,6 +130,8 @@ export default class EntryAbility extends UIAbility {
       } else {
         ClipboardSyncEngine.refreshReadPermissionState().catch(() => {});
       }
+      const isDarkSurface: boolean = AppStorage.get<string>('gnx_text_light') === '1';
+      WindowCloseController.applyImmersiveDecor(isDarkSurface);
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
     });
   }
