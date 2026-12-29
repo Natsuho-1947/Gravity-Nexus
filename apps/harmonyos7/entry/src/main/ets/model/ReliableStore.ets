@@ -59,7 +59,8 @@ export class ReliableStore {
     'gnx_clipboard_state',
     'gnx_notes_sync_enabled', 'gnx_notes_state',
     'gnx_custom_color_slots',
-    'gnx_notify_enabled', 'gnx_notify_proposals', 'gnx_notify_lead_minutes'];
+    'gnx_notify_enabled', 'gnx_notify_proposals', 'gnx_notify_lead_minutes',
+    'gnx_privacy_accepted_version'];
   private static readonly NUMBER_KEYS: string[] = ['gnx_last_registry_rev', 'gnx_sync_schema'];
   private static filePath: string = '';
   private static data: Record<string, string> = {};
