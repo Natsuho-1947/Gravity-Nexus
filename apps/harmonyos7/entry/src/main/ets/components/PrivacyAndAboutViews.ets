@@ -406,7 +406,6 @@ export struct AboutSoftwareSection {
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @State private selectedPlatform: string = 'macos'; // 'macos' | 'windows'
   @State private macBundled: boolean = false;
-  @State private winBundled: boolean = false;
   @State private exporting: boolean = false;
   @State private exportMsg: string = '';
   @State private exportIsError: boolean = false;
@@ -434,23 +433,17 @@ export struct AboutSoftwareSection {
     SyncBundleExporter.hasBundledPackage(ctx, 'macos').then((ok: boolean) => {
       this.macBundled = ok;
     });
-    SyncBundleExporter.hasBundledPackage(ctx, 'windows').then((ok: boolean) => {
-      this.winBundled = ok;
-    });
   }
 
-  private currentPlatformBundled(): boolean {
-    return this.selectedPlatform === 'windows' ? this.winBundled : this.macBundled;
-  }
-
-  private platformBorderColor(platform: string): ResourceColor {
-    return this.selectedPlatform === platform
-      ? ThemeStore.accent(this.themeId)
-      : $r('app.color.gnx_separator');
-  }
-
-  private runExport(): void {
-    if (this.exporting || this.selectedPlatform === 'windows') {
+  private runExport(platform: string = this.selectedPlatform): void {
+    this.selectedPlatform = platform;
+    if (this.exporting) {
+      return;
+    }
+    if (platform === 'windows') {
+      this.exportIsError = false;
+      this.exportMsg = 'Windows端GNX Sync (待更新)';
+      this.onStatus(this.exportMsg);
       return;
     }
     this.exporting = true;
@@ -561,123 +554,60 @@ export struct AboutSoftwareSection {
         .padding(16)
       }
 
-      // 一键保存 Sync 端配套包
+      // GNX Sync 同步端提取
       GlassCard() {
-        Column({ space: 12 }) {
-          Row({ space: 8 }) {
+        Column({ space: 10 }) {
+          Row({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.folder_fill'))
               .fontSize(16)
               .fontColor([ThemeStore.accent(this.themeId)])
-            Text('一键保存 Sync 端')
-              .fontSize(15)
+            Text('GNX Sync同步端提取')
+              .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
-            Text(this.selectedPlatform === 'windows'
-              ? '待更新'
-              : (this.currentPlatformBundled() ? '已内置' : '待内置'))
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.selectedPlatform !== 'windows' && this.currentPlatformBundled()
-                ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight))
-              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-              .borderRadius(99)
-              .backgroundColor(ThemeStore.navBg(this.themeId))
-          }
-          .width('100%')
-
-          Text('选择对应平台后，将内置 Sync 端压缩包直接解压保存到你选择的文件夹（用于电脑端数据同步与转发）。')
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(ThemeStore.textSecondary(this.textLight))
-            .width('100%')
-
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-            MacFloat({ radius: 9 }) {
-              Text('macOS 版')
-                .fontSize(12)
-                .fontWeight(this.selectedPlatform === 'macos' ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.selectedPlatform === 'macos'
-                  ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
-                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-                .borderRadius(9)
-                .backgroundColor(this.selectedPlatform === 'macos'
-                  ? ThemeStore.navBg(this.themeId) : Color.Transparent)
-                .border({
-                  width: 1,
-                  color: this.platformBorderColor('macos')
-                })
-                .onClick(() => {
-                  this.selectedPlatform = 'macos';
-                  this.exportMsg = '';
-                })
-            }
-            .margin({ right: 8, bottom: 6 })
 
             MacFloat({ radius: 9 }) {
-              Text('Windows端GNX Sync (待更新)')
-                .fontSize(12)
-                .fontWeight(this.selectedPlatform === 'windows' ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.selectedPlatform === 'windows'
-                  ? ThemeStore.textSecondary(this.textLight) : ThemeStore.textTertiary(this.textLight))
-                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-                .borderRadius(9)
-                .backgroundColor(this.selectedPlatform === 'windows'
-                  ? ThemeStore.navBg(this.themeId) : Color.Transparent)
-                .border({
-                  width: 1,
-                  color: this.platformBorderColor('windows')
-                })
-                .onClick(() => {
-                  this.selectedPlatform = 'windows';
-                  this.exportMsg = '';
-                })
-            }
-            .margin({ right: 8, bottom: 6 })
-          }
-          .width('100%')
-
-          Row() {
-            Blank()
-            MacFloat({ radius: 9 }) {
-              Text(this.selectedPlatform === 'windows'
-                ? '敬请期待'
-                : (this.exporting ? '解压中…' : '选择文件夹并保存'))
+              Text(this.exporting && this.selectedPlatform === 'macos' ? '解压中…' : 'MacOS版')
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(this.selectedPlatform === 'windows'
-                  ? ThemeStore.textTertiary(this.textLight) : '#FFFFFF')
+                .fontColor(this.macBundled ? '#FFFFFF' : ThemeStore.accent(this.themeId))
                 .padding({ left: 14, right: 14, top: 7, bottom: 7 })
                 .borderRadius(9)
-                .backgroundColor(this.selectedPlatform === 'windows'
-                  ? ThemeStore.navBg(this.themeId) : ThemeStore.accent(this.themeId))
+                .backgroundColor(this.macBundled
+                  ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
                 .opacity(this.exporting ? 0.5 : 1)
                 .onClick(() => {
-                  this.runExport();
+                  this.runExport('macos');
+                })
+            }
+
+            MacFloat({ radius: 9 }) {
+              Text('Windows版')
+                .fontSize(12)
+                .fontWeight(FontWeight.Normal)
+                .fontColor(ThemeStore.textTertiary(this.textLight))
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .borderRadius(9)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+                .onClick(() => {
+                  this.runExport('windows');
                 })
             }
           }
           .width('100%')
-
-          if (this.selectedPlatform === 'windows') {
-            Text('Windows 端 GNX Sync 正在规划中，目前请先使用 macOS 版。')
-              .fontSize(11)
-              .lineHeight(17)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
-              .width('100%')
-          } else if (!this.currentPlatformBundled()) {
-            Text('提示：当前构建暂未打入 rawfile/' + SyncBundleExporter.rawfileNameOf('macos')
-              + '，放入对应 zip 后重新打包即可直接解压导出；目前可前往 GitHub 仓库获取。')
-              .fontSize(11)
-              .lineHeight(17)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
-              .width('100%')
-          }
 
           if (this.exportMsg !== '') {
             Text(this.exportMsg)
               .fontSize(11)
-              .fontColor(this.exportIsError ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId))
+              .fontColor(this.exportIsError ? $r('app.color.gnx_error') : ThemeStore.textSecondary(this.textLight))
+              .width('100%')
+          } else if (!this.macBundled) {
+            Text('提示：当前构建暂未内置 rawfile/' + SyncBundleExporter.rawfileNameOf('macos')
+              + '；Windows端GNX Sync (待更新)。')
+              .fontSize(11)
+              .lineHeight(17)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
               .width('100%')
           }
         }
