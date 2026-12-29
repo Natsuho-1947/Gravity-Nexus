@@ -450,7 +450,7 @@ export struct AboutSoftwareSection {
   }
 
   private runExport(): void {
-    if (this.exporting) {
+    if (this.exporting || this.selectedPlatform === 'windows') {
       return;
     }
     this.exporting = true;
@@ -573,10 +573,12 @@ export struct AboutSoftwareSection {
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeStore.textPrimary(this.textLight))
               .layoutWeight(1)
-            Text(this.currentPlatformBundled() ? '已内置' : '待内置')
+            Text(this.selectedPlatform === 'windows'
+              ? '待更新'
+              : (this.currentPlatformBundled() ? '已内置' : '待内置'))
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.currentPlatformBundled()
+              .fontColor(this.selectedPlatform !== 'windows' && this.currentPlatformBundled()
                 ? ThemeStore.accent(this.themeId) : ThemeStore.textTertiary(this.textLight))
               .padding({ left: 8, right: 8, top: 2, bottom: 2 })
               .borderRadius(99)
@@ -590,7 +592,7 @@ export struct AboutSoftwareSection {
             .fontColor(ThemeStore.textSecondary(this.textLight))
             .width('100%')
 
-          Row({ space: 8 }) {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
             MacFloat({ radius: 9 }) {
               Text('macOS 版')
                 .fontSize(12)
@@ -610,13 +612,14 @@ export struct AboutSoftwareSection {
                   this.exportMsg = '';
                 })
             }
+            .margin({ right: 8, bottom: 6 })
 
             MacFloat({ radius: 9 }) {
-              Text('Windows 版')
+              Text('Windows端GNX Sync (待更新)')
                 .fontSize(12)
                 .fontWeight(this.selectedPlatform === 'windows' ? FontWeight.Medium : FontWeight.Normal)
                 .fontColor(this.selectedPlatform === 'windows'
-                  ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+                  ? ThemeStore.textSecondary(this.textLight) : ThemeStore.textTertiary(this.textLight))
                 .padding({ left: 14, right: 14, top: 7, bottom: 7 })
                 .borderRadius(9)
                 .backgroundColor(this.selectedPlatform === 'windows'
@@ -630,17 +633,24 @@ export struct AboutSoftwareSection {
                   this.exportMsg = '';
                 })
             }
+            .margin({ right: 8, bottom: 6 })
+          }
+          .width('100%')
 
+          Row() {
             Blank()
-
             MacFloat({ radius: 9 }) {
-              Text(this.exporting ? '解压中…' : '选择文件夹并保存')
+              Text(this.selectedPlatform === 'windows'
+                ? '敬请期待'
+                : (this.exporting ? '解压中…' : '选择文件夹并保存'))
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFF')
+                .fontColor(this.selectedPlatform === 'windows'
+                  ? ThemeStore.textTertiary(this.textLight) : '#FFFFFF')
                 .padding({ left: 14, right: 14, top: 7, bottom: 7 })
                 .borderRadius(9)
-                .backgroundColor(ThemeStore.accent(this.themeId))
+                .backgroundColor(this.selectedPlatform === 'windows'
+                  ? ThemeStore.navBg(this.themeId) : ThemeStore.accent(this.themeId))
                 .opacity(this.exporting ? 0.5 : 1)
                 .onClick(() => {
                   this.runExport();
@@ -649,8 +659,14 @@ export struct AboutSoftwareSection {
           }
           .width('100%')
 
-          if (!this.currentPlatformBundled()) {
-            Text('提示：当前构建暂未打入 rawfile/' + SyncBundleExporter.rawfileNameOf(this.selectedPlatform)
+          if (this.selectedPlatform === 'windows') {
+            Text('Windows 端 GNX Sync 正在规划中，目前请先使用 macOS 版。')
+              .fontSize(11)
+              .lineHeight(17)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
+              .width('100%')
+          } else if (!this.currentPlatformBundled()) {
+            Text('提示：当前构建暂未打入 rawfile/' + SyncBundleExporter.rawfileNameOf('macos')
               + '，放入对应 zip 后重新打包即可直接解压导出；目前可前往 GitHub 仓库获取。')
               .fontSize(11)
               .lineHeight(17)
