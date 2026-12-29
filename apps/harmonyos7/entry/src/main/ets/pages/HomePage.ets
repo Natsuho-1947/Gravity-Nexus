@@ -43,44 +43,42 @@ struct ClipActionEdgeButton {
   @Prop reduceMotion: boolean = false;
   onHoverStateChange: (isHover: boolean) => void = (_isHover: boolean) => {
   };
-  onAction: (expandedAtDown: boolean) => void = (_expandedAtDown: boolean) => {
+  onPressStateChange: (isPressed: boolean) => void = (_isPressed: boolean) => {
   };
-  @State private hovered: boolean = false;
-  private expandedAtDown: boolean = false;
+  onAction: () => void = () => {
+  };
 
   build() {
     Column({ space: 2 }) {
       SymbolGlyph(this.icon)
         .fontSize(12)
         .fontColor([this.isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId)])
-      if (this.expanded || this.hovered) {
+      if (this.expanded) {
         Text(this.label)
           .fontSize(9)
           .fontColor(this.isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId))
           .maxLines(1)
       }
     }
-    .width((this.expanded || this.hovered) ? 52 : 28)
+    .width(this.expanded ? 48 : 22)
     .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .height(52)
     .justifyContent(FlexAlign.Center)
     .borderRadius(this.isRightEdge ? { topRight: 10, bottomRight: 10 } : 0)
-    .backgroundColor((this.expanded || this.hovered) ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
+    .backgroundColor(this.expanded ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
     .clip(true)
     .onHover((isHover: boolean) => {
-      this.hovered = isHover;
       this.onHoverStateChange(isHover);
     })
     .onTouch((ev: TouchEvent) => {
       if (ev.type === TouchType.Down) {
-        // 在抬笔触发 onHover(false) 之前快照展开状态，避免手写笔点击被误判成“未展开”吞掉
-        this.expandedAtDown = this.expanded || this.hovered;
+        this.onPressStateChange(true);
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        this.onPressStateChange(false);
       }
     })
     .onClick(() => {
-      const wasExpanded: boolean = this.expandedAtDown || this.expanded || this.hovered;
-      this.expandedAtDown = false;
-      this.onAction(wasExpanded);
+      this.onAction();
     })
   }
 }
@@ -113,7 +111,9 @@ export struct HomePage {
   private mapPressedRowKey: string = '';
   private hoverCollapseTimer: number = -1;
   private pressReleaseTimer: number = -1;
-  private clipBtnCollapseTimer: number = -1;
+  private clipPressedKey: string = '';
+  private clipHoverCollapseTimer: number = -1;
+  private clipPressReleaseTimer: number = -1;
   private clipBtnPinnedUntil: number = 0;
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
@@ -152,11 +152,64 @@ export struct HomePage {
   }
 
   private clearClipBtnTimer(): void {
-    if (this.clipBtnCollapseTimer !== -1) {
-      clearTimeout(this.clipBtnCollapseTimer);
-      this.clipBtnCollapseTimer = -1;
+    if (this.clipHoverCollapseTimer !== -1) {
+      clearTimeout(this.clipHoverCollapseTimer);
+      this.clipHoverCollapseTimer = -1;
     }
+    if (this.clipPressReleaseTimer !== -1) {
+      clearTimeout(this.clipPressReleaseTimer);
+      this.clipPressReleaseTimer = -1;
+    }
+    this.clipPressedKey = '';
     this.clipBtnPinnedUntil = 0;
+  }
+
+  private handleClipBtnHover(key: string, isHover: boolean): void {
+    if (isHover) {
+      if (this.clipHoverCollapseTimer !== -1) {
+        clearTimeout(this.clipHoverCollapseTimer);
+        this.clipHoverCollapseTimer = -1;
+      }
+      this.hoveredClipBtn = key;
+      return;
+    }
+    if (this.clipHoverCollapseTimer !== -1) {
+      clearTimeout(this.clipHoverCollapseTimer);
+      this.clipHoverCollapseTimer = -1;
+    }
+    // 复用首页地图边条的已验证方案：延迟 220ms 收起，防止 M-Pencil 悬停转落笔瞬间的 onHover(false) 提前缩回
+    this.clipHoverCollapseTimer = setTimeout(() => {
+      this.clipHoverCollapseTimer = -1;
+      if (this.hoveredClipBtn === key && this.clipPressedKey !== key && Date.now() >= this.clipBtnPinnedUntil) {
+        this.hoveredClipBtn = '';
+      }
+    }, 220);
+  }
+
+  private handleClipBtnPress(key: string, isPressed: boolean): void {
+    if (isPressed) {
+      if (this.clipHoverCollapseTimer !== -1) {
+        clearTimeout(this.clipHoverCollapseTimer);
+        this.clipHoverCollapseTimer = -1;
+      }
+      if (this.clipPressReleaseTimer !== -1) {
+        clearTimeout(this.clipPressReleaseTimer);
+        this.clipPressReleaseTimer = -1;
+      }
+      this.clipPressedKey = key;
+      return;
+    }
+    if (this.clipPressReleaseTimer !== -1) {
+      clearTimeout(this.clipPressReleaseTimer);
+      this.clipPressReleaseTimer = -1;
+    }
+    // 抬笔后保留 120ms 锁定窗口，保证 onClick 读取到展开状态
+    this.clipPressReleaseTimer = setTimeout(() => {
+      this.clipPressReleaseTimer = -1;
+      if (this.clipPressedKey === key) {
+        this.clipPressedKey = '';
+      }
+    }, 120);
   }
 
   private clearHoverTimer(): void {
@@ -780,22 +833,16 @@ export struct HomePage {
       themeId: this.themeId,
       reduceMotion: ThemeStore.isReduceMotion(),
       onHoverStateChange: (isHover: boolean): void => {
-        if (isHover) {
-          this.hoveredClipBtn = key;
-        } else if (this.hoveredClipBtn === key && Date.now() >= this.clipBtnPinnedUntil) {
-          this.hoveredClipBtn = '';
-        }
+        this.handleClipBtnHover(key, isHover);
       },
-      onAction: (expandedAtDown: boolean): void => {
-        // 非危险操作（手动拉取）：单次点击直接执行，不被手写笔 hover 时序吞掉
-        if (!isDanger) {
-          this.clearClipBtnTimer();
-          this.hoveredClipBtn = '';
-          onAction();
-          return;
-        }
-        // 危险操作（清空云端）：按 TouchDown 快照判定是否已展开；首次点击则固定展开 3s 防抬笔立刻缩回
-        if (expandedAtDown || this.hoveredClipBtn === key) {
+      onPressStateChange: (isPressed: boolean): void => {
+        this.handleClipBtnPress(key, isPressed);
+      },
+      onAction: (): void => {
+        // 复用地图边条逻辑：悬停/靠近已展开则直接执行；
+        // 非危险操作（手动拉取）单次点击也直接执行；
+        // 危险操作（清空云端）若未展开则展开并锁定 3s，避免抬笔瞬缩。
+        if (!isDanger || this.hoveredClipBtn === key) {
           this.clearClipBtnTimer();
           this.hoveredClipBtn = '';
           onAction();
@@ -804,10 +851,10 @@ export struct HomePage {
         this.clearClipBtnTimer();
         this.hoveredClipBtn = key;
         this.clipBtnPinnedUntil = Date.now() + 3000;
-        this.clipBtnCollapseTimer = setTimeout(() => {
-          this.clipBtnCollapseTimer = -1;
+        this.clipHoverCollapseTimer = setTimeout(() => {
+          this.clipHoverCollapseTimer = -1;
           this.clipBtnPinnedUntil = 0;
-          if (this.hoveredClipBtn === key) {
+          if (this.hoveredClipBtn === key && this.clipPressedKey !== key) {
             this.hoveredClipBtn = '';
           }
         }, 3000);
