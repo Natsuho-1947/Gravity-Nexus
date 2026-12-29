@@ -2637,6 +2637,8 @@ export struct SchedulePage {
         this.calendarMsg = '同步进行中，完成后会自动补同步一轮';
       } else if (r.skippedReason === 'unavailable') {
         this.calendarMsg = '系统日历不可用，已跳过同步';
+      } else if (r.skippedReason === 'readFailed') {
+        this.calendarMsg = '系统日历读取失败，本轮已跳过';
       } else {
         this.calendarMsg = '已同步：新增 ' + r.added + ' · 更新 ' + r.updated +
           ' · 删除 ' + r.removed + ' · 重建 ' + r.recreated;

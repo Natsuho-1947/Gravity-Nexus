@@ -308,7 +308,8 @@ export class CalendarSync {
   private static autoAuthAttempted: boolean = false;
 
   static isSyncable(s: Schedule): boolean {
-    return s.status !== 'cancelled' && s.status !== 'proposed' && s.status !== 'done' && s.date !== '';
+    const st: string = s.status.trim().toLowerCase();
+    return st !== 'cancelled' && st !== 'proposed' && st !== 'done' && s.date.trim() !== '';
   }
 
   static async syncAll(schedules: Schedule[], bridge: CalendarBridge | null = null): Promise<CalendarSyncReport> {
@@ -386,6 +387,7 @@ export class CalendarSync {
       }
     }
 
+    const orphanIds: string[] = [];
     for (const s of schedules) {
       if (CalendarSync.isSyncable(s)) {
         liveIds.add(s.id);
@@ -474,16 +476,23 @@ export class CalendarSync {
         }
         report.skipped++;
       } else {
-        // 已取消 / 提案 / 无日期：若曾同步则移除系统事件并解绑
+        // 已取消 / 已完成 / 提案 / 无日期：若曾同步则移除系统事件并解绑；若无映射则记录做孤儿兜底清理
         const stale: CalendarLink | undefined = byId.get(s.id);
         if (stale !== undefined && stale.eventId >= 0) {
           await b.deleteEvent(stale.eventId);
           byId.delete(s.id);
           report.removed++;
+        } else {
+          orphanIds.push(s.id);
         }
-        // PR #20 复审 P2：已取消/不可同步日程的残留冲突一并清理
+        // PR #20 复审 P2：已取消/已完成/不可同步日程的残留冲突一并清理
         CalendarConflictStore.remove(s.id);
       }
+    }
+
+    if (orphanIds.length > 0 && b.deleteEventsByGnxIds !== undefined) {
+      const purged: number = await b.deleteEventsByGnxIds(orphanIds);
+      report.removed += purged;
     }
 
     // GNX 中已彻底删除的日程（deleteOne）→ 移除系统事件并解绑
