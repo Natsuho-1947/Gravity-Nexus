@@ -35,6 +35,7 @@ const TAG = 'GNX';
 @Component
 struct ClipActionEdgeButton {
   @Prop expanded: boolean = false;
+  @Prop btnHeight: number = 52;
   isRightEdge: boolean = false;
   icon: Resource = $r('sys.symbol.arrow_2_circlepath');
   label: string = '';
@@ -43,32 +44,39 @@ struct ClipActionEdgeButton {
   @Prop reduceMotion: boolean = false;
   onHoverStateChange: (isHover: boolean) => void = (_isHover: boolean) => {
   };
+  onPressStateChange: (isPressed: boolean) => void = (_isPressed: boolean) => {
+  };
   onAction: () => void = () => {
   };
-  @State private hovered: boolean = false;
 
   build() {
     Column({ space: 2 }) {
       SymbolGlyph(this.icon)
         .fontSize(12)
         .fontColor([this.isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId)])
-      if (this.expanded || this.hovered) {
+      if (this.expanded) {
         Text(this.label)
           .fontSize(9)
           .fontColor(this.isDanger ? $r('app.color.gnx_error') : ThemeStore.accent(this.themeId))
           .maxLines(1)
       }
     }
-    .width((this.expanded || this.hovered) ? 48 : 22)
+    .width(this.expanded ? 48 : 22)
     .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
-    .height(52)
+    .height(this.btnHeight)
     .justifyContent(FlexAlign.Center)
     .borderRadius(this.isRightEdge ? { topRight: 10, bottomRight: 10 } : 0)
-    .backgroundColor((this.expanded || this.hovered) ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
+    .backgroundColor(this.expanded ? ThemeStore.navBg(this.themeId) : $r('app.color.gnx_glass_border'))
     .clip(true)
     .onHover((isHover: boolean) => {
-      this.hovered = isHover;
       this.onHoverStateChange(isHover);
+    })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        this.onPressStateChange(true);
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        this.onPressStateChange(false);
+      }
     })
     .onClick(() => {
       this.onAction();
@@ -98,12 +106,17 @@ export struct HomePage {
   @State mapMsg: string = ''; // PR #21：首页地图跳转降级提示
   @State hoverRowId: string = ''; // 右侧地图边条悬停展开的行
   @State hoveredClipBtn: string = ''; // 'pull' | 'clear' | ''
+  @State clipRowHeight: number = 52;
   @State clipBusy: boolean = false;
   @State clipActionHint: string = '';
   @State proposals: Schedule[] = []; // PR #16 收尾：Agent 待审批日程提案（首页「待审批」卡）
   private mapPressedRowKey: string = '';
   private hoverCollapseTimer: number = -1;
   private pressReleaseTimer: number = -1;
+  private clipPressedKey: string = '';
+  private clipHoverCollapseTimer: number = -1;
+  private clipPressReleaseTimer: number = -1;
+  private clipBtnPinnedUntil: number = 0;
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
@@ -137,6 +150,68 @@ export struct HomePage {
   aboutToDisappear(): void {
     this.clearHoverTimer();
     this.clearPressTimer();
+    this.clearClipBtnTimer();
+  }
+
+  private clearClipBtnTimer(): void {
+    if (this.clipHoverCollapseTimer !== -1) {
+      clearTimeout(this.clipHoverCollapseTimer);
+      this.clipHoverCollapseTimer = -1;
+    }
+    if (this.clipPressReleaseTimer !== -1) {
+      clearTimeout(this.clipPressReleaseTimer);
+      this.clipPressReleaseTimer = -1;
+    }
+    this.clipPressedKey = '';
+    this.clipBtnPinnedUntil = 0;
+  }
+
+  private handleClipBtnHover(key: string, isHover: boolean): void {
+    if (isHover) {
+      if (this.clipHoverCollapseTimer !== -1) {
+        clearTimeout(this.clipHoverCollapseTimer);
+        this.clipHoverCollapseTimer = -1;
+      }
+      this.hoveredClipBtn = key;
+      return;
+    }
+    if (this.clipHoverCollapseTimer !== -1) {
+      clearTimeout(this.clipHoverCollapseTimer);
+      this.clipHoverCollapseTimer = -1;
+    }
+    // 复用首页地图边条的已验证方案：延迟 220ms 收起，防止 M-Pencil 悬停转落笔瞬间的 onHover(false) 提前缩回
+    this.clipHoverCollapseTimer = setTimeout(() => {
+      this.clipHoverCollapseTimer = -1;
+      if (this.hoveredClipBtn === key && this.clipPressedKey !== key && Date.now() >= this.clipBtnPinnedUntil) {
+        this.hoveredClipBtn = '';
+      }
+    }, 220);
+  }
+
+  private handleClipBtnPress(key: string, isPressed: boolean): void {
+    if (isPressed) {
+      if (this.clipHoverCollapseTimer !== -1) {
+        clearTimeout(this.clipHoverCollapseTimer);
+        this.clipHoverCollapseTimer = -1;
+      }
+      if (this.clipPressReleaseTimer !== -1) {
+        clearTimeout(this.clipPressReleaseTimer);
+        this.clipPressReleaseTimer = -1;
+      }
+      this.clipPressedKey = key;
+      return;
+    }
+    if (this.clipPressReleaseTimer !== -1) {
+      clearTimeout(this.clipPressReleaseTimer);
+      this.clipPressReleaseTimer = -1;
+    }
+    // 抬笔后保留 120ms 锁定窗口，保证 onClick 读取到展开状态
+    this.clipPressReleaseTimer = setTimeout(() => {
+      this.clipPressReleaseTimer = -1;
+      if (this.clipPressedKey === key) {
+        this.clipPressedKey = '';
+      }
+    }, 120);
   }
 
   private clearHoverTimer(): void {
@@ -753,6 +828,7 @@ export struct HomePage {
     onAction: () => void) {
     ClipActionEdgeButton({
       expanded: this.hoveredClipBtn === key,
+      btnHeight: this.clipRowHeight,
       isRightEdge: isRightEdge,
       icon: icon,
       label: label,
@@ -760,19 +836,31 @@ export struct HomePage {
       themeId: this.themeId,
       reduceMotion: ThemeStore.isReduceMotion(),
       onHoverStateChange: (isHover: boolean): void => {
-        if (isHover) {
-          this.hoveredClipBtn = key;
-        } else if (this.hoveredClipBtn === key) {
-          this.hoveredClipBtn = '';
-        }
+        this.handleClipBtnHover(key, isHover);
+      },
+      onPressStateChange: (isPressed: boolean): void => {
+        this.handleClipBtnPress(key, isPressed);
       },
       onAction: (): void => {
-        if (this.hoveredClipBtn !== key) {
-          this.hoveredClipBtn = key;
+        // 复用地图边条逻辑：悬停/靠近已展开则直接执行；
+        // 非危险操作（手动拉取）单次点击也直接执行；
+        // 危险操作（清空云端）若未展开则展开并锁定 3s，避免抬笔瞬缩。
+        if (!isDanger || this.hoveredClipBtn === key) {
+          this.clearClipBtnTimer();
+          this.hoveredClipBtn = '';
+          onAction();
           return;
         }
-        this.hoveredClipBtn = '';
-        onAction();
+        this.clearClipBtnTimer();
+        this.hoveredClipBtn = key;
+        this.clipBtnPinnedUntil = Date.now() + 3000;
+        this.clipHoverCollapseTimer = setTimeout(() => {
+          this.clipHoverCollapseTimer = -1;
+          this.clipBtnPinnedUntil = 0;
+          if (this.hoveredClipBtn === key && this.clipPressedKey !== key) {
+            this.hoveredClipBtn = '';
+          }
+        }, 3000);
       }
     })
   }
@@ -853,6 +941,13 @@ export struct HomePage {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
             .padding({ left: 10, right: 8, top: 7, bottom: 7 })
+            .onAreaChange((_oldArea: Area, newArea: Area) => {
+              const measured: number = typeof newArea.height === 'number' ? newArea.height : 52;
+              const nextH: number = measured > 52 ? measured : 52;
+              if (Math.abs(nextH - this.clipRowHeight) > 0.5) {
+                this.clipRowHeight = nextH;
+              }
+            })
 
             Row({ space: 1 }) {
               this.clipActionEdgePill(
