@@ -43,9 +43,10 @@ struct ClipActionEdgeButton {
   @Prop reduceMotion: boolean = false;
   onHoverStateChange: (isHover: boolean) => void = (_isHover: boolean) => {
   };
-  onAction: () => void = () => {
+  onAction: (expandedAtDown: boolean) => void = (_expandedAtDown: boolean) => {
   };
   @State private hovered: boolean = false;
+  private expandedAtDown: boolean = false;
 
   build() {
     Column({ space: 2 }) {
@@ -59,7 +60,7 @@ struct ClipActionEdgeButton {
           .maxLines(1)
       }
     }
-    .width((this.expanded || this.hovered) ? 48 : 22)
+    .width((this.expanded || this.hovered) ? 52 : 28)
     .animation({ duration: this.reduceMotion ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .height(52)
     .justifyContent(FlexAlign.Center)
@@ -70,8 +71,16 @@ struct ClipActionEdgeButton {
       this.hovered = isHover;
       this.onHoverStateChange(isHover);
     })
+    .onTouch((ev: TouchEvent) => {
+      if (ev.type === TouchType.Down) {
+        // 在抬笔触发 onHover(false) 之前快照展开状态，避免手写笔点击被误判成“未展开”吞掉
+        this.expandedAtDown = this.expanded || this.hovered;
+      }
+    })
     .onClick(() => {
-      this.onAction();
+      const wasExpanded: boolean = this.expandedAtDown || this.expanded || this.hovered;
+      this.expandedAtDown = false;
+      this.onAction(wasExpanded);
     })
   }
 }
@@ -104,6 +113,8 @@ export struct HomePage {
   private mapPressedRowKey: string = '';
   private hoverCollapseTimer: number = -1;
   private pressReleaseTimer: number = -1;
+  private clipBtnCollapseTimer: number = -1;
+  private clipBtnPinnedUntil: number = 0;
   // Issue #4：应用回前台（EntryAbility.onForeground）广播的 tick——
   // 首页停留可见时跨过截止日/跨午夜后，回前台立即按新日期重算超时/行程列表。
   @StorageLink('gnx_foreground_tick') @Watch('onForegroundTick') foregroundTick: number = 0;
@@ -137,6 +148,15 @@ export struct HomePage {
   aboutToDisappear(): void {
     this.clearHoverTimer();
     this.clearPressTimer();
+    this.clearClipBtnTimer();
+  }
+
+  private clearClipBtnTimer(): void {
+    if (this.clipBtnCollapseTimer !== -1) {
+      clearTimeout(this.clipBtnCollapseTimer);
+      this.clipBtnCollapseTimer = -1;
+    }
+    this.clipBtnPinnedUntil = 0;
   }
 
   private clearHoverTimer(): void {
@@ -762,17 +782,35 @@ export struct HomePage {
       onHoverStateChange: (isHover: boolean): void => {
         if (isHover) {
           this.hoveredClipBtn = key;
-        } else if (this.hoveredClipBtn === key) {
+        } else if (this.hoveredClipBtn === key && Date.now() >= this.clipBtnPinnedUntil) {
           this.hoveredClipBtn = '';
         }
       },
-      onAction: (): void => {
-        if (this.hoveredClipBtn !== key) {
-          this.hoveredClipBtn = key;
+      onAction: (expandedAtDown: boolean): void => {
+        // 非危险操作（手动拉取）：单次点击直接执行，不被手写笔 hover 时序吞掉
+        if (!isDanger) {
+          this.clearClipBtnTimer();
+          this.hoveredClipBtn = '';
+          onAction();
           return;
         }
-        this.hoveredClipBtn = '';
-        onAction();
+        // 危险操作（清空云端）：按 TouchDown 快照判定是否已展开；首次点击则固定展开 3s 防抬笔立刻缩回
+        if (expandedAtDown || this.hoveredClipBtn === key) {
+          this.clearClipBtnTimer();
+          this.hoveredClipBtn = '';
+          onAction();
+          return;
+        }
+        this.clearClipBtnTimer();
+        this.hoveredClipBtn = key;
+        this.clipBtnPinnedUntil = Date.now() + 3000;
+        this.clipBtnCollapseTimer = setTimeout(() => {
+          this.clipBtnCollapseTimer = -1;
+          this.clipBtnPinnedUntil = 0;
+          if (this.hoveredClipBtn === key) {
+            this.hoveredClipBtn = '';
+          }
+        }, 3000);
       }
     })
   }
