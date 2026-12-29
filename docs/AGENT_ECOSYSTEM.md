@@ -110,3 +110,39 @@ A user-visible ability to hand work between Huawei devices does not prove that t
 
 GNX owns calendar events, tasks, file metadata, approvals, and audit records. Provider-owned chat histories remain with their providers unless the user explicitly imports them. Agent switching must not orphan GNX workspace records.  
 GNX 负责管理日历事件、任务、文件元数据、审批和审计记录。除非用户明确导入，否则由 Provider 管理的聊天历史仍归各自 Provider 管理。切换 Agent 不得导致 GNX 工作空间记录丢失或失去关联。
+
+## 9. Hybrid Hub + Outbound Device Runner / 中枢统一会话与端侧出站 Runner（远期规划）
+
+> **Status / 状态**：2026-12-29 brainstorm recorded; deferred until after the personal-edition OpenClaw baseline ([OPENCLAW_INTEGRATION_PLAN.md](OPENCLAW_INTEGRATION_PLAN.md)).  
+> 2026-12-29 头脑风暴留档；暂缓实施，个人版仍优先跑稳 OpenClaw 基线。
+
+To support multiple local Agent CLIs (OpenClaw, Codex, DeepSeek Harness, Antigravity, and future custom/subscription harnesses) across HarmonyOS tablets, personal Mac/Windows PCs, and multi-tenant enterprise/subscription Sync servers without hosting user credentials on the server, GNX targets a **hybrid split**:  
+为了在鸿蒙平板、个人 Mac/Windows 电脑、以及企业/订阅版多租户 Sync 服务器之间同时接入多种本地 Agent（OpenClaw、Codex、DeepSeek Harness、Antigravity 及未来自研/订阅 Harness），且**不在服务器端托管用户的第三方登录态**，GNX 采用**混合拆分架构**：
+
+```mermaid
+flowchart LR
+    subgraph Devices["User Execution Devices / 用户执行端（自带登录态）"]
+        PC["Mac / Windows + Outbound Runner\n(OpenClaw / Codex / DSH / Antigravity)"]
+    end
+    subgraph Hub["Sync Hub / 同步中枢（私有 / 企业 / 订阅）"]
+        Bus["Shared Session Log + Task Queue\n(+ optional subscription gnx_agent)"]
+    end
+    subgraph Light["Light Clients / 轻客户端（不装 CLI）"]
+        Fold["HarmonyOS Tablet / Fold S"]
+    end
+
+    Fold -- "Send / @agent" --> Bus
+    PC -- "Outbound SSE/WS claim & report" --> Bus
+    Bus -. "Shared transcript context" .-> Fold
+```
+
+- **Execution stays on user devices / 执行留在用户自己的设备**：Users install only the Agent CLIs they want (Codex, DSH, Antigravity, local OpenClaw) on their own Mac or Windows machines, keeping logins, quotas, and local repo access strictly local.  
+  用户只需在自己的 Mac / Windows 上安装所需 CLI，登录态、额度与本地仓库权限全部留在端侧，企业/订阅服务器无需替用户托管账号或承担高配算力。
+- **Light clients stay capable / 轻端无负担调用**：HarmonyOS clients (such as Fold S) do not need to run Agent CLIs locally; as long as the user's Mac/Windows Runner is online, the tablet can invoke those Agents through the Sync hub.  
+  鸿蒙平板等轻端无需安装 CLI；只要用户自己的 Mac/Windows 执行端在线，就能经由 Sync 中枢远程调用并接收流式输出。
+- **Sync Hub owns shared transcripts / 中枢统一存共享会话**：All Runners post normalized turns (`{ sessionId, agentId, role, content, artifacts, status }`) to the Sync hub's unified session store. Cross-agent visibility ("letting agents read each other's history") works by having the hub inject the selected transcript/summary into the next target Agent's context, without requiring native coupling between third-party tools.  
+  所有 Runner 将回复标准化回传至中枢统一会话表；跨 Agent “互相看记录”由中枢按需打包上下文/摘要喂给目标 Agent 实现，无需强耦合各家内部存储。
+- **Outbound connection for NAT friendliness / 主动出站长连接**：Runners connect outward (SSE/WebSocket) to the Sync hub to claim jobs and stream results back, avoiding inbound port forwarding behind home or corporate NATs. `GNX Sync.app` (and the future Windows companion) acts as the natural Runner host.  
+  Runner 主动向外连接 Sync 领单与回传，无需在家庭或企业内网开端口映射；`GNX Sync.app`（及未来 Windows 端）即为天然的 Runner 宿主。
+- **Offline graceful queuing / 离线优雅排队**：If the target device Runner is offline, tasks remain marked `offline` / `queued` in the hub and resume automatically on reconnect, reusing idempotency keys from Section 6.  
+  目标执行端离线时，任务在中枢保持 `offline` / `queued` 状态，上线后自动续跑，并沿用第 6 节的幂等键机制防止重复执行。
