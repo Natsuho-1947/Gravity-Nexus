@@ -86,6 +86,8 @@ export interface CalendarBridge {
   // PR #20 双向同步：批量读取事件快照（仅专属账户）。
   // null = 无法确认（权限/临时异常）→ 整轮同步安全跳过，不得据此判冲突或回写。
   readEvents(ids: number[]): Promise<SystemEventSnapshot[] | null>;
+  // 清理专属账户中遗留的已完成/已取消孤儿事件（按 identifier === 'gnx:' + scheduleId 精确匹配）。
+  deleteEventsByGnxIds?(gnxIds: string[]): Promise<number>;
 }
 
 // ohosTest 注入钩子：非 null 时优先使用（生产恒 null，走真实系统日历）
@@ -378,10 +380,48 @@ export class RealCalendarBridge implements CalendarBridge {
     }
     try {
       await this.calendar!.deleteEvent(eventId);
+      hilog.info(DOMAIN, TAG, 'calendar deleteEvent id=%{public}d', eventId);
       return true;
     } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'deleteEvent id=%{public}d failed: code=%{public}s msg=%{public}s',
+        eventId, String(e.code), String(e.message));
       // 已不存在（外部删除）也视为成功：后续映射由调用方清理
       return true;
     }
+  }
+
+  async deleteEventsByGnxIds(gnxIds: string[]): Promise<number> {
+    if (gnxIds.length === 0) {
+      return 0;
+    }
+    if (this.calendar === null && !(await this.ensureCalendar())) {
+      return 0;
+    }
+    const targetIdentifiers: Set<string> = new Set<string>();
+    for (const id of gnxIds) {
+      targetIdentifiers.add('gnx:' + id);
+    }
+    let removed: number = 0;
+    try {
+      const events: calendarManager.Event[] =
+        await this.calendar!.getEvents(undefined, ['id', 'identifier']);
+      for (const e of events) {
+        if (typeof e.id === 'number' && typeof e.identifier === 'string' && targetIdentifiers.has(e.identifier)) {
+          const ok: boolean = await this.deleteEvent(e.id);
+          if (ok) {
+            removed++;
+          }
+        }
+      }
+      if (removed > 0) {
+        hilog.info(DOMAIN, TAG, 'calendar purged %{public}d orphan event(s)', removed);
+      }
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'deleteEventsByGnxIds failed: code=%{public}s msg=%{public}s',
+        String(e.code), String(e.message));
+    }
+    return removed;
   }
 }

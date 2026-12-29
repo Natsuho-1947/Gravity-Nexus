@@ -1,5 +1,6 @@
 import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
 import { Schedule, ScheduleStore } from '../model/Schedule';
+import { CalendarSync } from '../model/CalendarSync';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, isStandaloneSchedule, questUpdate, questMarkDone, questDelete } from '../model/UnifiedTasks';
 import { common } from '@kit.AbilityKit';
@@ -246,6 +247,7 @@ export struct CalendarPage {
     this.reloadProjectsAndLinks();
     ContactStore.ensureSeeded();
     this.contacts = ContactStore.load();
+    CalendarSync.ensureAutoSync(ScheduleStore.load());
     const now: Date = new Date();
     this.viewYear = now.getFullYear();
     this.viewMonth = now.getMonth() + 1;
