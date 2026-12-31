@@ -445,3 +445,106 @@ test('folder-sync: nested relative path round-trips via chunked upload and list'
   assert.equal(dl.buffer.equals(payload), true);
   await request('DELETE', '/files/' + fin.json.id);
 });
+
+test('files SSE: /files/events streams snapshot and live upsert/delete notifications', async () => {
+  const unauth = await request('GET', '/files/events', { token: false });
+  assert.equal(unauth.status, 401);
+
+  const frames = [];
+  let raw = '';
+  let reqObj = null;
+  let resolveWait = null;
+  const waitForCount = (n) => new Promise((resolve, reject) => {
+    if (frames.length >= n) return resolve();
+    const timer = setTimeout(() => reject(new Error('SSE timeout waiting for ' + n + ' frames, got ' + frames.length)), 4000);
+    resolveWait = () => {
+      if (frames.length >= n) {
+        clearTimeout(timer);
+        resolveWait = null;
+        resolve();
+      }
+    };
+  });
+
+  await new Promise((resolve, reject) => {
+    reqObj = http.request({
+      host: '127.0.0.1',
+      port: TEST_PORT,
+      method: 'GET',
+      path: '/files/events',
+      headers: { Authorization: 'Bearer ' + TOKEN, Accept: 'text/event-stream' },
+    }, (res) => {
+      assert.equal(res.statusCode, 200);
+      assert.match(String(res.headers['content-type']), /text\/event-stream/);
+      res.on('data', (chunk) => {
+        raw += chunk.toString('utf8');
+        let idx = raw.indexOf('\n\n');
+        while (idx !== -1) {
+          const block = raw.slice(0, idx);
+          raw = raw.slice(idx + 2);
+          let event = 'message';
+          let data = '';
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          if (data !== '') {
+            frames.push({ event, data: JSON.parse(data) });
+            if (resolveWait) resolveWait();
+          }
+          idx = raw.indexOf('\n\n');
+        }
+      });
+      resolve();
+    });
+    reqObj.on('error', reject);
+    reqObj.end();
+  });
+
+  try {
+    await waitForCount(1);
+    assert.equal(frames[0].event, 'snapshot');
+
+    const body1 = Buffer.from('sse-v1', 'utf8');
+    const created = await request('POST', '/files', {
+      body: body1,
+      headers: {
+        'X-File-Name': 'sse-demo.txt',
+        'Content-Type': 'text/plain',
+        'X-File-Sha256': sha256(body1),
+      },
+    });
+    assert.equal(created.status, 201);
+    await waitForCount(2);
+    assert.equal(frames[1].event, 'file.changed');
+    assert.equal(frames[1].data.action, 'upsert');
+    assert.equal(frames[1].data.id, created.json.id);
+    assert.equal(frames[1].data.name, 'sse-demo.txt');
+    assert.equal(frames[1].data.rev, 1);
+
+    const body2 = Buffer.from('sse-v2', 'utf8');
+    const updated = await request('PUT', '/files/' + created.json.id + '/content', {
+      body: body2,
+      headers: {
+        'X-Base-Rev': '1',
+        'Content-Type': 'text/plain',
+        'X-File-Sha256': sha256(body2),
+      },
+    });
+    assert.equal(updated.status, 200);
+    await waitForCount(3);
+    assert.equal(frames[2].event, 'file.changed');
+    assert.equal(frames[2].data.action, 'upsert');
+    assert.equal(frames[2].data.id, created.json.id);
+    assert.equal(frames[2].data.rev, 2);
+
+    const del = await request('DELETE', '/files/' + created.json.id);
+    assert.equal(del.status, 200);
+    await waitForCount(4);
+    assert.equal(frames[3].event, 'file.changed');
+    assert.equal(frames[3].data.action, 'delete');
+    assert.equal(frames[3].data.id, created.json.id);
+  } finally {
+    if (reqObj) reqObj.destroy();
+  }
+});

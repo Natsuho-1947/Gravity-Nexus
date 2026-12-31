@@ -53,6 +53,27 @@ public struct UploadConflictError: Error, LocalizedError, Equatable, Sendable {
     public init() {}
 }
 
+public struct FileChangeEvent: Codable, Equatable, Sendable {
+    public let action: String
+    public let id: String
+    public let name: String?
+    public let rev: Int?
+    public let updatedAt: String?
+
+    public init(action: String, id: String, name: String? = nil, rev: Int? = nil, updatedAt: String? = nil) {
+        self.action = action
+        self.id = id
+        self.name = name
+        self.rev = rev
+        self.updatedAt = updatedAt
+    }
+}
+
+public enum FileStreamEvent: Equatable, Sendable {
+    case snapshot(count: Int)
+    case changed(FileChangeEvent)
+}
+
 public struct DownloadResult: Sendable {
     public let data: Data
     public let sha256: String
@@ -381,6 +402,93 @@ public struct StorageClient: Sendable {
     public func cancelUpload(uploadId: String) async throws {
         let encodedId = uploadId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? uploadId
         _ = try await transport.send(method: "DELETE", path: "/files/uploads/\(encodedId)", headers: [:], body: nil)
+    }
+
+    // MARK: - Live file events SSE (/files/events)
+
+    public static func streamFileEvents(
+        baseURL: String,
+        token: String,
+        pingTimeoutSec: TimeInterval = 120
+    ) -> AsyncThrowingStream<FileStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let normalized = PathSafety.normalizeServerURL(baseURL)
+            guard let url = URL(string: normalized + "/files/events") else {
+                continuation.finish(throwing: StorageApiError(status: 0, code: "BAD_URL", message: "服务端地址无效：\(baseURL)"))
+                return
+            }
+
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = pingTimeoutSec
+            config.timeoutIntervalForResource = 7 * 24 * 60 * 60
+            let session = URLSession(configuration: config)
+
+            let task = Task {
+                defer { session.invalidateAndCancel() }
+                do {
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "GET"
+                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                    if !token.isEmpty {
+                        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    }
+
+                    let (bytes, response) = try await session.bytes(for: req)
+                    guard let http = response as? HTTPURLResponse else {
+                        throw StorageApiError(status: 0, code: "INVALID_RESPONSE", message: "文件事件流响应无效")
+                    }
+                    guard http.statusCode == 200 else {
+                        throw StorageApiError(status: http.statusCode, code: "SSE_HTTP_\(http.statusCode)", message: "文件实时流连接失败（HTTP \(http.statusCode)）")
+                    }
+
+                    var parser = SSEFrameParser()
+                    var chunk: [UInt8] = []
+                    chunk.reserveCapacity(1024)
+                    for try await b in bytes {
+                        if Task.isCancelled { break }
+                        chunk.append(b)
+                        if b == 0x0A || chunk.count >= 512 {
+                            let frames = parser.feed(chunk)
+                            chunk.removeAll(keepingCapacity: true)
+                            for frame in frames {
+                                if let ev = Self.decodeFileStreamFrame(frame) {
+                                    continuation.yield(ev)
+                                }
+                            }
+                        }
+                    }
+                    if !chunk.isEmpty {
+                        for frame in parser.feed(chunk) {
+                            if let ev = Self.decodeFileStreamFrame(frame) {
+                                continuation.yield(ev)
+                            }
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    public static func decodeFileStreamFrame(_ frame: SSEFrame) -> FileStreamEvent? {
+        guard let data = frame.data.data(using: .utf8) else { return nil }
+        if frame.event == "snapshot" {
+            struct SnapshotPayload: Decodable { let count: Int? }
+            let count = (try? JSONDecoder().decode(SnapshotPayload.self, from: data))?.count ?? 0
+            return .snapshot(count: count)
+        }
+        if frame.event == "file.changed" {
+            guard let ev = try? JSONDecoder().decode(FileChangeEvent.self, from: data) else { return nil }
+            return .changed(ev)
+        }
+        return nil
     }
 
     // MARK: - Error envelope parsing

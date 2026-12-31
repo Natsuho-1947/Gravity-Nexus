@@ -69,10 +69,15 @@ public final class SyncAppModel: ObservableObject {
     @Published public var notesIsError: Bool = false
     @Published public var isNotesSyncing: Bool = false
     @Published public var notesSSEConnected: Bool = false
+    @Published public var filesSSEConnected: Bool = false
 
     private let clipboardCoordinator = ClipboardSyncCoordinator()
     private let notesCoordinator = NotesSyncCoordinator()
     private var timer: Timer?
+    private var filesSSETask: Task<Void, Never>?
+    private var remoteDebounceTask: Task<Void, Never>?
+    private var pendingLocalResync: Bool = false
+    private var pendingRemoteResync: Bool = false
     private var clipboardTimer: Timer?
     private var clipboardSSETask: Task<Void, Never>?
     private var clipboardSSEConnected: Bool = false
@@ -82,9 +87,8 @@ public final class SyncAppModel: ObservableObject {
     private var clipboardTickCounter: Int = 0
     private var isClipboardSyncing: Bool = false
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
-    private var dirWatcher: DispatchSourceFileSystemObject?
+    private var folderWatcher: RecursiveFolderWatcher?
     private var dirDebounceTask: Task<Void, Never>?
-    private var dirFD: Int32 = -1
     private var appearanceObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var pathMonitor: NWPathMonitor?
@@ -171,6 +175,8 @@ public final class SyncAppModel: ObservableObject {
 
     deinit {
         timer?.invalidate()
+        filesSSETask?.cancel()
+        remoteDebounceTask?.cancel()
         clipboardTimer?.invalidate()
         clipboardSSETask?.cancel()
         notesTimer?.invalidate()
@@ -178,7 +184,7 @@ public final class SyncAppModel: ObservableObject {
         networkDdnsDebounceTask?.cancel()
         pathMonitor?.cancel()
         dirDebounceTask?.cancel()
-        dirWatcher?.cancel()
+        folderWatcher?.stop()
         if let appearanceObserver {
             DistributedNotificationCenter.default().removeObserver(appearanceObserver)
         }
@@ -225,7 +231,10 @@ public final class SyncAppModel: ObservableObject {
     }
 
     public func syncNow() async {
-        guard !isSyncing else { return }
+        guard !isSyncing else {
+            pendingLocalResync = true
+            return
+        }
         if config.rootDir.isEmpty {
             statusMessage = "请先在「目录与连接」选择本地同步文件夹"
             statusIsError = true
@@ -234,7 +243,18 @@ public final class SyncAppModel: ObservableObject {
         isSyncing = true
         statusIsError = false
         statusMessage = "正在同步…"
-        defer { isSyncing = false }
+        var shouldResync = false
+        defer {
+            isSyncing = false
+            if shouldResync {
+                Task { @MainActor [weak self] in
+                    await self?.syncNow()
+                }
+            }
+        }
+
+        pendingLocalResync = false
+        pendingRemoteResync = false
 
         let client = StorageClient(baseURL: config.serverURL, token: config.serverToken, stateStore: store)
         let summary = await engine.syncNow()
@@ -257,6 +277,12 @@ public final class SyncAppModel: ObservableObject {
         } else {
             statusIsError = false
             statusMessage = "同步完成：上传 \(summary.uploaded) · 下载 \(summary.downloaded) · 冲突 \(summary.conflicts)"
+        }
+
+        if pendingLocalResync || pendingRemoteResync {
+            pendingLocalResync = false
+            pendingRemoteResync = false
+            shouldResync = true
         }
     }
 
@@ -1253,18 +1279,51 @@ public final class SyncAppModel: ObservableObject {
     public func restartBackgroundWatchers() {
         timer?.invalidate()
         timer = nil
+        filesSSETask?.cancel()
+        filesSSETask = nil
+        filesSSEConnected = false
+        remoteDebounceTask?.cancel()
+        remoteDebounceTask = nil
         dirDebounceTask?.cancel()
         dirDebounceTask = nil
-        dirWatcher?.cancel()
-        dirWatcher = nil
-        if dirFD >= 0 {
-            close(dirFD)
-            dirFD = -1
-        }
+        folderWatcher?.stop()
+        folderWatcher = nil
 
         guard config.enabled, !config.rootDir.isEmpty else { return }
 
-        let interval = TimeInterval(max(5, config.autoSyncIntervalSec))
+        scheduleFolderSafetyTimer(sseConnected: false)
+
+        let watcher = RecursiveFolderWatcher(rootPath: config.rootDir, latencySec: 0.6) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.isSyncing {
+                    self.pendingLocalResync = true
+                    return
+                }
+                self.dirDebounceTask?.cancel()
+                self.dirDebounceTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    guard !Task.isCancelled, let self else { return }
+                    guard self.config.enabled else { return }
+                    await self.syncNow()
+                }
+            }
+        }
+        if watcher.start() {
+            folderWatcher = watcher
+        }
+
+        startFilesSSELoop()
+    }
+
+    private func scheduleFolderSafetyTimer(sseConnected: Bool) {
+        timer?.invalidate()
+        timer = nil
+        guard config.enabled, !config.rootDir.isEmpty else { return }
+
+        // SSE 实时通道在线时放宽到 5 分钟低功耗兜底对账；断线时恢复用户配置的轮询间隔
+        let baseInterval = TimeInterval(max(5, config.autoSyncIntervalSec))
+        let interval = sseConnected ? max(300.0, baseInterval) : baseInterval
         let folderTimer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.syncNow()
@@ -1273,28 +1332,78 @@ public final class SyncAppModel: ObservableObject {
         folderTimer.tolerance = max(2.0, interval * 0.2)
         RunLoop.main.add(folderTimer, forMode: .common)
         timer = folderTimer
+    }
 
-        let fd = open(config.rootDir, O_EVTONLY)
-        if fd >= 0 {
-            dirFD = fd
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: fd,
-                eventMask: [.write, .delete, .rename, .extend],
-                queue: .main
-            )
-            source.setEventHandler { [weak self] in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.dirDebounceTask?.cancel()
-                    self.dirDebounceTask = Task { @MainActor [weak self] in
-                        try? await Task.sleep(nanoseconds: 350_000_000)
-                        guard !Task.isCancelled else { return }
-                        await self?.refreshLocalScan()
-                    }
+    private func startFilesSSELoop() {
+        filesSSETask?.cancel()
+        filesSSEConnected = false
+        guard config.enabled, !config.rootDir.isEmpty else { return }
+
+        filesSSETask = Task { [weak self] in
+            var backoffSec: UInt64 = 2
+            while !Task.isCancelled {
+                guard let self else { return }
+                let enabled = self.config.enabled
+                let baseURL = self.config.serverURL
+                let token = self.config.serverToken
+                if !enabled || self.config.rootDir.isEmpty || baseURL.isEmpty {
+                    return
                 }
+
+                do {
+                    let stream = StorageClient.streamFileEvents(baseURL: baseURL, token: token)
+                    for try await event in stream {
+                        if Task.isCancelled { break }
+                        if !self.filesSSEConnected {
+                            self.filesSSEConnected = true
+                            self.scheduleFolderSafetyTimer(sseConnected: true)
+                        }
+                        backoffSec = 2
+                        self.handleFileStreamEvent(event)
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+
+                if self.filesSSEConnected {
+                    self.filesSSEConnected = false
+                    self.scheduleFolderSafetyTimer(sseConnected: false)
+                }
+                try? await Task.sleep(nanoseconds: backoffSec * 1_000_000_000)
+                backoffSec = min(30, backoffSec * 2)
             }
-            source.resume()
-            dirWatcher = source
+        }
+    }
+
+    private func handleFileStreamEvent(_ event: FileStreamEvent) {
+        guard config.enabled else { return }
+        switch event {
+        case .snapshot:
+            // 连接建立时启动已执行过一次 syncNow；仅在重连场景下按需温和对账（跳过已有同步）
+            return
+        case .changed(let ev):
+            // 自回环过滤：本端刚上传/更新/删除过且已在 lastRemoteSnapshot 对齐时直接忽略
+            if ev.action == "delete" {
+                if !lastRemoteSnapshot.contains(where: { $0.id == ev.id }) {
+                    return
+                }
+            } else if let existing = lastRemoteSnapshot.first(where: { $0.id == ev.id }),
+                      let rev = ev.rev,
+                      existing.rev == rev {
+                return
+            }
+
+            if isSyncing {
+                pendingRemoteResync = true
+                return
+            }
+            remoteDebounceTask?.cancel()
+            remoteDebounceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.config.enabled else { return }
+                await self.syncNow()
+            }
         }
     }
 

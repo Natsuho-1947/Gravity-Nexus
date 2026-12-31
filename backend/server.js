@@ -20,7 +20,7 @@ const path = require('path');
 // Phase 4 Slice 1: pluggable Storage Node prototype (isolated from the task registry).
 // Phase 4 Slice 1：可插拔 Storage Node 原型（与任务登记表隔离）。
 const { FileStore } = require('./storage/store');
-const { handleStorageRoutes } = require('./storage/routes');
+const { handleStorageRoutes, closeAllFileStreams } = require('./storage/routes');
 const { ClipboardStore } = require('./clipboard/store');
 const { handleClipboardRoutes, closeAllClipboardStreams } = require('./clipboard/routes');
 const { handleNotesRoutes, closeAllNoteStreams } = require('./notes/routes');
@@ -764,6 +764,7 @@ function stopHttpsServer() {
     httpsServer = null;
     closeAllClipboardStreams();
     closeAllNoteStreams();
+    closeAllFileStreams();
     closing.close(() => resolve());
   });
 }
@@ -833,6 +834,7 @@ function requestHandler(req, res) {
 
   if (handleStorageRoutes(req, res, url, {
     store: workspace.fileStore,
+    workspaceId: authCtx.workspaceId,
     send: send,
     sendError: sendError,
   })) {
@@ -978,6 +980,7 @@ function gracefulShutdown() {
   clearInterval(certRenewTimer);
   closeAllClipboardStreams();
   closeAllNoteStreams();
+  closeAllFileStreams();
   stopHttpsServer().finally(() => {
     server.close(() => process.exit(0));
   });

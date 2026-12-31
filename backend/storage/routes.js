@@ -14,6 +14,135 @@
 const { StorageError, ID_RE } = require('./store');
 
 const FILES_PATH = '/files';
+const FILES_EVENTS_PATH = '/files/events';
+const MAX_SSE_SUBSCRIBERS = 64;
+const DEFAULT_PING_MS = 40000;
+
+const sseSubscribers = new Set();
+
+function resolvePingMs() {
+  const envVal = Number(process.env.GNX_FILES_PING_MS || process.env.GNX_CLIPBOARD_PING_MS);
+  if (Number.isFinite(envVal) && envVal >= 50) {
+    return Math.round(envVal);
+  }
+  return DEFAULT_PING_MS;
+}
+
+function formatSseEvent(eventName, id, payload) {
+  return 'event: ' + eventName + '\nid: ' + String(id) + '\ndata: ' + JSON.stringify(payload) + '\n\n';
+}
+
+function cleanupSubscriber(sub) {
+  if (!sub || sub.closed) {
+    return;
+  }
+  sub.closed = true;
+  if (sub.pingTimer) {
+    clearInterval(sub.pingTimer);
+    sub.pingTimer = null;
+  }
+  sseSubscribers.delete(sub);
+}
+
+function broadcastFileEvent(eventName, payload, workspaceId = 'default') {
+  const eventId = payload && Number.isInteger(payload.rev) ? payload.rev : 0;
+  const frame = formatSseEvent(eventName, eventId, payload);
+  for (const sub of Array.from(sseSubscribers)) {
+    if (sub.workspaceId !== workspaceId) {
+      continue;
+    }
+    if (sub.closed || !sub.res || sub.res.destroyed || sub.res.writableEnded) {
+      cleanupSubscriber(sub);
+      continue;
+    }
+    try {
+      sub.res.write(frame);
+    } catch (e) {
+      cleanupSubscriber(sub);
+    }
+  }
+}
+
+function closeAllFileStreams() {
+  for (const sub of Array.from(sseSubscribers)) {
+    const res = sub.res;
+    cleanupSubscriber(sub);
+    try {
+      if (res && !res.destroyed && !res.writableEnded) {
+        res.end();
+      }
+    } catch (e) {
+      // ignore closed socket on shutdown
+    }
+  }
+}
+
+function openFilesEventsStream(req, res, store, workspaceId = 'default') {
+  if (sseSubscribers.size >= MAX_SSE_SUBSCRIBERS) {
+    const oldest = sseSubscribers.values().next().value;
+    if (oldest) {
+      const oldRes = oldest.res;
+      cleanupSubscriber(oldest);
+      try {
+        if (oldRes && !oldRes.destroyed && !oldRes.writableEnded) {
+          oldRes.end();
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  try {
+    if (req.socket && typeof req.socket.setNoDelay === 'function') {
+      req.socket.setNoDelay(true);
+    }
+    if (typeof req.setTimeout === 'function') req.setTimeout(0);
+    if (typeof res.setTimeout === 'function') res.setTimeout(0);
+  } catch (e) {
+    // ignore
+  }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const files = store.list();
+  res.write(formatSseEvent('snapshot', files.length, { count: files.length }));
+
+  const sub = {
+    res,
+    workspaceId,
+    closed: false,
+    pingTimer: null,
+  };
+  sseSubscribers.add(sub);
+
+  sub.pingTimer = setInterval(() => {
+    if (sub.closed || res.destroyed || res.writableEnded) {
+      cleanupSubscriber(sub);
+      return;
+    }
+    try {
+      res.write(': ping\n\n');
+    } catch (e) {
+      cleanupSubscriber(sub);
+    }
+  }, resolvePingMs());
+  if (sub.pingTimer.unref) {
+    sub.pingTimer.unref();
+  }
+
+  req.on('close', () => cleanupSubscriber(sub));
+  res.on('close', () => cleanupSubscriber(sub));
+  res.on('error', () => cleanupSubscriber(sub));
+}
 
 // 读取原始请求体（带大小上限；超限立刻 413）
 function readRawBody(req, res, maxBytes, onDone) {
@@ -113,9 +242,19 @@ function resolveFileName(req) {
 // 返回 true 表示已处理（调用方不再继续路由）
 function handleStorageRoutes(req, res, url, deps) {
   const store = deps.store;
+  const workspaceId = typeof deps.workspaceId === 'string' && deps.workspaceId !== '' ? deps.workspaceId : 'default';
   const send = deps.send;
   const sendError = deps.sendError;
   const method = req.method;
+
+  // ---------------- 文件实时变更 SSE / live file events ----------------
+  if (url.pathname === FILES_EVENTS_PATH) {
+    if (method !== 'GET') {
+      return sendError(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.'), true;
+    }
+    openFilesEventsStream(req, res, store, workspaceId);
+    return true;
+  }
 
   // ---------------- 分块上传会话 / chunked upload sessions ----------------
   if (url.pathname === '/files/uploads') {
@@ -201,7 +340,15 @@ function handleStorageRoutes(req, res, url, deps) {
       return sendError(res, 400, 'INVALID_UPLOAD_ID', 'Invalid upload id.'), true;
     }
     try {
-      return send(res, 201, store.completeUpload(uploadId)), true;
+      const meta = store.completeUpload(uploadId);
+      broadcastFileEvent('file.changed', {
+        action: 'upsert',
+        id: meta.id,
+        name: meta.name,
+        rev: meta.rev,
+        updatedAt: meta.updatedAt,
+      }, workspaceId);
+      return send(res, 201, meta), true;
     } catch (e) {
       const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
       return sendError(res, se.status, se.code, se.message), true;
@@ -232,6 +379,13 @@ function handleStorageRoutes(req, res, url, deps) {
             expectedSha256: headerString(req, 'x-file-sha256'),
             buffer: buf,
           });
+          broadcastFileEvent('file.changed', {
+            action: 'upsert',
+            id: meta.id,
+            name: meta.name,
+            rev: meta.rev,
+            updatedAt: meta.updatedAt,
+          }, workspaceId);
           return send(res, 201, meta);
         } catch (e) {
           const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
@@ -298,6 +452,13 @@ function handleStorageRoutes(req, res, url, deps) {
             expectedSha256: headerString(req, 'x-file-sha256'),
             buffer: buf,
           });
+          broadcastFileEvent('file.changed', {
+            action: 'upsert',
+            id: meta.id,
+            name: meta.name,
+            rev: meta.rev,
+            updatedAt: meta.updatedAt,
+          }, workspaceId);
           return send(res, 200, meta);
         } catch (e) {
           const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
@@ -376,6 +537,12 @@ function handleStorageRoutes(req, res, url, deps) {
     if (method === 'DELETE') {
       try {
         const meta = store.remove(id);
+        broadcastFileEvent('file.changed', {
+          action: 'delete',
+          id: meta.id,
+          name: meta.name,
+          rev: meta.rev,
+        }, workspaceId);
         return send(res, 200, { ok: true, id: meta.id }), true;
       } catch (e) {
         const se = e instanceof StorageError ? e : new StorageError(500, 'INTERNAL', 'Unexpected storage error.');
@@ -388,4 +555,4 @@ function handleStorageRoutes(req, res, url, deps) {
   return false;
 }
 
-module.exports = { handleStorageRoutes, FILES_PATH };
+module.exports = { handleStorageRoutes, closeAllFileStreams, FILES_PATH, FILES_EVENTS_PATH };
