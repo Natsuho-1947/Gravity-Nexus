@@ -1465,19 +1465,23 @@ export struct SchedulePage {
   }
 
   @Builder
+  pausedScheduleBg(color: string) {
+    DashedHatchBackdrop({
+      hatchColor: color,
+      borderRadiusValue: 16,
+      lineGap: 12,
+      dashLength: 5.5,
+      dashSpace: 3.5,
+      lineWidth: 1.3,
+      bgAlpha: 0.05,
+      strokeAlpha: 0.32
+    })
+  }
+
+  @Builder
   scheduleCard(s: Schedule) {
     if (this.isPausedByProject(s)) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        DashedHatchBackdrop({
-          hatchColor: s.color,
-          borderRadiusValue: 16,
-          lineGap: 12,
-          dashLength: 5.5,
-          dashSpace: 3.5,
-          lineWidth: 1.3,
-          bgAlpha: 0.05,
-          strokeAlpha: 0.32
-        })
+      Column() {
         Column() {
           if (this.expandedId === s.id) {
             this.expandedCard(s)
@@ -1492,6 +1496,7 @@ export struct SchedulePage {
       }
       .width('100%')
       .borderRadius(16)
+      .background(this.pausedScheduleBg(s.color))
       .border({ width: 1.2, color: s.color, style: BorderStyle.Dashed })
       .clip(true)
     } else {

@@ -1378,82 +1378,97 @@ export struct CalendarPage {
     } else {
       // 紧凑态：复选框 + 色点 + 名称 + 日程/项目角标 + 暂停态虚线填充 + 日期
       MacFloat({ lift: -1, radius: 10 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          if (this.isPausedItem(p)) {
-            DashedHatchBackdrop({
-              hatchColor: p.color,
-              borderRadiusValue: 10,
-              lineGap: 11,
-              dashLength: 5,
-              dashSpace: 3.5,
-              lineWidth: 1.3,
-              bgAlpha: 0.055,
-              strokeAlpha: 0.34
-            })
-          }
+        if (this.isPausedItem(p)) {
           Row({ space: 8 }) {
-            this.selectBox(p)
-            Circle({ width: 8, height: 8 })
-              .fill(p.color)
-            Text(p.name)
-              .fontSize(12)
-              .fontColor(ThemeStore.textPrimary(this.textLight))
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            if (this.isPausedItem(p)) {
-              Text('已暂停')
-                .fontSize(8)
-                .fontColor(ThemeStore.textSecondary(this.textLight))
-                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                .borderRadius(6)
-                .backgroundColor(this.textLight === '1' ? '#D91C1C1E' : '#EBFFFFFF')
-            } else {
-              Text(isSchedule(p) ? '日程' : '项目')
-                .fontSize(8)
-                .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
-                .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-                .borderRadius(6)
-                .backgroundColor($r('app.color.gnx_glass_border'))
-            }
-            Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
-              .fontSize(9)
-              .fontColor(ThemeStore.textTertiary(this.textLight))
-            if (p.location !== '') {
-              Row() {
-                SymbolGlyph($r('sys.symbol.map'))
-                  .fontSize(11)
-                  .fontColor([ThemeStore.accent(this.themeId)])
-              }
-              .width(22)
-              .height(22)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(11)
-              .backgroundColor($r('app.color.gnx_glass_border'))
-              .onClick(() => this.openMap(p.location))
-            }
-            if (p.ccSent.length > 0) {
-              SymbolGlyph($r('sys.symbol.paperplane'))
-                .fontSize(10)
-                .fontColor([ThemeStore.accent(this.themeId)])
-            }
+            this.questItemContent(p)
           }
           .width('100%')
           .constraintSize({ minHeight: 36 })
           .padding({ left: 10, right: 10 })
+          .borderRadius(10)
+          .background(this.pausedQuestBg(p.color))
+          .border({ width: 1, color: p.color, style: BorderStyle.Dashed })
+          .clip(true)
+          .onClick(() => {
+            this.questExpandedId = p.id;
+          })
+        } else {
+          Row({ space: 8 }) {
+            this.questItemContent(p)
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 36 })
+          .padding({ left: 10, right: 10 })
+          .borderRadius(10)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.questExpandedId = p.id;
+          })
         }
-        .width('100%')
-        .constraintSize({ minHeight: 36 })
-        .borderRadius(10)
-        .backgroundColor(this.isPausedItem(p) ? Color.Transparent : ThemeStore.navBg(this.themeId))
-        .border(this.isPausedItem(p)
-          ? { width: 1, color: p.color, style: BorderStyle.Dashed }
-          : { width: 0, color: Color.Transparent })
-        .clip(true)
-        .onClick(() => {
-          this.questExpandedId = p.id;
-        })
       }
+    }
+  }
+
+  @Builder
+  pausedQuestBg(color: string) {
+    DashedHatchBackdrop({
+      hatchColor: color,
+      borderRadiusValue: 10,
+      lineGap: 11,
+      dashLength: 5,
+      dashSpace: 3.5,
+      lineWidth: 1.3,
+      bgAlpha: 0.055,
+      strokeAlpha: 0.34
+    })
+  }
+
+  @Builder
+  questItemContent(p: Project) {
+    this.selectBox(p)
+    Circle({ width: 8, height: 8 })
+      .fill(p.color)
+    Text(p.name)
+      .fontSize(12)
+      .fontColor(ThemeStore.textPrimary(this.textLight))
+      .maxLines(2)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .layoutWeight(1)
+    if (this.isPausedItem(p)) {
+      Text('已暂停')
+        .fontSize(8)
+        .fontColor(ThemeStore.textSecondary(this.textLight))
+        .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+        .borderRadius(6)
+        .backgroundColor(this.textLight === '1' ? '#D91C1C1E' : '#EBFFFFFF')
+    } else {
+      Text(isSchedule(p) ? '日程' : '项目')
+        .fontSize(8)
+        .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+        .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+        .borderRadius(6)
+        .backgroundColor($r('app.color.gnx_glass_border'))
+    }
+    Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
+      .fontSize(9)
+      .fontColor(ThemeStore.textTertiary(this.textLight))
+    if (p.location !== '') {
+      Row() {
+        SymbolGlyph($r('sys.symbol.map'))
+          .fontSize(11)
+          .fontColor([ThemeStore.accent(this.themeId)])
+      }
+      .width(22)
+      .height(22)
+      .justifyContent(FlexAlign.Center)
+      .borderRadius(11)
+      .backgroundColor($r('app.color.gnx_glass_border'))
+      .onClick(() => this.openMap(p.location))
+    }
+    if (p.ccSent.length > 0) {
+      SymbolGlyph($r('sys.symbol.paperplane'))
+        .fontSize(10)
+        .fontColor([ThemeStore.accent(this.themeId)])
     }
   }
 

@@ -1193,21 +1193,26 @@ export struct ProjectsPage {
     .width('100%')
   }
 
-  // 大卡：紧凑态点开展开设置（暂停态使用样式 A：45° 斜向虚线填充 + 虚线边框）
+  @Builder
+  pausedCardBg(color: string) {
+    DashedHatchBackdrop({
+      hatchColor: color,
+      borderRadiusValue: 16,
+      lineGap: 13,
+      dashLength: 5.5,
+      dashSpace: 4,
+      lineWidth: 1.4,
+      bgAlpha: 0.05,
+      strokeAlpha: 0.30
+    })
+  }
+
+  // 大卡：紧凑态点开展开设置（暂停态使用样式 A：45° 斜向虚线填充 + 虚线边框；
+  // 用 .background() 挂载虚线背景，避免 Canvas height('100%') 在无固定高 Stack 中拉爆卡片高度）
   @Builder
   projectCard(p: Project) {
     if (isProjectPaused(p)) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        DashedHatchBackdrop({
-          hatchColor: p.color,
-          borderRadiusValue: 16,
-          lineGap: 13,
-          dashLength: 5.5,
-          dashSpace: 4,
-          lineWidth: 1.4,
-          bgAlpha: 0.05,
-          strokeAlpha: 0.30
-        })
+      Column() {
         Column() {
           if (this.expandedId === p.id) {
             this.expandedCard(p)
@@ -1222,6 +1227,7 @@ export struct ProjectsPage {
       }
       .width('100%')
       .borderRadius(16)
+      .background(this.pausedCardBg(p.color))
       .border({ width: 1.2, color: p.color, style: BorderStyle.Dashed })
       .clip(true)
     } else {
