@@ -563,7 +563,7 @@ struct Index {
         .borderRadius(10)
         .justifyContent(this.sidebarExpanded ? FlexAlign.Start : FlexAlign.Center)
         .backgroundColor(this.currentTab === 15 ? this.activePalette().navActiveBg : Color.Transparent)
-        .bindMenu(this.avatarMenu(), { placement: Placement.TopLeft })
+        .bindMenu(this.avatarMenu(), { placement: Placement.TopLeft, showInSubWindow: false })
       }
     }
     .width('100%')

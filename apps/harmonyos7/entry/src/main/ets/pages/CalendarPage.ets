@@ -1184,44 +1184,49 @@ export struct CalendarPage {
         }
         .width('100%')
 
-        Row({ space: 6 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
           ForEach(PRESET_COLORS, (c: string) => {
-            MacFloat({ lift: -1, radius: 11, showShadow: false }) {
-              Stack() {
-                Circle({ width: 14, height: 14 })
-                  .fill(c)
-                if (p.color === c) {
+            Column() {
+              MacFloat({ lift: -1, radius: 11, showShadow: false }) {
+                Stack() {
                   Circle({ width: 14, height: 14 })
-                    .stroke(ThemeStore.textPrimary(this.textLight))
-                    .strokeWidth(1.5)
-                    .fill(Color.Transparent)
+                    .fill(c)
+                  if (p.color === c) {
+                    Circle({ width: 14, height: 14 })
+                      .stroke(ThemeStore.textPrimary(this.textLight))
+                      .strokeWidth(1.5)
+                      .fill(Color.Transparent)
+                  }
+                }
+                .width(22)
+                .height(22)
+                .borderRadius(11)
+                .backgroundColor(Color.Transparent)
+                .hoverEffect(HoverEffect.None)
+                .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+                .onClick(() => this.changeProjectColor(p.id, c))
+              }
+            }
+            .margin({ right: 5, bottom: 5 })
+          }, (c: string) => c + '-' + (p.color === c))
+          Column() {
+            RainbowColorButton({
+              currentColor: p.color,
+              presetColors: PRESET_COLORS,
+              dotSize: 14,
+              hitSize: 22,
+              allowDefault: false,
+              defaultLabel: '默认色',
+              onColorPicked: (hexColor: string): void => {
+                if (hexColor !== '') {
+                  this.changeProjectColor(p.id, hexColor);
                 }
               }
-              .width(22)
-              .height(22)
-              .borderRadius(11)
-              .backgroundColor(Color.Transparent)
-              .hoverEffect(HoverEffect.None)
-              .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
-              .onClick(() => this.changeProjectColor(p.id, c))
-            }
-          }, (c: string) => c + '-' + (p.color === c))
-          RainbowColorButton({
-            currentColor: p.color,
-            presetColors: PRESET_COLORS,
-            dotSize: 14,
-            hitSize: 22,
-            allowDefault: false,
-            defaultLabel: '默认色',
-            onColorPicked: (hexColor: string): void => {
-              if (hexColor !== '') {
-                this.changeProjectColor(p.id, hexColor);
-              }
-            }
-          })
+            })
+          }
+          .margin({ bottom: 5 })
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
 
         TextInput({ text: p.name, placeholder: '任务名称' })
           .fontSize(11)
