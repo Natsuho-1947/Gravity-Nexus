@@ -21,6 +21,7 @@ import {
 export struct GlassCard {
   @BuilderParam content: () => void;
   @Prop interactive: boolean = false;
+  @Prop flush: boolean = false;
   @State private hovered: boolean = false;
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_GLASS_STYLE) private glassStyle: string = DEFAULT_GLASS_STYLE;
@@ -47,7 +48,7 @@ export struct GlassCard {
       : { radius: 18, color: $r('app.color.gnx_shadow'), offsetY: 6 })
     .animation({ duration: this.reduceMotion === '1' ? 0 : GNX_ANIM_FAST_MS, curve: Curve.EaseOut })
     .width('100%')
-    .padding(16)
+    .padding(this.flush ? 0 : 16)
     .borderRadius(16)
     .backgroundEffect(ThemeStore.buildGlassEffect(
       this.themeId,

@@ -270,3 +270,25 @@ test('project status passthrough: active/paused/archived round-trip cleanly via 
   stored = await registryTask('p-status-1')();
   assert.equal(stored.status, 'archived');
 });
+
+test('linked resources passthrough: linkedNoteIds and linkedFilePaths survive ops round-trip', async () => {
+  const res = await submitOps([
+    op({
+      entityId: 'p-links-1',
+      opType: 'upsert',
+      baseRev: 0,
+      newRev: 1,
+      entityType: 'project',
+      payload: {
+        name: 'LinkedProj',
+        status: 'active',
+        linkedNoteIds: ['note_a', 'note_b'],
+        linkedFilePaths: ['docs/spec.pdf', 'hardware/BOM_v2.xlsx'],
+      },
+    }),
+  ]);
+  assert.equal(res.results[0].status, 'applied');
+  const stored = await registryTask('p-links-1')();
+  assert.deepEqual(stored.linkedNoteIds, ['note_a', 'note_b']);
+  assert.deepEqual(stored.linkedFilePaths, ['docs/spec.pdf', 'hardware/BOM_v2.xlsx']);
+});
