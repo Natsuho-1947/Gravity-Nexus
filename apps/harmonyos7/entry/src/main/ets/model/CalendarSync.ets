@@ -18,7 +18,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReliableStore } from './ReliableStore';
 import { ThemeStore } from './ThemeStore';
-import { Project, ProjectStore, isSchedule, isProjectPaused, isProjectArchived, isProjectDone, projectStatusOf } from './Project';
 import { Schedule, ScheduleStore, validateTimes, isValidDateString } from './Schedule';
 import { activeCalendarBridge, CalendarBridge, SystemEventSnapshot, millisToDateStr,
   millisToTimeStr } from './SystemCalendar';
@@ -27,49 +26,7 @@ const DOMAIN = 0x0000;
 const TAG = 'GNX';
 
 export const CALENDAR_MAP_KEY: string = 'gnx_calendar_map';
-export const PROJECT_CALENDAR_MAP_KEY: string = 'gnx_project_calendar_map';
 export const CALENDAR_CONFLICT_KEY: string = 'gnx_calendar_conflicts';
-
-// 项目 ↔ 系统日历跨天全天事件映射（独立于日程映射表，identifier 前缀 'gnx-proj:'）
-export class ProjectCalendarLink {
-  projectId: string = '';
-  eventId: number = -1;
-  revision: number = 0;
-  status: string = 'active';
-  startDate: string = '';
-  endDate: string = '';
-  title: string = '';
-
-  constructor(projectId: string, eventId: number, revision: number, status: string,
-    startDate: string, endDate: string, title: string) {
-    this.projectId = projectId;
-    this.eventId = eventId;
-    this.revision = revision;
-    this.status = status;
-    this.startDate = startDate;
-    this.endDate = endDate;
-    this.title = title;
-  }
-}
-
-export class ProjectCalendarLinkStore {
-  static load(): ProjectCalendarLink[] {
-    const text: string | undefined = AppStorage.get<string>(PROJECT_CALENDAR_MAP_KEY);
-    if (text === undefined || text === '') {
-      return [];
-    }
-    try {
-      const parsed: Object = JSON.parse(text) as Object;
-      return parsed instanceof Array ? parsed as ProjectCalendarLink[] : [];
-    } catch (_err) {
-      return [];
-    }
-  }
-
-  static save(list: ProjectCalendarLink[]): void {
-    ReliableStore.setString(PROJECT_CALENDAR_MAP_KEY, JSON.stringify(list));
-  }
-}
 
 // 单条映射：GNX 日程 id ↔ 系统事件 id + 上次同步基线快照
 export class CalendarLink {
@@ -561,118 +518,7 @@ export class CalendarSync {
       }
     }
     CalendarLinkStore.save(keep);
-    // PR #69 补充：同步将多日项目写入/更新/清理到同一 GNX 专属系统日历账户
-    await CalendarSync.syncProjectsOnce(ProjectStore.load(), b, report);
     return report;
-  }
-
-  static isProjectSyncable(p: Project): boolean {
-    if (isSchedule(p) || p.hidden || isProjectDone(p) || isProjectArchived(p)) {
-      return false;
-    }
-    return isValidDateString(p.startDate) && isValidDateString(p.endDate) && p.endDate >= p.startDate;
-  }
-
-  private static async syncProjectsOnce(projects: Project[], b: CalendarBridge, report: CalendarSyncReport): Promise<void> {
-    if (b.upsertProjectEvent === undefined) {
-      return;
-    }
-    const links: ProjectCalendarLink[] = ProjectCalendarLinkStore.load();
-    const byId: Map<string, ProjectCalendarLink> = new Map<string, ProjectCalendarLink>();
-    for (const l of links) {
-      byId.set(l.projectId, l);
-    }
-    const liveIds: Set<string> = new Set<string>();
-    const orphanIds: string[] = [];
-
-    // 读取映射内项目事件以检测外部删除（仅专属账户）
-    const existingIds: number[] = [];
-    for (const p of projects) {
-      if (!CalendarSync.isProjectSyncable(p)) {
-        continue;
-      }
-      const l: ProjectCalendarLink | undefined = byId.get(p.id);
-      if (l !== undefined && l.eventId >= 0) {
-        existingIds.push(l.eventId);
-      }
-    }
-    let aliveEventIds: Set<number> | null = null;
-    if (existingIds.length > 0) {
-      const checked: number[] | null = await b.existingEventIds(existingIds);
-      if (checked !== null) {
-        aliveEventIds = new Set<number>();
-        for (const eid of checked) {
-          aliveEventIds.add(eid);
-        }
-      }
-    }
-
-    for (const p of projects) {
-      if (CalendarSync.isProjectSyncable(p)) {
-        liveIds.add(p.id);
-        const desiredStatus: string = projectStatusOf(p);
-        const desiredTitle: string = isProjectPaused(p) ? '[已暂停] ' + p.name : p.name;
-        const link: ProjectCalendarLink | undefined = byId.get(p.id);
-        const missingExternally: boolean = link !== undefined && link.eventId >= 0 &&
-          aliveEventIds !== null && !aliveEventIds.has(link.eventId);
-        if (link === undefined || link.eventId < 0 || missingExternally) {
-          const newId: number = await b.upsertProjectEvent(p, -1);
-          if (newId >= 0) {
-            byId.set(p.id, new ProjectCalendarLink(p.id, newId, p.revision, desiredStatus,
-              p.startDate, p.endDate, desiredTitle));
-            if (missingExternally) {
-              report.recreated++;
-            } else {
-              report.added++;
-            }
-          }
-          continue;
-        }
-        const unchanged: boolean = link.revision === p.revision && link.status === desiredStatus &&
-          link.title === desiredTitle && link.startDate === p.startDate && link.endDate === p.endDate;
-        if (unchanged) {
-          continue;
-        }
-        const updatedId: number = await b.upsertProjectEvent(p, link.eventId);
-        if (updatedId >= 0) {
-          const recreated: boolean = updatedId !== link.eventId;
-          byId.set(p.id, new ProjectCalendarLink(p.id, updatedId, p.revision, desiredStatus,
-            p.startDate, p.endDate, desiredTitle));
-          if (recreated) {
-            report.recreated++;
-          } else {
-            report.updated++;
-          }
-        }
-      } else {
-        const stale: ProjectCalendarLink | undefined = byId.get(p.id);
-        if (stale !== undefined && stale.eventId >= 0) {
-          await b.deleteEvent(stale.eventId);
-          byId.delete(p.id);
-          report.removed++;
-        } else {
-          orphanIds.push(p.id);
-        }
-      }
-    }
-
-    if (orphanIds.length > 0 && b.deleteProjectEventsByIds !== undefined) {
-      const purged: number = await b.deleteProjectEventsByIds(orphanIds);
-      report.removed += purged;
-    }
-
-    const keep: ProjectCalendarLink[] = [];
-    for (const l of byId.values()) {
-      if (!liveIds.has(l.projectId)) {
-        if (l.eventId >= 0) {
-          await b.deleteEvent(l.eventId);
-          report.removed++;
-        }
-      } else {
-        keep.push(l);
-      }
-    }
-    ProjectCalendarLinkStore.save(keep);
   }
 
   // 构造冲突记录（双方同时变更 / 系统形态不受支持）
