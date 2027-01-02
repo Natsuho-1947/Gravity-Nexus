@@ -55,6 +55,8 @@ export interface RemoteTaskRecord {
   done: boolean; // Issue #4：完成状态（服务端为 payload 镜像，旧记录可能缺失，读取需容错）
   doneAt: string; // 完成时间（ISO，仅展示）
   status?: string; // PR 1：项目多状态 'active' | 'paused' | 'archived' | 'done'（旧记录缺失时按 done 推断）
+  linkedNoteIds?: string[]; // PR 2：关联笔记/画板 ID 列表
+  linkedFilePaths?: string[]; // PR 2：关联文件相对路径列表
   revision: number;
   origin: string;
   lastModifiedBy: string;

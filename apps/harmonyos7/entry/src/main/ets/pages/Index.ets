@@ -15,7 +15,8 @@ import { TerminalPage } from './TerminalPage';
 import { FilesPage } from './FilesPage';
 import { ActivityPage } from './ActivityPage';
 import { SettingsPage } from './SettingsPage';
-import { Project, ProjectStore, isSchedule, bumpDataTick } from '../model/Project';
+import { Project, ProjectStore, isSchedule, bumpDataTick, cleanStringList } from '../model/Project';
+import { Schedule, ScheduleStore } from '../model/Schedule';
 import { Contact, ContactStore } from '../model/Contact';
 import { loadProjectsAndSchedules, runMigrationIfReconciled } from '../model/UnifiedTasks';
 import { SyncCoordinator } from '../model/SyncCoordinator';
@@ -27,6 +28,7 @@ import { ClipboardSseManager } from '../net/ClipboardSseClient';
 import { FolderSyncEngine } from '../model/FolderSync';
 import { PrivacyConsentStore } from '../model/PrivacyPolicy';
 import { FirstLaunchPrivacyOverlay } from '../components/PrivacyAndAboutViews';
+import { LinkedResourcesModal } from '../components/LinkedResourcesModal';
 import {
   KEY_IMMERSIVE_DECOR_ACTIVE,
   KEY_TITLE_BAR_HEIGHT_VP,
@@ -226,6 +228,11 @@ struct Index {
   @StorageLink(KEY_CLIPBOARD_TOAST_JSON) @Watch('onClipToastJson') private clipToastJson: string = '';
   @State private clipToast: ClipboardToastPayload | null = null;
   @State private privacyAccepted: boolean = PrivacyConsentStore.isAccepted();
+  // PR 2：项目 / 日程关联资料液态玻璃悬浮窗（挂载根 Stack，滚动列表后也始终居中于视口）
+  @State private linkedModalKind: string = ''; // '' | 'project' | 'schedule'
+  @State private linkedModalId: string = '';
+  @State private linkedModalStartPicker: boolean = false;
+  @State private linkedModalRev: number = 0;
   private clipToastTimer: number = -1;
   private clipToastActionTimer: number = -1;
   private clipToastActionPending: boolean = false;
@@ -568,6 +575,129 @@ struct Index {
     }
     .width('100%')
     .padding({ left: 8, right: 8, top: 8, bottom: 10 })
+  }
+
+  private openLinkedModal(kind: string, id: string, startPicker: boolean): void {
+    this.linkedModalKind = kind;
+    this.linkedModalId = id;
+    this.linkedModalStartPicker = startPicker;
+    this.linkedModalRev += 1;
+  }
+
+  private closeLinkedModal(): void {
+    this.linkedModalKind = '';
+    this.linkedModalId = '';
+    this.linkedModalStartPicker = false;
+  }
+
+  private currentLinkedProject(): Project | null {
+    if (this.linkedModalKind !== 'project' || this.linkedModalId === '') {
+      return null;
+    }
+    for (const p of ProjectStore.load()) {
+      if (p.id === this.linkedModalId) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  private currentLinkedSchedule(): Schedule | null {
+    if (this.linkedModalKind !== 'schedule' || this.linkedModalId === '') {
+      return null;
+    }
+    return ScheduleStore.scheduleById(this.linkedModalId);
+  }
+
+  private currentLinkedTitle(): string {
+    const _rev: number = this.linkedModalRev;
+    if (this.linkedModalKind === 'project') {
+      const p: Project | null = this.currentLinkedProject();
+      return p !== null ? p.name : '';
+    }
+    if (this.linkedModalKind === 'schedule') {
+      const s: Schedule | null = this.currentLinkedSchedule();
+      return s !== null ? s.name : '';
+    }
+    return _rev >= 0 ? '' : '';
+  }
+
+  private currentLinkedColor(): string {
+    const _rev: number = this.linkedModalRev;
+    if (this.linkedModalKind === 'project') {
+      const p: Project | null = this.currentLinkedProject();
+      return p !== null && p.color !== '' ? p.color : '#B8860B';
+    }
+    if (this.linkedModalKind === 'schedule') {
+      const s: Schedule | null = this.currentLinkedSchedule();
+      return s !== null && s.color !== '' ? s.color : '#B8860B';
+    }
+    return _rev >= 0 ? '#B8860B' : '#B8860B';
+  }
+
+  private currentLinkedNoteIds(): string[] {
+    const _rev: number = this.linkedModalRev;
+    if (this.linkedModalKind === 'project') {
+      const p: Project | null = this.currentLinkedProject();
+      return p !== null ? cleanStringList(p.linkedNoteIds) : [];
+    }
+    if (this.linkedModalKind === 'schedule') {
+      const s: Schedule | null = this.currentLinkedSchedule();
+      return s !== null ? cleanStringList(s.linkedNoteIds) : [];
+    }
+    return _rev >= 0 ? [] : [];
+  }
+
+  private currentLinkedFilePaths(): string[] {
+    const _rev: number = this.linkedModalRev;
+    if (this.linkedModalKind === 'project') {
+      const p: Project | null = this.currentLinkedProject();
+      return p !== null ? cleanStringList(p.linkedFilePaths) : [];
+    }
+    if (this.linkedModalKind === 'schedule') {
+      const s: Schedule | null = this.currentLinkedSchedule();
+      return s !== null ? cleanStringList(s.linkedFilePaths) : [];
+    }
+    return _rev >= 0 ? [] : [];
+  }
+
+  private toggleLinkedItem(isNote: boolean, value: string): void {
+    const clean: string = value.trim();
+    if (clean === '' || this.linkedModalId === '') {
+      return;
+    }
+    if (this.linkedModalKind === 'project') {
+      ProjectStore.updateOne(this.linkedModalId, 'user', (p: Project) => {
+        const list: string[] = isNote ? cleanStringList(p.linkedNoteIds) : cleanStringList(p.linkedFilePaths);
+        const idx: number = list.indexOf(clean);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+        } else {
+          list.push(clean);
+        }
+        if (isNote) {
+          p.linkedNoteIds = list;
+        } else {
+          p.linkedFilePaths = list;
+        }
+      });
+    } else if (this.linkedModalKind === 'schedule') {
+      ScheduleStore.updateOne(this.linkedModalId, 'user', (s: Schedule) => {
+        const list: string[] = isNote ? cleanStringList(s.linkedNoteIds) : cleanStringList(s.linkedFilePaths);
+        const idx: number = list.indexOf(clean);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+        } else {
+          list.push(clean);
+        }
+        if (isNote) {
+          s.linkedNoteIds = list;
+        } else {
+          s.linkedFilePaths = list;
+        }
+      });
+    }
+    this.linkedModalRev += 1;
   }
 
   private openResult(r: SearchResult): void {
@@ -990,11 +1120,19 @@ struct Index {
                 } else if (this.currentTab === 2) {
                   CalendarPage()
                 } else if (this.currentTab === 3) {
-                  ProjectsPage()
+                  ProjectsPage({
+                    onOpenLinkedResources: (id: string, openPicker: boolean): void => {
+                      this.openLinkedModal('project', id, openPicker);
+                    }
+                  })
                 } else if (this.currentTab === 14) {
                   // Issue #7 阶段三：日程页切换为独立 Schedule 实体（ScheduleStore），
                   // 侧边栏入口/tab 号/首页与搜索分流保持 PR #8 行为不变
-                  SchedulePage()
+                  SchedulePage({
+                    onOpenLinkedResources: (id: string, openPicker: boolean): void => {
+                      this.openLinkedModal('schedule', id, openPicker);
+                    }
+                  })
                 } else if (this.currentTab === 5) {
                   ScheduledTasksPage()
                 } else if (this.currentTab === 6) {
@@ -1036,6 +1174,33 @@ struct Index {
 
       this.windowDragStrip()
       this.clipToastOverlay()
+
+      if (this.linkedModalKind !== '' && this.linkedModalId !== '') {
+        LinkedResourcesModal({
+          targetTitle: this.currentLinkedTitle(),
+          itemColor: this.currentLinkedColor(),
+          linkedNoteIds: this.currentLinkedNoteIds(),
+          linkedFilePaths: this.currentLinkedFilePaths(),
+          startInPicker: this.linkedModalStartPicker,
+          onToggleNote: (noteId: string): void => {
+            this.toggleLinkedItem(true, noteId);
+          },
+          onToggleFile: (relPath: string): void => {
+            this.toggleLinkedItem(false, relPath);
+          },
+          onOpenNote: (noteId: string): void => {
+            AppStorage.setOrCreate<string>('gnx_pending_note_id', noteId);
+            this.currentTab = 4;
+          },
+          onOpenFilesTab: (): void => {
+            this.currentTab = 12;
+          },
+          onClose: (): void => {
+            this.closeLinkedModal();
+          }
+        })
+          .zIndex(180)
+      }
 
       if (!this.privacyAccepted) {
         FirstLaunchPrivacyOverlay({

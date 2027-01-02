@@ -3,9 +3,10 @@ import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { RainbowColorButton } from '../components/RainbowColorButton';
 import { DashedHatchBackdrop } from '../components/DashedHatchBackdrop';
+import { LinkedSpineFrame } from '../components/LinkedResourceSpine';
 import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS, projectStatusOf, isProjectPaused, isProjectArchived } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString, addDaysToDateString, scheduleCountdownLabel, isScheduleSuppressedByProject, daysUntilDate } from '../model/Schedule';
+import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString, addDaysToDateString, scheduleCountdownLabel, isScheduleSuppressedByProject, daysUntilDate, scheduleLinkedCount } from '../model/Schedule';
 import { CalendarSync, CalendarSyncReport, CalendarConflict, CalendarConflictStore } from '../model/CalendarSync';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
@@ -42,6 +43,7 @@ class ScheduleGroup {
 
 @Component
 export struct SchedulePage {
+  onOpenLinkedResources: (id: string, openPicker: boolean) => void = () => {};
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @State schedules: Schedule[] = [];
@@ -169,6 +171,7 @@ export struct SchedulePage {
   private scheduleKey(s: Schedule): string {
     return s.id + '-' + s.color + '-' + s.date + '-' + s.isAllDay + '-' + s.startTime + '-' +
       s.endTime + '-' + s.status + '-' + s.projectId + '-' + String(this.isPausedByProject(s)) + '-' +
+      s.linkedNoteIds.join(',') + '|' + s.linkedFilePaths.join(',') + '-' +
       this.personsKey(s.attendees) + '-' + this.personsKey(s.cc) + '-' + s.hidden + '-' +
       (this.expandedId === s.id) + '-' + (this.attendeePickerId === s.id) + '-' +
       (this.ccPickerId === s.id) + '-' + (this.projectPickerId === s.id) + '-' +
@@ -1483,14 +1486,24 @@ export struct SchedulePage {
     if (this.isPausedByProject(s)) {
       Column() {
         Column() {
-          if (this.expandedId === s.id) {
-            this.expandedCard(s)
-          } else {
-            this.collapsedCard(s)
+          LinkedSpineFrame({
+            itemColor: s.color,
+            count: scheduleLinkedCount(s),
+            spineWidth: 34,
+            compact: true,
+            radius: 16,
+            onOpenSpine: (): void => {
+              this.onOpenLinkedResources(s.id, false);
+            }
+          }) {
+            if (this.expandedId === s.id) {
+              this.expandedCard(s)
+            } else {
+              this.collapsedCard(s)
+            }
           }
         }
         .width('100%')
-        .padding(16)
         .borderRadius(16)
         .backgroundColor(this.textLight === '1' ? '#B81C1C1E' : '#CCFFFFFF')
       }
@@ -1499,6 +1512,25 @@ export struct SchedulePage {
       .background(this.pausedScheduleBg(s.color))
       .border({ width: 1.2, color: s.color, style: BorderStyle.Dashed })
       .clip(true)
+    } else if (scheduleLinkedCount(s) > 0) {
+      GlassCard({ interactive: this.expandedId !== s.id, flush: true }) {
+        LinkedSpineFrame({
+          itemColor: s.color,
+          count: scheduleLinkedCount(s),
+          spineWidth: 34,
+          compact: true,
+          radius: 16,
+          onOpenSpine: (): void => {
+            this.onOpenLinkedResources(s.id, false);
+          }
+        }) {
+          if (this.expandedId === s.id) {
+            this.expandedCard(s)
+          } else {
+            this.collapsedCard(s)
+          }
+        }
+      }
     } else {
       GlassCard({ interactive: this.expandedId !== s.id }) {
         if (this.expandedId === s.id) {
@@ -1516,11 +1548,13 @@ export struct SchedulePage {
     Column({ space: 12 }) {
       Row({ space: 12 }) {
         this.selectBox(s)
-        Column()
-          .width(4)
-          .height(52)
-          .borderRadius(2)
-          .backgroundColor(s.color)
+        if (scheduleLinkedCount(s) === 0) {
+          Column()
+            .width(4)
+            .height(52)
+            .borderRadius(2)
+            .backgroundColor(s.color)
+        }
         Column({ space: 5 }) {
           Row({ space: 8 }) {
             Text(s.name)
@@ -1638,11 +1672,13 @@ export struct SchedulePage {
   expandedCard(s: Schedule) {
     Column({ space: 12 }) {
       Row({ space: 12 }) {
-        Column()
-          .width(4)
-          .height(44)
-          .borderRadius(2)
-          .backgroundColor(s.color)
+        if (scheduleLinkedCount(s) === 0) {
+          Column()
+            .width(4)
+            .height(44)
+            .borderRadius(2)
+            .backgroundColor(s.color)
+        }
         Row({ space: 8 }) {
           Text(s.name)
             .fontSize(15)
@@ -1962,6 +1998,24 @@ export struct SchedulePage {
       .width('100%')
 
       Row({ space: 8 }) {
+        MacFloat({ radius: 15 }) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.link'))
+              .fontSize(12)
+              .fontColor([ThemeStore.accent(this.themeId)])
+            Text(scheduleLinkedCount(s) > 0 ? '关联资料 (' + scheduleLinkedCount(s) + ')' : '关联文件/笔记')
+              .fontSize(11)
+              .fontColor(ThemeStore.accent(this.themeId))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.onOpenLinkedResources(s.id, scheduleLinkedCount(s) === 0);
+          })
+        }
         Blank()
         if (s.status === 'planned') {
           MacFloat({ radius: 15 }) {

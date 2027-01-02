@@ -58,7 +58,7 @@
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AgentClient, RemoteTaskRecord, TaskRegistryPayload } from '../net/AgentClient';
-import { Project, ProjectStore, isSchedule, ReconcileResult } from './Project';
+import { Project, ProjectStore, isSchedule, ReconcileResult, cleanStringList } from './Project';
 import { Schedule, ScheduleStore, PersonRef } from './Schedule';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
@@ -820,6 +820,8 @@ export function scheduleFromRemoteJson(remoteJson: string): Schedule {
   s.legacyCcSent = r.legacyCcSent instanceof Array ? r.legacyCcSent.slice() : [];
   s.byAgent = r.byAgent === true;
   s.hidden = r.hidden === true;
+  s.linkedNoteIds = cleanStringList(r.linkedNoteIds);
+  s.linkedFilePaths = cleanStringList(r.linkedFilePaths);
   s.sourceProjectId = typeof r.sourceProjectId === 'string' ? r.sourceProjectId : '';
   s.revision = r.revision > 0 ? r.revision : 1;
   const originStr: string = typeof r.origin === 'string' ? r.origin : '';
@@ -882,6 +884,12 @@ export function applyRemoteSchedule(s: Schedule, r: Schedule): void {
   }
   if (typeof r.hidden === 'boolean') {
     s.hidden = r.hidden;
+  }
+  if (r.linkedNoteIds instanceof Array) {
+    s.linkedNoteIds = cleanStringList(r.linkedNoteIds);
+  }
+  if (r.linkedFilePaths instanceof Array) {
+    s.linkedFilePaths = cleanStringList(r.linkedFilePaths);
   }
   if (typeof r.sourceProjectId === 'string') {
     s.sourceProjectId = r.sourceProjectId;

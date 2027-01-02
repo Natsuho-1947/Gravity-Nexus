@@ -2,9 +2,11 @@ import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { RainbowColorButton } from '../components/RainbowColorButton';
 import { DashedHatchBackdrop } from '../components/DashedHatchBackdrop';
+import { LinkedSpineFrame } from '../components/LinkedResourceSpine';
 import {
   Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule,
-  PRESET_COLORS, projectStatusOf, projectStatusLabel, isProjectPaused, isProjectArchived, isProjectDone
+  PRESET_COLORS, projectStatusOf, projectStatusLabel, isProjectPaused, isProjectArchived, isProjectDone,
+  projectLinkedCount
 } from '../model/Project';
 import { Schedule, ScheduleStore, addDaysToDateString, scheduleCountdownLabel } from '../model/Schedule';
 import { Contact, ContactStore } from '../model/Contact';
@@ -14,6 +16,7 @@ import { DEFAULT_TEXT_LIGHT, DEFAULT_THEME_ID, KEY_TEXT_LIGHT, KEY_THEME_ID, The
 
 @Component
 export struct ProjectsPage {
+  onOpenLinkedResources: (id: string, openPicker: boolean) => void = () => {};
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @State projects: Project[] = [];
@@ -1208,20 +1211,30 @@ export struct ProjectsPage {
   }
 
   // 大卡：紧凑态点开展开设置（暂停态使用样式 A：45° 斜向虚线填充 + 虚线边框；
-  // 用 .background() 挂载虚线背景，避免 Canvas height('100%') 在无固定高 Stack 中拉爆卡片高度）
+  // PR 2：有关联文件/笔记时左侧一体展开方案 2 磨砂书脊轨，无关联时保持原样零噪音）
   @Builder
   projectCard(p: Project) {
     if (isProjectPaused(p)) {
       Column() {
         Column() {
-          if (this.expandedId === p.id) {
-            this.expandedCard(p)
-          } else {
-            this.collapsedCard(p)
+          LinkedSpineFrame({
+            itemColor: p.color,
+            count: projectLinkedCount(p),
+            spineWidth: 38,
+            compact: false,
+            radius: 16,
+            onOpenSpine: (): void => {
+              this.onOpenLinkedResources(p.id, false);
+            }
+          }) {
+            if (this.expandedId === p.id) {
+              this.expandedCard(p)
+            } else {
+              this.collapsedCard(p)
+            }
           }
         }
         .width('100%')
-        .padding(16)
         .borderRadius(16)
         .backgroundColor(this.textLight === '1' ? '#B81C1C1E' : '#C8FFFFFF')
       }
@@ -1230,6 +1243,25 @@ export struct ProjectsPage {
       .background(this.pausedCardBg(p.color))
       .border({ width: 1.2, color: p.color, style: BorderStyle.Dashed })
       .clip(true)
+    } else if (projectLinkedCount(p) > 0) {
+      GlassCard({ interactive: this.expandedId !== p.id, flush: true }) {
+        LinkedSpineFrame({
+          itemColor: p.color,
+          count: projectLinkedCount(p),
+          spineWidth: 38,
+          compact: false,
+          radius: 16,
+          onOpenSpine: (): void => {
+            this.onOpenLinkedResources(p.id, false);
+          }
+        }) {
+          if (this.expandedId === p.id) {
+            this.expandedCard(p)
+          } else {
+            this.collapsedCard(p)
+          }
+        }
+      }
     } else {
       GlassCard({ interactive: this.expandedId !== p.id }) {
         if (this.expandedId === p.id) {
@@ -1247,11 +1279,13 @@ export struct ProjectsPage {
     Column({ space: 12 }) {
       Row({ space: 12 }) {
         this.selectBox(p)
-        Column()
-          .width(4)
-          .height(52)
-          .borderRadius(2)
-          .backgroundColor(p.color)
+        if (projectLinkedCount(p) === 0) {
+          Column()
+            .width(4)
+            .height(52)
+            .borderRadius(2)
+            .backgroundColor(p.color)
+        }
         Column({ space: 5 }) {
           Row({ space: 8 }) {
             Text(p.name)
@@ -1353,11 +1387,13 @@ export struct ProjectsPage {
   expandedCard(p: Project) {
     Column({ space: 12 }) {
       Row({ space: 12 }) {
-        Column()
-          .width(4)
-          .height(44)
-          .borderRadius(2)
-          .backgroundColor(p.color)
+        if (projectLinkedCount(p) === 0) {
+          Column()
+            .width(4)
+            .height(44)
+            .borderRadius(2)
+            .backgroundColor(p.color)
+        }
         Row({ space: 8 }) {
           Text(p.name)
             .fontSize(15)
@@ -1615,6 +1651,24 @@ export struct ProjectsPage {
       this.statusAndChecklistSection(p)
 
       Row({ space: 8 }) {
+        MacFloat({ radius: 15 }) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.link'))
+              .fontSize(12)
+              .fontColor([ThemeStore.accent(this.themeId)])
+            Text(projectLinkedCount(p) > 0 ? '关联资料 (' + projectLinkedCount(p) + ')' : '关联文件/笔记')
+              .fontSize(11)
+              .fontColor(ThemeStore.accent(this.themeId))
+          }
+          .padding({ left: 12, right: 12 })
+          .height(30)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(15)
+          .backgroundColor(ThemeStore.navBg(this.themeId))
+          .onClick(() => {
+            this.onOpenLinkedResources(p.id, projectLinkedCount(p) === 0);
+          })
+        }
         Blank()
         if (!p.done) {
           MacFloat({ radius: 15 }) {
@@ -2150,7 +2204,7 @@ export struct ProjectsPage {
 
       ForEach(this.activeProjects(), (p: Project) => {
         this.projectCard(p)
-      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + projectStatusOf(p) + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + this.linkedProgressKey(p.id) + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
+      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + projectStatusOf(p) + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + p.linkedNoteIds.join(',') + '|' + p.linkedFilePaths.join(',') + '-' + this.linkedProgressKey(p.id) + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
 
       // 超时项折叠分组（日程栏/项目栏同构）
       this.overdueSection()

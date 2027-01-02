@@ -101,6 +101,8 @@ export class Project {
   done: boolean = false; // Issue #4：已完成（收进项目栏(已完成)分组，任务栏/日历/首页不再显示）
   doneAt: string = ''; // 完成时间（ISO，仅供展示，不参与冲突判定）
   status: string = 'active'; // PR 1：项目多状态 'active' | 'paused' | 'archived' | 'done'（与 done 保持一致，兼容旧版）
+  linkedNoteIds: string[] = []; // PR 2：关联笔记/画板 ID 列表（仅引用，不复制本体）
+  linkedFilePaths: string[] = []; // PR 2：关联文件相对路径列表（仅引用，不复制本体）
   revision: number = 0; // D-021：实体版本号，本地变更 +1（冲突判定依据，禁止时间戳判胜）
   origin: string = 'user'; // 创建者：'user' | 'agent' | 'system'
   lastModifiedBy: string = 'user'; // 最后修改者
@@ -195,6 +197,30 @@ export function projectStatusLabel(status: string): string {
   return '进行中';
 }
 
+export function cleanStringList(raw: string[] | undefined): string[] {
+  if (!(raw instanceof Array)) {
+    return [];
+  }
+  const out: string[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const clean: string = item.trim();
+      if (clean !== '' && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+export function projectLinkedCount(p: Project): number {
+  const nLen: number = p.linkedNoteIds instanceof Array ? p.linkedNoteIds.length : 0;
+  const fLen: number = p.linkedFilePaths instanceof Array ? p.linkedFilePaths.length : 0;
+  return nLen + fLen;
+}
+
 // PR #14 P2-2：数据变更 tick——写路径（createOne/updateOne/deleteOne、下行合并、
 // 迁移完成）落盘后写入 AppStorage 时间戳；已挂载页面（首页/日历/侧边栏搜索）经
 // @StorageLink('gnx_data_tick') @Watch 监听并按最新数据刷新，解决冷启动异步同步
@@ -215,7 +241,7 @@ export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'location', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden',
-      'done', 'doneAt', 'status'];
+      'done', 'doneAt', 'status', 'linkedNoteIds', 'linkedFilePaths'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
   // 在途投递批次的 promise（DrainBatchResult：requestSucceeded=批次请求成功完成
   // 响应处理，false=网络/服务端请求失败，条目留队；invalidOpIds=服务端按协议
@@ -311,6 +337,8 @@ export class ProjectStore {
       } else if (p.done && p.status === 'active') {
         p.status = 'done';
       }
+      p.linkedNoteIds = cleanStringList(p.linkedNoteIds);
+      p.linkedFilePaths = cleanStringList(p.linkedFilePaths);
       // D-021：旧记录补版本号与操作者
       if (!p.revision) {
         p.revision = 1;
@@ -792,6 +820,8 @@ export class ProjectStore {
     if (p.status === 'done') {
       p.done = true;
     }
+    p.linkedNoteIds = cleanStringList(r.linkedNoteIds);
+    p.linkedFilePaths = cleanStringList(r.linkedFilePaths);
     return p;
   }
 
@@ -846,12 +876,19 @@ export class ProjectStore {
     } else if (typeof r.done === 'boolean') {
       p.status = r.done ? 'done' : (p.status === 'done' ? 'active' : normalizeProjectStatus(p.status, false));
     }
+    if (r.linkedNoteIds instanceof Array) {
+      p.linkedNoteIds = cleanStringList(r.linkedNoteIds);
+    }
+    if (r.linkedFilePaths instanceof Array) {
+      p.linkedFilePaths = cleanStringList(r.linkedFilePaths);
+    }
   }
 
   private static snapshotFields(p: Project): string[] {
     return [p.name, p.desc, p.location, p.color, p.startDate, p.endDate,
       p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0',
-      p.done ? '1' : '0', p.doneAt, projectStatusOf(p)];
+      p.done ? '1' : '0', p.doneAt, projectStatusOf(p),
+      cleanStringList(p.linkedNoteIds).join(','), cleanStringList(p.linkedFilePaths).join(',')];
   }
 
   private static diffFields(before: string[], p: Project): string[] {

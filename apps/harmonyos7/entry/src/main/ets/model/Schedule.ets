@@ -16,7 +16,7 @@
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { ReliableStore } from './ReliableStore';
-import { formatDate, parseDate, bumpDataTick, Project, ProjectStore, projectStatusOf } from './Project';
+import { formatDate, parseDate, bumpDataTick, Project, ProjectStore, projectStatusOf, cleanStringList } from './Project';
 import { CalendarSyncNotify } from './CalendarSyncNotify';
 
 // v8 §5：人员引用——attendees（实际参与者）与 cc（知晓人）共用的最小人员结构
@@ -66,6 +66,8 @@ export class Schedule {
   legacyCcSent: PersonRef[] = []; // v8 §5.1：迁移历史归档——不参与当前 CC 选择器、不触发发送、不提供编辑
   byAgent: boolean = false; // 由 Agent 分配/创建的业务标识（UI 徽章；与 origin 审计来源非同一概念）
   hidden: boolean = false; // 日历标记/首页聚合隐藏；SchedulePage 列表与搜索仍可见（恢复入口）
+  linkedNoteIds: string[] = []; // PR 2：关联笔记/画板 ID 列表
+  linkedFilePaths: string[] = []; // PR 2：关联文件相对路径列表
   sourceProjectId: string = ''; // 迁移来源（仅迁移产生的记录非空）
   revision: number = 0; // 同步四件套，与 Project 同构
   origin: string = 'user';
@@ -169,11 +171,18 @@ export function scheduleCountdownLabel(s: Schedule, suppressedByProject: boolean
   return '逾期 ' + Math.abs(days) + ' 天';
 }
 
+export function scheduleLinkedCount(s: Schedule): number {
+  const nLen: number = s.linkedNoteIds instanceof Array ? s.linkedNoteIds.length : 0;
+  const fLen: number = s.linkedFilePaths instanceof Array ? s.linkedFilePaths.length : 0;
+  return nLen + fLen;
+}
+
 export class ScheduleStore {
   private static readonly KEY = 'gnx_schedules';
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'location', 'color', 'date', 'isAllDay', 'startTime', 'endTime', 'status',
-      'completedAt', 'projectId', 'attendees', 'cc', 'legacyCcSent', 'byAgent', 'hidden'];
+      'completedAt', 'projectId', 'attendees', 'cc', 'legacyCcSent', 'byAgent', 'hidden',
+      'linkedNoteIds', 'linkedFilePaths'];
 
   static initPersistence(): void {
     // legacy：读旧 persistent_storage（仅作 ReliableStore 一次迁移来源，此后不再依赖）
@@ -240,6 +249,8 @@ export class ScheduleStore {
       }
       s.byAgent = s.byAgent === true;
       s.hidden = s.hidden === true;
+      s.linkedNoteIds = cleanStringList(s.linkedNoteIds);
+      s.linkedFilePaths = cleanStringList(s.linkedFilePaths);
       if (!s.sourceProjectId) {
         s.sourceProjectId = '';
       }
@@ -477,7 +488,8 @@ export class ScheduleStore {
     return [s.name, s.desc, s.location, s.color, s.date, s.isAllDay ? '1' : '0', s.startTime, s.endTime,
       s.status, s.completedAt, s.projectId, ScheduleStore.personRefsKey(s.attendees),
       ScheduleStore.personRefsKey(s.cc), ScheduleStore.personRefsKey(s.legacyCcSent),
-      s.byAgent ? '1' : '0', s.hidden ? '1' : '0'];
+      s.byAgent ? '1' : '0', s.hidden ? '1' : '0',
+      cleanStringList(s.linkedNoteIds).join(','), cleanStringList(s.linkedFilePaths).join(',')];
   }
 
   private static diffFields(before: string[], s: Schedule): string[] {
@@ -596,6 +608,8 @@ export class ScheduleProposalStore {
       }
       s.byAgent = s.byAgent === true;
       s.hidden = s.hidden === true;
+      s.linkedNoteIds = cleanStringList(s.linkedNoteIds);
+      s.linkedFilePaths = cleanStringList(s.linkedFilePaths);
       if (!s.sourceProjectId) {
         s.sourceProjectId = '';
       }
