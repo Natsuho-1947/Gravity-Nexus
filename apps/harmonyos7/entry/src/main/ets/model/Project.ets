@@ -11,6 +11,7 @@ import { AgentClient, RemoteTaskRecord, OpsResponse } from '../net/AgentClient';
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem, entityResolved } from './Sync';
 import { ReliableStore } from './ReliableStore';
 import { SyncSchema } from './SyncSchema';
+import { CalendarSyncNotify } from './CalendarSyncNotify';
 
 const DOMAIN = 0x0000;
 const TAG = 'GNX';
@@ -346,6 +347,7 @@ export class ProjectStore {
     ProjectStore.drainOutbox();
     // 新建即已超期（截止日为过去）→ 立即巡检记事件，不等下次启动
     ProjectStore.checkOverdue();
+    CalendarSyncNotify.scheduleChanged();
   }
 
   // D-021：修改实体——自动 diff 变更字段、版本 +1、入 Outbox、记审计；无变化则不写。
@@ -383,6 +385,7 @@ export class ProjectStore {
       // 运行期改截止日期/完成态 → 立即巡检：改到过去当场记 overdue 事件，
       // 不依赖下次启动；恢复已完成项目若仍在超期周期内由 mark 去重
       ProjectStore.checkOverdue();
+      CalendarSyncNotify.scheduleChanged();
       return;
     }
   }
@@ -416,6 +419,7 @@ export class ProjectStore {
     }
     bumpDataTick(); // PR #14 P2-2：数据变更落盘 → 通知已挂载页面刷新
     ProjectStore.drainOutbox();
+    CalendarSyncNotify.scheduleChanged();
   }
 
   static outboxCount(): number {

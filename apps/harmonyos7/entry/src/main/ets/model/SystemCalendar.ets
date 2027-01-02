@@ -14,6 +14,7 @@ import { calendarManager } from '@kit.CalendarKit';
 import { abilityAccessCtrl, bundleManager, Context, PermissionRequestResult } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { Project, isProjectPaused } from './Project';
 import { Schedule, isValidDateString } from './Schedule';
 
 const DOMAIN = 0x0000;
@@ -88,6 +89,10 @@ export interface CalendarBridge {
   readEvents(ids: number[]): Promise<SystemEventSnapshot[] | null>;
   // 清理专属账户中遗留的已完成/已取消孤儿事件（按 identifier === 'gnx:' + scheduleId 精确匹配）。
   deleteEventsByGnxIds?(gnxIds: string[]): Promise<number>;
+  // PR #69 补充：项目（跨天全天事件）写入/更新专属账户（identifier === 'gnx-proj:' + projectId）。
+  // 返回系统事件 id；失败返回 -1。
+  upsertProjectEvent?(p: Project, existingEventId: number): Promise<number>;
+  deleteProjectEventsByIds?(projectIds: string[]): Promise<number>;
 }
 
 // ohosTest 注入钩子：非 null 时优先使用（生产恒 null，走真实系统日历）
@@ -420,6 +425,94 @@ export class RealCalendarBridge implements CalendarBridge {
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'deleteEventsByGnxIds failed: code=%{public}s msg=%{public}s',
+        String(e.code), String(e.message));
+    }
+    return removed;
+  }
+
+  private buildProjectEvent(p: Project): calendarManager.Event | null {
+    if (!isValidDateString(p.startDate) || !isValidDateString(p.endDate) || p.endDate < p.startDate) {
+      hilog.warn(DOMAIN, TAG, 'skip invalid project date range: %{public}s (%{public}s..%{public}s)',
+        p.id, p.startDate, p.endDate);
+      return null;
+    }
+    const sp: string[] = p.startDate.split('-');
+    const ep: string[] = p.endDate.split('-');
+    const start: number = new Date(Number(sp[0]), Number(sp[1]) - 1, Number(sp[2]), 0, 0, 0).getTime();
+    const end: number = new Date(Number(ep[0]), Number(ep[1]) - 1, Number(ep[2]), 23, 59, 59).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+      return null;
+    }
+    const title: string = isProjectPaused(p) ? '[已暂停] ' + p.name : p.name;
+    const event: calendarManager.Event = {
+      type: calendarManager.EventType.NORMAL,
+      title: title,
+      description: p.desc,
+      startTime: start,
+      endTime: end,
+      isAllDay: true,
+      identifier: 'gnx-proj:' + p.id
+    };
+    if (p.location !== '') {
+      event.location = { location: p.location };
+    }
+    return event;
+  }
+
+  async upsertProjectEvent(p: Project, existingEventId: number): Promise<number> {
+    if (this.calendar === null && !(await this.ensureCalendar())) {
+      return -1;
+    }
+    const event: calendarManager.Event | null = this.buildProjectEvent(p);
+    if (event === null) {
+      return -1;
+    }
+    if (existingEventId >= 0) {
+      try {
+        event.id = existingEventId;
+        await this.calendar!.updateEvent(event);
+        hilog.info(DOMAIN, TAG, 'calendar updateProjectEvent id=%{public}d proj=%{public}s', existingEventId, p.id);
+        return existingEventId;
+      } catch (_err) {
+        // 外部已被删除 → 走下方重建
+      }
+    }
+    try {
+      const id: number = await this.calendar!.addEvent(event);
+      hilog.info(DOMAIN, TAG, 'calendar addProjectEvent id=%{public}d proj=%{public}s', id, p.id);
+      return id;
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'addProjectEvent failed: %{public}s', e.message);
+      return -1;
+    }
+  }
+
+  async deleteProjectEventsByIds(projectIds: string[]): Promise<number> {
+    if (projectIds.length === 0) {
+      return 0;
+    }
+    if (this.calendar === null && !(await this.ensureCalendar())) {
+      return 0;
+    }
+    const targets: Set<string> = new Set<string>();
+    for (const id of projectIds) {
+      targets.add('gnx-proj:' + id);
+    }
+    let removed: number = 0;
+    try {
+      const events: calendarManager.Event[] =
+        await this.calendar!.getEvents(undefined, ['id', 'identifier']);
+      for (const e of events) {
+        if (typeof e.id === 'number' && typeof e.identifier === 'string' && targets.has(e.identifier)) {
+          if (await this.deleteEvent(e.id)) {
+            removed++;
+          }
+        }
+      }
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'deleteProjectEventsByIds failed: code=%{public}s msg=%{public}s',
         String(e.code), String(e.message));
     }
     return removed;

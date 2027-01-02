@@ -1246,7 +1246,7 @@ export struct SettingsPage {
               Text('系统日历自动同步')
                 .fontSize(13)
                 .fontColor(ThemeStore.textPrimary(this.textLight))
-              Text('日程写入或回到前台时静默与系统日历保持同步')
+              Text('日程与项目写入或回到前台时静默与系统日历保持同步')
                 .fontSize(11)
                 .fontColor(ThemeStore.textTertiary(this.textLight))
             }
