@@ -64,6 +64,16 @@ flowchart LR
 - **Sync 暂时关机/离线**：`gnx-work` 侧 MCP/Skill 将写操作暂存本地 Outbox 重试队列，在 QQ 提示“已暂存，等 Sync 在线后自动同步到 Fold S”；恢复连通后自动补推。
 - **OpenClaw 暂时离线**：Fold S 本地数据与 Sync 同步按 `D-019` 离线优先照常可用，仅 Agent 页面提示 Agent 节点离线。
 
+### 4.3 跨渠道轻量入站契约与幂等约定（Issue #71 评审定案，2027-01-03）
+- **职责边界**：个人版阶段 QQ Bot 渠道接入、日常闲聊与意图转派继续由 OpenClaw 承接，**GNX Sync 不自建 QQ Bot Adapter 或独立 Message Gateway**；GNX 仅暴露受限 `agentToken` 保护的轻量入站契约。
+- **跨渠道共享策略**：字段预留 `sharePolicy: 'tasks_only' | 'isolated' | 'linked'`，**近期仅实现并生效 `tasks_only`**——只共享 `taskId`、`title`、`status`、进度、结构化结果摘要与用户明确授权的产物引用；默认**禁止**混入 QQ 原始聊天记录、未授权附件、日常闲聊与 OpenClaw `main` 记忆。
+- **双层防重与原子落盘**：
+  1. 入口层采用复合幂等键 **`(sourceChannel, botId, externalMessageId)`**，在 `workspaces/<wid>/agent_tasks.json` 内维护逻辑独立的 `ingressReceipts` 字典（`{ workspaceId, taskId, status, responseSnapshot, receivedAt, expiresAt }`，单文件 `tmp + rename` 原子写盘，按窗口/TTL 自动裁剪）；重复投递直接返回既有 `taskId` 与状态，绝不重复建任务。
+  2. 业务写入层继续复用 `/agent/tasks/ops` 的 `opId` 幂等窗口与乐观锁 `baseRev`。
+- **最小来源元数据（`sourceMeta`）红线**：
+  - **必存**：`sourceChannel`、`botId`、`externalMessageId`、`chatType ('dm' | 'group')`、`delegatedBy`、`receivedAt`；
+  - **严禁存**：QQ 原始正文/上下文、原始 Webhook payload、昵称/头像/群成员列表、平台 Token；核心业务实体（`Project` / `Schedule` / `Note`）仅保留 `origin` 与 `taskId`。
+
 ---
 
 ## 5. 网络连通三层路线
