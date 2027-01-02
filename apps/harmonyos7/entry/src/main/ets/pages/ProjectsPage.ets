@@ -1,7 +1,12 @@
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { RainbowColorButton } from '../components/RainbowColorButton';
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
+import { DashedHatchBackdrop } from '../components/DashedHatchBackdrop';
+import {
+  Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule,
+  PRESET_COLORS, projectStatusOf, projectStatusLabel, isProjectPaused, isProjectArchived, isProjectDone
+} from '../model/Project';
+import { Schedule, ScheduleStore, addDaysToDateString, scheduleCountdownLabel } from '../model/Schedule';
 import { Contact, ContactStore } from '../model/Contact';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
@@ -12,7 +17,9 @@ export struct ProjectsPage {
   @StorageLink(KEY_THEME_ID) private themeId: string = DEFAULT_THEME_ID;
   @StorageLink(KEY_TEXT_LIGHT) private textLight: string = DEFAULT_TEXT_LIGHT;
   @State projects: Project[] = [];
+  @State schedules: Schedule[] = [];
   @State contacts: Contact[] = [];
+  @StorageLink('gnx_data_tick') @Watch('onDataTick') dataTick: number = 0;
   @State showForm: boolean = false;
   @State newName: string = '';
   @State newDesc: string = '';
@@ -26,8 +33,9 @@ export struct ProjectsPage {
   @State selecting: boolean = false; // Issue #4：复选模式（勾选任一卡片进入，清空勾选自动退出）
   @State selectedIds: string[] = []; // 已勾选项目 id
   @State showDone: boolean = false; // (已完成)分组展开
+  @State showArchived: boolean = false; // PR 1：(已归档)分组展开
   @State showOverdue: boolean = false; // (超时)分组展开
-  @State sectionDetailId: string = ''; // 分组条目（超时/已完成）点开的只读详情行
+  @State sectionDetailId: string = ''; // 分组条目（超时/已完成/已归档）点开的只读详情行
 
   aboutToAppear(): void {
     ProjectStore.ensureSeeded();
@@ -36,8 +44,14 @@ export struct ProjectsPage {
     this.refresh();
   }
 
+  private onDataTick(): void {
+    this.projects = ProjectStore.load();
+    this.schedules = ScheduleStore.load();
+  }
+
   private refresh(): void {
     this.projects = ProjectStore.load();
+    this.schedules = ScheduleStore.load();
   }
 
   // 条目归属：项目页收跨天/无日期项目（单日日程由日程页负责）
@@ -45,9 +59,12 @@ export struct ProjectsPage {
     return !isSchedule(p);
   }
 
-  // Issue #4：超时判断——与首页超时卡同口径（endDate 非空且早于今天，未完成才标记）
+  // Issue #4 / PR 1：超时判断——已完成、已暂停、已归档均不提示逾期
   private isOverdue(p: Project): boolean {
-    return !p.done && p.endDate !== '' && p.endDate < formatDate(new Date());
+    if (isProjectDone(p) || isProjectPaused(p) || isProjectArchived(p)) {
+      return false;
+    }
+    return p.endDate !== '' && p.endDate < formatDate(new Date());
   }
 
   // Issue #4：超时天数（今天 - 截止日/日期）
@@ -56,17 +73,100 @@ export struct ProjectsPage {
     return Math.floor(diff / 86400000);
   }
 
-  // Issue #4：未完成且未超时（主列表）/ 超时项（独立折叠分组）/ 已完成（底部折叠分组）
+  // Issue #4 / PR 1：进行中与暂停（主列表，暂停用样式 A 虚线填充）/ 超时项 / 已归档 / 已完成
   private activeProjects(): Project[] {
-    return this.projects.filter((p: Project) => !p.done && !this.isOverdue(p) && this.typeMatches(p));
+    return this.projects.filter((p: Project) =>
+      !isProjectDone(p) && !isProjectArchived(p) && !this.isOverdue(p) && this.typeMatches(p));
   }
 
   private overdueProjects(): Project[] {
     return this.projects.filter((p: Project) => this.isOverdue(p) && this.typeMatches(p));
   }
 
+  private archivedProjects(): Project[] {
+    return this.projects.filter((p: Project) => isProjectArchived(p) && this.typeMatches(p));
+  }
+
   private doneProjects(): Project[] {
-    return this.projects.filter((p: Project) => p.done && this.typeMatches(p));
+    return this.projects.filter((p: Project) => isProjectDone(p) && this.typeMatches(p));
+  }
+
+  // PR 1：挂靠日程与自动进度条（已完成日程 / 挂靠日程总数，零冗余子任务表）
+  private linkedSchedulesOf(projectId: string): Schedule[] {
+    const list: Schedule[] = [];
+    for (const s of this.schedules) {
+      if (s.projectId === projectId && s.status !== 'cancelled') {
+        list.push(s);
+      }
+    }
+    list.sort((a: Schedule, b: Schedule): number => {
+      if (a.status === 'done' && b.status !== 'done') {
+        return 1;
+      }
+      if (a.status !== 'done' && b.status === 'done') {
+        return -1;
+      }
+      if (a.date !== b.date) {
+        return a.date < b.date ? -1 : 1;
+      }
+      return 0;
+    });
+    return list;
+  }
+
+  private linkedDoneCount(list: Schedule[]): number {
+    let n: number = 0;
+    for (const s of list) {
+      if (s.status === 'done') {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private linkedProgressKey(projectId: string): string {
+    const list: Schedule[] = this.linkedSchedulesOf(projectId);
+    const parts: string[] = [];
+    for (const s of list) {
+      parts.push(s.id + ':' + s.status + ':' + s.date);
+    }
+    return parts.join('|');
+  }
+
+  private completeLinkedSchedule(id: string): void {
+    ScheduleStore.updateOne(id, 'user', (t: Schedule) => {
+      if (t.status !== 'done') {
+        t.status = 'done';
+        t.completedAt = new Date().toISOString();
+      }
+    });
+    this.refresh();
+  }
+
+  private postponeLinkedSchedule(s: Schedule, days: number): void {
+    ScheduleStore.updateOne(s.id, 'user', (t: Schedule) => {
+      t.date = addDaysToDateString(t.date, days);
+    });
+    this.refresh();
+  }
+
+  private setProjectStatus(id: string, nextStatus: string): void {
+    ProjectStore.updateOne(id, 'user', (p: Project) => {
+      p.status = nextStatus;
+      if (nextStatus === 'done') {
+        p.done = true;
+        if (p.doneAt === '') {
+          p.doneAt = new Date().toISOString();
+        }
+      } else {
+        p.done = false;
+        p.doneAt = '';
+      }
+    });
+    if (nextStatus === 'archived' || nextStatus === 'done') {
+      this.expandedId = '';
+    }
+    this.refresh();
   }
 
   private isSelected(id: string): boolean {
@@ -297,18 +397,20 @@ export struct ProjectsPage {
   // Issue #4：标记完成（单卡详情内或批量）；已完成的跳过（updateOne 无 diff 即不写，天然幂等）
   private markDone(id: string): void {
     ProjectStore.updateOne(id, 'user', (p: Project) => {
-      if (!p.done) {
+      if (!p.done || p.status !== 'done') {
         p.done = true;
+        p.status = 'done';
         p.doneAt = new Date().toISOString();
       }
     });
   }
 
-  // Issue #4：恢复未完成
+  // Issue #4 / PR 1：恢复进行中
   private restoreDone(id: string): void {
     this.mutateProject(id, (p: Project) => {
-      if (p.done) {
+      if (p.done || p.status !== 'active') {
         p.done = false;
+        p.status = 'active';
         p.doneAt = '';
       }
     });
@@ -331,8 +433,15 @@ export struct ProjectsPage {
   }
 
   private statusLabelOf(p: Project): string {
-    if (p.done) {
+    const st: string = projectStatusOf(p);
+    if (st === 'done' || p.done) {
       return '已完成';
+    }
+    if (st === 'paused') {
+      return '已暂停（不提示逾期）';
+    }
+    if (st === 'archived') {
+      return '已归档';
     }
     return this.isOverdue(p) ? '已超时' : '进行中';
   }
@@ -871,14 +980,257 @@ export struct ProjectsPage {
     .alignItems(HorizontalAlign.Start)
   }
 
-  // 大卡：紧凑态点开展开设置（与日历任务栏同款操作，尺寸更大）
+  // PR 1：已归档分组（日历/首页不可见且不提示逾期，仅在项目页可查看并一键恢复）
+  @Builder
+  archivedSection() {
+    if (this.archivedProjects().length > 0) {
+      MacFloat({ lift: -1, radius: 10 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph(this.showArchived ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+            .fontSize(11)
+            .fontColor([ThemeStore.textTertiary(this.textLight)])
+          Text('已归档 ' + this.archivedProjects().length + ' 项')
+            .fontSize(12)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(34)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .onClick(() => {
+          this.showArchived = !this.showArchived;
+        })
+      }
+
+      if (this.showArchived) {
+        ForEach(this.archivedProjects(), (p: Project) => {
+          Column({ space: 6 }) {
+            MacFloat({ lift: -1, radius: 10 }) {
+              Row({ space: 8 }) {
+                Circle({ width: 7, height: 7 })
+                  .fill(p.color)
+                Text(p.name)
+                  .fontSize(12)
+                  .fontColor(ThemeStore.textSecondary(this.textLight))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Text(formatShort(p.startDate) + '–' + formatShort(p.endDate))
+                  .fontSize(10)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+                MacFloat({ radius: 13 }) {
+                  Row() {
+                    Text('恢复')
+                      .fontSize(11)
+                      .fontColor(ThemeStore.accent(this.themeId))
+                  }
+                  .padding({ left: 10, right: 10 })
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(13)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.setProjectStatus(p.id, 'active'))
+                }
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .padding({ left: 12, right: 6 })
+              .borderRadius(10)
+              .backgroundColor(ThemeStore.navBg(this.themeId))
+              .onClick(() => {
+                this.sectionDetailId = this.sectionDetailId === p.id ? '' : p.id;
+              })
+            }
+
+            if (this.sectionDetailId === p.id) {
+              this.readOnlyDetail(p)
+            }
+          }
+          .width('100%')
+        }, (p: Project) => p.id + '-' + p.name + '-' + projectStatusOf(p) + '-' + (this.sectionDetailId === p.id))
+      }
+    }
+  }
+
+  // PR 1：自动进度条（已完成挂靠日程 / 挂靠日程总数）
+  @Builder
+  progressBarRow(p: Project) {
+    if (this.linkedSchedulesOf(p.id).length > 0) {
+      Column({ space: 4 }) {
+        Row() {
+          Text('日程进度')
+            .fontSize(10)
+            .fontColor(ThemeStore.textSecondary(this.textLight))
+          Blank()
+          Text(this.linkedDoneCount(this.linkedSchedulesOf(p.id)) + ' / ' + this.linkedSchedulesOf(p.id).length)
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(isProjectPaused(p) ? ThemeStore.textSecondary(this.textLight) : p.color)
+        }
+        .width('100%')
+
+        Stack({ alignContent: Alignment.Start }) {
+          Row()
+            .width('100%')
+            .height(5)
+            .borderRadius(2.5)
+            .backgroundColor($r('app.color.gnx_glass_border'))
+          Row()
+            .width(Math.round(this.linkedDoneCount(this.linkedSchedulesOf(p.id)) * 100 /
+              Math.max(1, this.linkedSchedulesOf(p.id).length)) + '%')
+            .height(5)
+            .borderRadius(2.5)
+            .backgroundColor(isProjectPaused(p) ? ThemeStore.textTertiary(this.textLight) : p.color)
+        }
+        .width('100%')
+        .height(5)
+      }
+      .width('100%')
+    }
+  }
+
+  // PR 1：展开卡内状态切换 + 检查清单（挂靠日程快捷「完成 / 延期 +1天」）
+  @Builder
+  statusAndChecklistSection(p: Project) {
+    Column({ space: 10 }) {
+      Row({ space: 6 }) {
+        Text('状态')
+          .fontSize(11)
+          .fontColor(ThemeStore.textSecondary(this.textLight))
+          .width(34)
+        ForEach(['active', 'paused', 'archived'], (st: string) => {
+          MacFloat({ radius: 12 }) {
+            Row() {
+              Text(projectStatusLabel(st))
+                .fontSize(10)
+                .fontWeight(projectStatusOf(p) === st ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(projectStatusOf(p) === st ? ThemeStore.onAccent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+            }
+            .padding({ left: 10, right: 10 })
+            .height(24)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(12)
+            .backgroundColor(projectStatusOf(p) === st ? ThemeStore.accent(this.themeId) : ThemeStore.navBg(this.themeId))
+            .onClick(() => this.setProjectStatus(p.id, st))
+          }
+        }, (st: string) => st + '-' + (projectStatusOf(p) === st))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.linkedSchedulesOf(p.id).length > 0) {
+        Column({ space: 6 }) {
+          this.progressBarRow(p)
+          Text('检查清单（挂靠日程）')
+            .fontSize(10)
+            .fontColor(ThemeStore.textTertiary(this.textLight))
+            .width('100%')
+          ForEach(this.linkedSchedulesOf(p.id), (s: Schedule) => {
+            Row({ space: 8 }) {
+              if (s.status === 'done') {
+                SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                  .fontSize(14)
+                  .fontColor([$r('app.color.gnx_success')])
+              } else {
+                Circle({ width: 14, height: 14 })
+                  .fill(Color.Transparent)
+                  .stroke(p.color)
+                  .strokeWidth(1.5)
+              }
+              Column({ space: 2 }) {
+                Text(s.name)
+                  .fontSize(12)
+                  .fontColor(s.status === 'done' ? ThemeStore.textTertiary(this.textLight) : ThemeStore.textPrimary(this.textLight))
+                  .decoration({ type: s.status === 'done' ? TextDecorationType.LineThrough : TextDecorationType.None })
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(formatShort(s.date) + (scheduleCountdownLabel(s, isProjectPaused(p) || isProjectArchived(p)) !== ''
+                  ? ' · ' + scheduleCountdownLabel(s, isProjectPaused(p) || isProjectArchived(p)) : ''))
+                  .fontSize(9)
+                  .fontColor(ThemeStore.textTertiary(this.textLight))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              if (s.status !== 'done') {
+                MacFloat({ radius: 11 }) {
+                  Row() {
+                    Text('完成')
+                      .fontSize(10)
+                      .fontColor($r('app.color.gnx_success'))
+                  }
+                  .padding({ left: 8, right: 8 })
+                  .height(22)
+                  .borderRadius(11)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.completeLinkedSchedule(s.id))
+                }
+                MacFloat({ radius: 11 }) {
+                  Row() {
+                    Text('延期+1天')
+                      .fontSize(10)
+                      .fontColor(ThemeStore.textSecondary(this.textLight))
+                  }
+                  .padding({ left: 8, right: 8 })
+                  .height(22)
+                  .borderRadius(11)
+                  .backgroundColor($r('app.color.gnx_glass_border'))
+                  .onClick(() => this.postponeLinkedSchedule(s, 1))
+                }
+              }
+            }
+            .width('100%')
+            .padding({ left: 10, right: 8, top: 6, bottom: 6 })
+            .borderRadius(9)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+          }, (s: Schedule) => s.id + '-' + s.status + '-' + s.date + '-' + s.name)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+  }
+
+  // 大卡：紧凑态点开展开设置（暂停态使用样式 A：45° 斜向虚线填充 + 虚线边框）
   @Builder
   projectCard(p: Project) {
-    GlassCard({ interactive: this.expandedId !== p.id }) {
-      if (this.expandedId === p.id) {
-        this.expandedCard(p)
-      } else {
-        this.collapsedCard(p)
+    if (isProjectPaused(p)) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        DashedHatchBackdrop({
+          hatchColor: p.color,
+          borderRadiusValue: 16,
+          lineGap: 13,
+          dashLength: 5.5,
+          dashSpace: 4,
+          lineWidth: 1.4,
+          bgAlpha: 0.05,
+          strokeAlpha: 0.30
+        })
+        Column() {
+          if (this.expandedId === p.id) {
+            this.expandedCard(p)
+          } else {
+            this.collapsedCard(p)
+          }
+        }
+        .width('100%')
+        .padding(16)
+        .borderRadius(16)
+        .backgroundColor(this.textLight === '1' ? '#B81C1C1E' : '#C8FFFFFF')
+      }
+      .width('100%')
+      .borderRadius(16)
+      .border({ width: 1.2, color: p.color, style: BorderStyle.Dashed })
+      .clip(true)
+    } else {
+      GlassCard({ interactive: this.expandedId !== p.id }) {
+        if (this.expandedId === p.id) {
+          this.expandedCard(p)
+        } else {
+          this.collapsedCard(p)
+        }
       }
     }
   }
@@ -907,6 +1259,14 @@ export struct ProjectsPage {
               Text('冲突')
                 .fontSize(9)
                 .fontColor('#FF3B30')
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+            if (isProjectPaused(p)) {
+              Text('已暂停 · 不提示逾期')
+                .fontSize(9)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(8)
                 .backgroundColor(ThemeStore.navBg(this.themeId))
@@ -964,6 +1324,7 @@ export struct ProjectsPage {
               : (p.ccSent.length > 0 ? ' · 已抄送：' + ccSentLabel(p) : '')))
             .fontSize(11)
             .fontColor(ThemeStore.textTertiary(this.textLight))
+          this.progressBarRow(p)
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -1244,6 +1605,8 @@ export struct ProjectsPage {
           .onChange((isOn: boolean) => this.setHidden(p.id, isOn))
       }
       .width('100%')
+
+      this.statusAndChecklistSection(p)
 
       Row({ space: 8 }) {
         Blank()
@@ -1781,16 +2144,19 @@ export struct ProjectsPage {
 
       ForEach(this.activeProjects(), (p: Project) => {
         this.projectCard(p)
-      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
+      }, (p: Project) => p.id + '-' + p.color + '-' + p.startDate + '-' + p.endDate + '-' + projectStatusOf(p) + '-' + p.cc.join(',') + '-' + p.ccSent.join(',') + '-' + p.hidden + '-' + this.linkedProgressKey(p.id) + '-' + (this.expandedId === p.id) + '-' + (this.ccPickerId === p.id) + '-' + (this.conflictForEntity(p.id) !== null) + '-' + (this.selectedIds.indexOf(p.id) >= 0))
 
       // 超时项折叠分组（日程栏/项目栏同构）
       this.overdueSection()
+
+      // PR 1：已归档折叠分组（日历/首页隐藏，不提示逾期）
+      this.archivedSection()
 
       // Issue #4：已完成折叠分组（仅项目栏可见，任务栏/日历/首页不再显示已完成项）
       this.doneSection()
 
       if (this.activeProjects().length === 0 && this.overdueProjects().length === 0 &&
-        this.doneProjects().length === 0 && !this.showForm) {
+        this.archivedProjects().length === 0 && this.doneProjects().length === 0 && !this.showForm) {
         Text('暂无项目，点右上角 + 新建')
           .fontSize(12)
           .fontColor(ThemeStore.textTertiary(this.textLight))

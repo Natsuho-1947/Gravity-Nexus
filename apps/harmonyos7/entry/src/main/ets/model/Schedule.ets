@@ -16,7 +16,7 @@
 import { OutboxEntry, ActivityEvent, SyncStore, ConflictItem } from './Sync';
 import { RemoteTaskRecord } from '../net/AgentClient';
 import { ReliableStore } from './ReliableStore';
-import { formatDate, bumpDataTick, ProjectStore } from './Project';
+import { formatDate, parseDate, bumpDataTick, Project, ProjectStore, projectStatusOf } from './Project';
 import { CalendarSyncNotify } from './CalendarSyncNotify';
 
 // v8 §5：人员引用——attendees（实际参与者）与 cc（知晓人）共用的最小人员结构
@@ -115,6 +115,58 @@ export function validateTimes(s: Schedule): string {
     return '开始时间必须早于结束时间';
   }
   return '';
+}
+
+// PR 1：纯本地墙上日期加减天数（用于日程快捷延期 +1 天 / 倒计时计算，不做时区转换）
+export function addDaysToDateString(dateStr: string, deltaDays: number): string {
+  const base: Date = isValidDateString(dateStr) ? parseDate(dateStr) : new Date();
+  const next: Date = new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays);
+  return formatDate(next);
+}
+
+// PR 1：距目标日期的剩余天数（>0 未到期，=0 今天，<0 逾期）
+export function daysUntilDate(dateStr: string, todayStr: string = ''): number {
+  if (!isValidDateString(dateStr)) {
+    return 0;
+  }
+  const refStr: string = todayStr !== '' ? todayStr : formatDate(new Date());
+  const diff: number = parseDate(dateStr).getTime() - parseDate(refStr).getTime();
+  return Math.round(diff / 86400000);
+}
+
+// PR 1：查找日程关联项目是否处于暂停或归档状态（暂停/归档均不提示逾期）
+export function linkedProjectStatusOf(s: Schedule, projects: Project[]): string {
+  if (s.projectId === '') {
+    return '';
+  }
+  for (const p of projects) {
+    if (p.id === s.projectId) {
+      return projectStatusOf(p);
+    }
+  }
+  return '';
+}
+
+export function isScheduleSuppressedByProject(s: Schedule, projects: Project[]): boolean {
+  const st: string = linkedProjectStatusOf(s, projects);
+  return st === 'paused' || st === 'archived';
+}
+
+export function scheduleCountdownLabel(s: Schedule, suppressedByProject: boolean): string {
+  if (s.status !== 'planned' || !isValidDateString(s.date)) {
+    return '';
+  }
+  const days: number = daysUntilDate(s.date);
+  if (days > 0) {
+    return '还剩 ' + days + ' 天';
+  }
+  if (days === 0) {
+    return '今天';
+  }
+  if (suppressedByProject) {
+    return '';
+  }
+  return '逾期 ' + Math.abs(days) + ' 天';
 }
 
 export class ScheduleStore {
@@ -379,8 +431,12 @@ export class ScheduleStore {
   // SyncCoordinator 下行导入/采纳、resolveScheduleConflictTakeRemote 采纳远端后。
   static checkOverdue(): void {
     const today: string = formatDate(new Date());
+    const projects: Project[] = ProjectStore.load();
     for (const s of ScheduleStore.load()) {
       if (s.status !== 'planned' || s.date === '' || s.date >= today) {
+        continue;
+      }
+      if (isScheduleSuppressedByProject(s, projects)) {
         continue;
       }
       const mark: string = 'schedule|' + s.id + '|' + s.date;

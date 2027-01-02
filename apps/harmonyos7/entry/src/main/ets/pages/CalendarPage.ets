@@ -1,4 +1,5 @@
-import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, PRESET_COLORS } from '../model/Project';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, ccLabel, ccSentLabel, isSchedule, projectStatusOf, isProjectArchived, isProjectPaused, PRESET_COLORS } from '../model/Project';
+import { DashedHatchBackdrop } from '../components/DashedHatchBackdrop';
 import { Schedule, ScheduleStore } from '../model/Schedule';
 import { CalendarSync } from '../model/CalendarSync';
 import { Contact, ContactStore } from '../model/Contact';
@@ -73,6 +74,7 @@ export struct CalendarPage {
   @State contacts: Contact[] = [];
   @State projects: Project[] = [];
   private scheduleProjectLinks: Map<string, string> = new Map<string, string>();
+  private projectStatusById: Map<string, string> = new Map<string, string>();
   @State selectedDate: string = ''; // 月视图点选的日期（YYYY-MM-DD，空 = 未打开当日详情）
   @State mapMsg: string = ''; // PR #21：日历地图跳转降级提示
   @State tapX: number = 0; // 点选位置在页面内的坐标（vp，卡片缩放原点）
@@ -234,8 +236,35 @@ export struct CalendarPage {
         linkMap.set(s.id, s.projectId);
       }
     }
+    const statusMap: Map<string, string> = new Map<string, string>();
+    for (const proj of ProjectStore.load()) {
+      statusMap.set(proj.id, projectStatusOf(proj));
+    }
     this.scheduleProjectLinks = linkMap;
+    this.projectStatusById = statusMap;
     this.projects = loadProjectsAndSchedules();
+  }
+
+  private isArchivedItem(p: Project): boolean {
+    if (isProjectArchived(p)) {
+      return true;
+    }
+    const pid: string | undefined = this.scheduleProjectLinks.get(p.id);
+    if (pid !== undefined && this.projectStatusById.get(pid) === 'archived') {
+      return true;
+    }
+    return false;
+  }
+
+  private isPausedItem(p: Project): boolean {
+    if (isProjectPaused(p)) {
+      return true;
+    }
+    const pid: string | undefined = this.scheduleProjectLinks.get(p.id);
+    if (pid !== undefined && this.projectStatusById.get(pid) === 'paused') {
+      return true;
+    }
+    return false;
   }
 
   private onDataTick(): void {
@@ -324,9 +353,9 @@ export struct CalendarPage {
     return start.getTime() <= monthEnd.getTime() && end.getTime() >= monthStart.getTime();
   }
 
-  // 某月展示的项目（隐藏/已完成的不上路线图——Issue #4：已完成在日历上不再显示）
+  // 某月展示的项目（隐藏/已完成/已归档的不上路线图——PR 1：已归档项目及挂靠日程均隐藏）
   private monthProjects(y: number, m: number): Project[] {
-    return this.projects.filter((p: Project) => this.inMonth(p, y, m) && !p.hidden && !p.done);
+    return this.projects.filter((p: Project) => this.inMonth(p, y, m) && !p.hidden && !p.done && !this.isArchivedItem(p));
   }
 
   // 项目条在某月的起始日（跨月钳制到 1 号）
@@ -406,10 +435,10 @@ export struct CalendarPage {
     })
   }
 
-  // 当日详情：点选日期当天的未隐藏且未完成项目（Issue #4）
+  // 当日详情：点选日期当天的未隐藏、未完成且未归档项目（Issue #4 / PR 1）
   private dayProjects(): Project[] {
     const d: string = this.selectedDate;
-    return this.projects.filter((p: Project) => !p.hidden && !p.done && p.startDate <= d && p.endDate >= d);
+    return this.projects.filter((p: Project) => !p.hidden && !p.done && !this.isArchivedItem(p) && p.startDate <= d && p.endDate >= d);
   }
 
   // '2026-11-29' -> '11 月 29 日 · 周日'
@@ -651,29 +680,60 @@ export struct CalendarPage {
         .animation({ duration: 250, curve: Curve.Smooth }))
   }
 
-  // 叠在日历上的项目路线条段：横跨起始日到结束日的列
+  // 叠在日历上的项目路线条段：进行中为实色填充；已暂停（样式 A）为 45° 斜向虚线填充 + 虚线描边
   @Builder
   planSegment(p: Project, row: WeekRow, y: number, m: number) {
     Row() {
       Column()
         .width(this.segLeftPct(p, row, y, m))
         .height('100%')
-      Row() {
-        if (this.barStartDay(p, y, m) >= row.startDay) {
-          Text(p.name)
-            .fontSize(this.segFont())
-            .fontColor(Color.White)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .padding({ left: 5, right: 5 })
-            .width('100%')
+      if (this.isPausedItem(p)) {
+        Stack({ alignContent: Alignment.Start }) {
+          DashedHatchBackdrop({
+            hatchColor: p.color,
+            borderRadiusValue: 3,
+            lineGap: 10,
+            dashLength: 5,
+            dashSpace: 3,
+            lineWidth: 1.2,
+            bgAlpha: 0.06,
+            strokeAlpha: 0.42
+          })
+          if (this.barStartDay(p, y, m) >= row.startDay) {
+            Text(p.name)
+              .fontSize(this.segFont())
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+              .borderRadius(2)
+              .backgroundColor(this.textLight === '1' ? '#D91C1C1E' : '#E6FFFFFF')
+              .margin({ left: 3, right: 3 })
+          }
         }
+        .width(this.segWidthPct(p, row, y, m))
+        .height(this.segBarH())
+        .borderRadius(3)
+        .border({ width: 1, color: p.color, style: BorderStyle.Dashed })
+        .clip(true)
+      } else {
+        Row() {
+          if (this.barStartDay(p, y, m) >= row.startDay) {
+            Text(p.name)
+              .fontSize(this.segFont())
+              .fontColor(Color.White)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .padding({ left: 5, right: 5 })
+              .width('100%')
+          }
+        }
+        .width(this.segWidthPct(p, row, y, m))
+        .height(this.segBarH())
+        .borderRadius(3)
+        .backgroundColor(p.color)
+        .clip(true)
       }
-      .width(this.segWidthPct(p, row, y, m))
-      .height(this.segBarH())
-      .borderRadius(3)
-      .backgroundColor(p.color)
-      .clip(true)
     }
     .width('100%')
     .height(this.segRowH())
@@ -712,7 +772,7 @@ export struct CalendarPage {
           if (this.intersects(p, row, y, m)) {
             this.planSegment(p, row, y, m)
           }
-        }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color + '-' + y + '-' + m + '-' + row.startDay)
+        }, (p: Project) => p.id + '-' + p.name + '-' + p.startDate + '-' + p.color + '-' + this.isPausedItem(p) + '-' + y + '-' + m + '-' + row.startDay)
       }
     }
     .width('100%')
@@ -957,9 +1017,9 @@ export struct CalendarPage {
     .onClick(() => this.toggleSelect(p.id))
   }
 
-  // Issue #4：任务栏可见 = 未隐藏且未完成；已完成只在项目栏(已完成)分组可见
+  // Issue #4 / PR 1：任务栏可见 = 未隐藏、未完成且未归档（已完成/已归档仅在项目栏对应分组可见）
   private visibleProjects(): Project[] {
-    return this.projects.filter((p: Project) => !p.hidden && !p.done);
+    return this.projects.filter((p: Project) => !p.hidden && !p.done && !this.isArchivedItem(p));
   }
 
   // 任务栏层级排序：关联了某个可见项目的日程归到该项目下面，并用拐弯箭头指示关联；
@@ -1316,51 +1376,80 @@ export struct CalendarPage {
       .borderRadius(10)
       .backgroundColor(ThemeStore.navBg(this.themeId))
     } else {
-      // 紧凑态：复选框 + 色点 + 名称 + 日程/项目角标 + 日期
+      // 紧凑态：复选框 + 色点 + 名称 + 日程/项目角标 + 暂停态虚线填充 + 日期
       MacFloat({ lift: -1, radius: 10 }) {
-        Row({ space: 8 }) {
-          this.selectBox(p)
-          Circle({ width: 8, height: 8 })
-            .fill(p.color)
-          Text(p.name)
-            .fontSize(12)
-            .fontColor(ThemeStore.textPrimary(this.textLight))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text(isSchedule(p) ? '日程' : '项目')
-            .fontSize(8)
-            .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
-            .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-            .borderRadius(6)
-            .backgroundColor($r('app.color.gnx_glass_border'))
-          Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
-            .fontSize(9)
-            .fontColor(ThemeStore.textTertiary(this.textLight))
-          if (p.location !== '') {
-            Row() {
-              SymbolGlyph($r('sys.symbol.map'))
-                .fontSize(11)
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.isPausedItem(p)) {
+            DashedHatchBackdrop({
+              hatchColor: p.color,
+              borderRadiusValue: 10,
+              lineGap: 11,
+              dashLength: 5,
+              dashSpace: 3.5,
+              lineWidth: 1.3,
+              bgAlpha: 0.055,
+              strokeAlpha: 0.34
+            })
+          }
+          Row({ space: 8 }) {
+            this.selectBox(p)
+            Circle({ width: 8, height: 8 })
+              .fill(p.color)
+            Text(p.name)
+              .fontSize(12)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            if (this.isPausedItem(p)) {
+              Text('已暂停')
+                .fontSize(8)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                .borderRadius(6)
+                .backgroundColor(this.textLight === '1' ? '#D91C1C1E' : '#EBFFFFFF')
+            } else {
+              Text(isSchedule(p) ? '日程' : '项目')
+                .fontSize(8)
+                .fontColor(isSchedule(p) ? ThemeStore.accent(this.themeId) : ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+                .borderRadius(6)
+                .backgroundColor($r('app.color.gnx_glass_border'))
+            }
+            Text(isSchedule(p) ? formatShort(p.startDate) : formatShort(p.startDate) + '–' + formatShort(p.endDate))
+              .fontSize(9)
+              .fontColor(ThemeStore.textTertiary(this.textLight))
+            if (p.location !== '') {
+              Row() {
+                SymbolGlyph($r('sys.symbol.map'))
+                  .fontSize(11)
+                  .fontColor([ThemeStore.accent(this.themeId)])
+              }
+              .width(22)
+              .height(22)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(11)
+              .backgroundColor($r('app.color.gnx_glass_border'))
+              .onClick(() => this.openMap(p.location))
+            }
+            if (p.ccSent.length > 0) {
+              SymbolGlyph($r('sys.symbol.paperplane'))
+                .fontSize(10)
                 .fontColor([ThemeStore.accent(this.themeId)])
             }
-            .width(22)
-            .height(22)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(11)
-            .backgroundColor($r('app.color.gnx_glass_border'))
-            .onClick(() => this.openMap(p.location))
           }
-          if (p.ccSent.length > 0) {
-            SymbolGlyph($r('sys.symbol.paperplane'))
-              .fontSize(10)
-              .fontColor([ThemeStore.accent(this.themeId)])
-          }
+          .width('100%')
+          .constraintSize({ minHeight: 36 })
+          .padding({ left: 10, right: 10 })
         }
         .width('100%')
         .constraintSize({ minHeight: 36 })
-        .padding({ left: 10, right: 10 })
         .borderRadius(10)
-        .backgroundColor(ThemeStore.navBg(this.themeId))
+        .backgroundColor(this.isPausedItem(p) ? Color.Transparent : ThemeStore.navBg(this.themeId))
+        .border(this.isPausedItem(p)
+          ? { width: 1, color: p.color, style: BorderStyle.Dashed }
+          : { width: 0, color: Color.Transparent })
+        .clip(true)
         .onClick(() => {
           this.questExpandedId = p.id;
         })
@@ -1566,7 +1655,7 @@ export struct CalendarPage {
             }, (row: QuestRowItem) => row.item.id + '-' + String(row.isLinkedChild) + '-' + row.parentId
               + '-' + row.parentColor + '-' + row.item.startDate + '-' + row.item.endDate
               + '-' + row.item.color + '-' + row.item.cc.join(',') + '-' + row.item.ccSent.join(',')
-              + '-' + row.item.done + '-' + (this.questExpandedId === row.item.id)
+              + '-' + row.item.done + '-' + String(this.isPausedItem(row.item)) + '-' + (this.questExpandedId === row.item.id)
               + '-' + (this.ccPickerId === row.item.id)
               + '-' + (this.selectedIds.indexOf(row.item.id) >= 0))
 

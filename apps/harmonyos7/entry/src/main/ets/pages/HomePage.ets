@@ -3,9 +3,9 @@ import { common } from '@kit.AbilityKit';
 import { WorkspaceClient, WorkspaceStatus } from '../net/WorkspaceClient';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
-import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule } from '../model/Project';
+import { Project, ProjectStore, formatDate, formatShort, parseDate, isSchedule, isProjectPaused, isProjectArchived } from '../model/Project';
 import { loadProjectsAndSchedules } from '../model/UnifiedTasks';
-import { Schedule, ScheduleProposalStore } from '../model/Schedule';
+import { Schedule, ScheduleStore, ScheduleProposalStore } from '../model/Schedule';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import {
   DEFAULT_CLIPBOARD_STATE,
@@ -249,13 +249,44 @@ export struct HomePage {
     ProjectStore.ensureSeeded();
     this.proposals = ScheduleProposalStore.load();
     const today: string = formatDate(new Date());
+    const allProjects: Project[] = ProjectStore.load();
+    const pausedIds: Set<string> = new Set<string>();
+    const archivedIds: Set<string> = new Set<string>();
+    for (const proj of allProjects) {
+      if (isProjectPaused(proj)) {
+        pausedIds.add(proj.id);
+      } else if (isProjectArchived(proj)) {
+        archivedIds.add(proj.id);
+      }
+    }
+    const linkMap: Map<string, string> = new Map<string, string>();
+    for (const sc of ScheduleStore.load()) {
+      if (sc.id !== '' && sc.projectId !== '') {
+        linkMap.set(sc.id, sc.projectId);
+      }
+    }
+    const isArchivedItem = (p: Project): boolean => {
+      if (isProjectArchived(p)) {
+        return true;
+      }
+      const pid: string | undefined = linkMap.get(p.id);
+      return pid !== undefined && archivedIds.has(pid);
+    };
+    const isPausedItem = (p: Project): boolean => {
+      if (isProjectPaused(p)) {
+        return true;
+      }
+      const pid: string | undefined = linkMap.get(p.id);
+      return pid !== undefined && pausedIds.has(pid);
+    };
     // Issue #4：已完成的不再进首页任何列表（只在项目栏(已完成)分组可见）
-    // Issue #7 v8 阶段三：合并读——ScheduleStore 日程映射为伪 Project 一并参与
-    const visible: Project[] = loadProjectsAndSchedules().filter((p: Project) => !p.hidden && !p.done);
+    // PR 1：已归档项目及挂靠日程在首页隐藏；已暂停项目及挂靠日程不提示逾期
+    const visible: Project[] = loadProjectsAndSchedules().filter(
+      (p: Project) => !p.hidden && !p.done && !isArchivedItem(p));
     this.todayProjects = visible.filter((p: Project) => p.startDate <= today && p.endDate >= today);
     this.openProjects = visible.filter((p: Project) => p.endDate >= today);
     // 无截止日期（''）不算超时——与 checkOverdue 排空 endDate 的语义一致（GPT 终审 R4）
-    this.overdueProjects = visible.filter((p: Project) => p.endDate !== '' && p.endDate < today);
+    this.overdueProjects = visible.filter((p: Project) => !isPausedItem(p) && p.endDate !== '' && p.endDate < today);
   }
 
   private refreshStatus(): void {

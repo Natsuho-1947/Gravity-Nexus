@@ -253,3 +253,20 @@ test('legacy full-table POST: preserved done state and refusal when unrepresenta
   assert.equal(stored.doneAt, '2026-12-06T00:00:00.000Z');
   assert.equal(stored.name, 'D2');
 });
+
+test('project status passthrough: active/paused/archived round-trip cleanly via ops', async () => {
+  const c = await submitOps([
+    op({ entityId: 'p-status-1', opType: 'upsert', baseRev: 0, newRev: 1, entityType: 'project', payload: { name: 'PausedProj', status: 'paused', done: false } }),
+  ]);
+  assert.equal(c.results[0].status, 'applied');
+  let stored = await registryTask('p-status-1')();
+  assert.equal(stored.status, 'paused');
+  assert.equal(stored.done, false);
+
+  const u = await submitOps([
+    op({ entityId: 'p-status-1', opType: 'upsert', baseRev: 1, newRev: 2, entityType: 'project', payload: { name: 'ArchivedProj', status: 'archived', done: false } }),
+  ]);
+  assert.equal(u.results[0].status, 'applied');
+  stored = await registryTask('p-status-1')();
+  assert.equal(stored.status, 'archived');
+});
