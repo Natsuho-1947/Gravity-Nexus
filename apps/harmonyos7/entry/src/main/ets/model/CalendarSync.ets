@@ -306,6 +306,7 @@ export class CalendarSync {
   private static syncing: boolean = false;
   private static pendingResync: boolean = false;
   private static autoAuthAttempted: boolean = false;
+  private static projectEventsPurged: boolean = false;
 
   static isSyncable(s: Schedule): boolean {
     const st: string = s.status.trim().toLowerCase();
@@ -517,6 +518,12 @@ export class CalendarSync {
         keep.push(l);
       }
     }
+    if (!CalendarSync.projectEventsPurged && b.deleteProjectEvents !== undefined) {
+      const purgedProj: number = await b.deleteProjectEvents();
+      report.removed += purgedProj;
+      CalendarSync.projectEventsPurged = true;
+    }
+
     CalendarLinkStore.save(keep);
     return report;
   }

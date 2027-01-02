@@ -2,9 +2,10 @@ import { common } from '@kit.AbilityKit';
 import { GlassCard } from '../components/GlassCard';
 import { MacFloat } from '../components/MacFloat';
 import { RainbowColorButton } from '../components/RainbowColorButton';
-import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS } from '../model/Project';
+import { DashedHatchBackdrop } from '../components/DashedHatchBackdrop';
+import { Project, ProjectStore, parseDate, formatDate, formatShort, PRESET_COLORS, projectStatusOf, isProjectPaused, isProjectArchived } from '../model/Project';
 import { Contact, ContactStore } from '../model/Contact';
-import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString } from '../model/Schedule';
+import { Schedule, ScheduleStore, ScheduleProposalStore, PersonRef, validateTimes, isValidDateString, addDaysToDateString, scheduleCountdownLabel, isScheduleSuppressedByProject, daysUntilDate } from '../model/Schedule';
 import { CalendarSync, CalendarSyncReport, CalendarConflict, CalendarConflictStore } from '../model/CalendarSync';
 import { MapLauncher, MapLaunchResult } from '../model/MapLauncher';
 import { ConflictItem, SyncStore, entityResolved } from '../model/Sync';
@@ -24,6 +25,20 @@ import { DEFAULT_TEXT_LIGHT, DEFAULT_THEME_ID, KEY_TEXT_LIGHT, KEY_THEME_ID, The
  * v8 §6：全天日程隐藏起止时间；定时日程 startTime < endTime（不跨午夜），
  * 表单提交前经 validateTimes 校验，卡片内时间选择器保持该不变式。
  */
+
+class ScheduleGroup {
+  project: Project;
+  items: Schedule[];
+  doneCount: number;
+  totalCount: number;
+
+  constructor(project: Project, items: Schedule[], doneCount: number, totalCount: number) {
+    this.project = project;
+    this.items = items;
+    this.doneCount = doneCount;
+    this.totalCount = totalCount;
+  }
+}
 
 @Component
 export struct SchedulePage {
@@ -108,9 +123,100 @@ export struct SchedulePage {
 
   // ---------- 分组：进行中 / 超时 / 已完成 / 已取消 ----------
 
-  // v8：日程超时 = 计划中且日期早于今天（不依赖项目 endDate 口径）
+  // v8 / PR 1：日程超时 = 计划中、日期早于今天，且未挂靠于已暂停/已归档项目
   private isOverdue(s: Schedule): boolean {
-    return s.status === 'planned' && s.date !== '' && s.date < formatDate(new Date());
+    if (s.status !== 'planned' || s.date === '' || s.date >= formatDate(new Date())) {
+      return false;
+    }
+    return !isScheduleSuppressedByProject(s, this.projects);
+  }
+
+  private linkedProject(s: Schedule): Project | null {
+    if (s.projectId === '') {
+      return null;
+    }
+    for (const p of this.projects) {
+      if (p.id === s.projectId) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  private isPausedByProject(s: Schedule): boolean {
+    const p: Project | null = this.linkedProject(s);
+    return p !== null && isProjectPaused(p);
+  }
+
+  private countdownBadgeOf(s: Schedule): string {
+    return scheduleCountdownLabel(s, isScheduleSuppressedByProject(s, this.projects));
+  }
+
+  private countdownColorOf(s: Schedule): ResourceColor {
+    if (s.date === '') {
+      return ThemeStore.textTertiary(this.textLight);
+    }
+    const d: number = daysUntilDate(s.date);
+    if (d < 0) {
+      return $r('app.color.gnx_error');
+    }
+    if (d === 0) {
+      return $r('app.color.gnx_success');
+    }
+    return ThemeStore.accent(this.themeId);
+  }
+
+  private scheduleKey(s: Schedule): string {
+    return s.id + '-' + s.color + '-' + s.date + '-' + s.isAllDay + '-' + s.startTime + '-' +
+      s.endTime + '-' + s.status + '-' + s.projectId + '-' + String(this.isPausedByProject(s)) + '-' +
+      this.personsKey(s.attendees) + '-' + this.personsKey(s.cc) + '-' + s.hidden + '-' +
+      (this.expandedId === s.id) + '-' + (this.attendeePickerId === s.id) + '-' +
+      (this.ccPickerId === s.id) + '-' + (this.projectPickerId === s.id) + '-' +
+      (this.conflictForEntity(s.id) !== null) + '-' + (this.selectedIds.indexOf(s.id) >= 0);
+  }
+
+  private projectSchedulesCount(projectId: string): number[] {
+    let done: number = 0;
+    let total: number = 0;
+    for (const s of this.schedules) {
+      if (s.projectId === projectId && s.status !== 'cancelled') {
+        total++;
+        if (s.status === 'done') {
+          done++;
+        }
+      }
+    }
+    return [done, total];
+  }
+
+  private groupedActiveSchedules(): ScheduleGroup[] {
+    const active: Schedule[] = this.activeSchedules();
+    const groups: ScheduleGroup[] = [];
+    const seen: Set<string> = new Set<string>();
+    for (const s of active) {
+      const p: Project | null = this.linkedProject(s);
+      if (p === null || isProjectArchived(p) || seen.has(p.id)) {
+        continue;
+      }
+      seen.add(p.id);
+      const bucket: Schedule[] = active.filter((item: Schedule) => item.projectId === p.id);
+      const counts: number[] = this.projectSchedulesCount(p.id);
+      groups.push(new ScheduleGroup(p, bucket, counts[0], counts[1]));
+    }
+    return groups;
+  }
+
+  private unlinkedActiveSchedules(): Schedule[] {
+    return this.activeSchedules().filter((s: Schedule) => {
+      const p: Project | null = this.linkedProject(s);
+      return p === null || isProjectArchived(p);
+    });
+  }
+
+  private postponeSchedule(s: Schedule, days: number): void {
+    this.mutateSchedule(s.id, (t: Schedule) => {
+      t.date = addDaysToDateString(t.date, days);
+    });
   }
 
   private overdueDays(s: Schedule): number {
@@ -1359,12 +1465,47 @@ export struct SchedulePage {
   }
 
   @Builder
+  pausedScheduleBg(color: string) {
+    DashedHatchBackdrop({
+      hatchColor: color,
+      borderRadiusValue: 16,
+      lineGap: 12,
+      dashLength: 5.5,
+      dashSpace: 3.5,
+      lineWidth: 1.3,
+      bgAlpha: 0.05,
+      strokeAlpha: 0.32
+    })
+  }
+
+  @Builder
   scheduleCard(s: Schedule) {
-    GlassCard({ interactive: this.expandedId !== s.id }) {
-      if (this.expandedId === s.id) {
-        this.expandedCard(s)
-      } else {
-        this.collapsedCard(s)
+    if (this.isPausedByProject(s)) {
+      Column() {
+        Column() {
+          if (this.expandedId === s.id) {
+            this.expandedCard(s)
+          } else {
+            this.collapsedCard(s)
+          }
+        }
+        .width('100%')
+        .padding(16)
+        .borderRadius(16)
+        .backgroundColor(this.textLight === '1' ? '#B81C1C1E' : '#CCFFFFFF')
+      }
+      .width('100%')
+      .borderRadius(16)
+      .background(this.pausedScheduleBg(s.color))
+      .border({ width: 1.2, color: s.color, style: BorderStyle.Dashed })
+      .clip(true)
+    } else {
+      GlassCard({ interactive: this.expandedId !== s.id }) {
+        if (this.expandedId === s.id) {
+          this.expandedCard(s)
+        } else {
+          this.collapsedCard(s)
+        }
       }
     }
   }
@@ -1389,6 +1530,23 @@ export struct SchedulePage {
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
+            if (this.isPausedByProject(s)) {
+              Text('已暂停')
+                .fontSize(9)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+            if (this.countdownBadgeOf(s) !== '') {
+              Text(this.countdownBadgeOf(s))
+                .fontSize(9)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.countdownColorOf(s))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
             if (this.conflictForEntity(s.id) !== null) {
               Text('冲突')
                 .fontSize(9)
@@ -1825,6 +1983,19 @@ export struct SchedulePage {
               this.collapseCard();
               this.refresh();
             })
+          }
+          MacFloat({ radius: 15 }) {
+            Row({ space: 4 }) {
+              Text('延期+1天')
+                .fontSize(12)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+            }
+            .padding({ left: 12, right: 12 })
+            .height(30)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(15)
+            .backgroundColor(ThemeStore.navBg(this.themeId))
+            .onClick(() => this.postponeSchedule(s, 1))
           }
           MacFloat({ radius: 15 }) {
             Row({ space: 5 }) {
@@ -3324,13 +3495,65 @@ export struct SchedulePage {
 
       this.proposalSection()
 
-      ForEach(this.activeSchedules(), (s: Schedule) => {
+      // PR 1：挂靠在同一项目下的多个日程单独框成一组，方便集中查看与追踪进度
+      ForEach(this.groupedActiveSchedules(), (g: ScheduleGroup) => {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Circle({ width: 8, height: 8 })
+              .fill(g.project.color)
+            Text(g.project.name)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeStore.textPrimary(this.textLight))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            if (isProjectPaused(g.project)) {
+              Text('已暂停 · 不提示逾期')
+                .fontSize(9)
+                .fontColor(ThemeStore.textSecondary(this.textLight))
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(ThemeStore.navBg(this.themeId))
+            }
+            if (g.totalCount > 0) {
+              Text(g.doneCount + ' / ' + g.totalCount)
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(isProjectPaused(g.project) ? ThemeStore.textSecondary(this.textLight) : g.project.color)
+            }
+          }
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+
+          ForEach(g.items, (s: Schedule) => {
+            this.scheduleCard(s)
+          }, (s: Schedule) => this.scheduleKey(s))
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(18)
+        .backgroundColor(this.textLight === '1' ? '#14FFFFFF' : '#66FFFFFF')
+        .border({
+          width: 1.2,
+          color: g.project.color,
+          style: isProjectPaused(g.project) ? BorderStyle.Dashed : BorderStyle.Solid
+        })
+      }, (g: ScheduleGroup) => g.project.id + '-' + projectStatusOf(g.project) + '-' + g.project.color + '-' +
+        g.doneCount + '-' + g.totalCount + '-' + g.items.map((x: Schedule) => this.scheduleKey(x)).join('|'))
+
+      if (this.unlinkedActiveSchedules().length > 0 && this.groupedActiveSchedules().length > 0) {
+        Text('独立日程')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeStore.textTertiary(this.textLight))
+          .width('100%')
+          .padding({ left: 4, top: 4 })
+      }
+
+      ForEach(this.unlinkedActiveSchedules(), (s: Schedule) => {
         this.scheduleCard(s)
-      }, (s: Schedule) => s.id + '-' + s.color + '-' + s.date + '-' + s.isAllDay + '-' + s.startTime + '-' +
-        s.endTime + '-' + s.status + '-' + s.projectId + '-' + this.personsKey(s.attendees) + '-' +
-        this.personsKey(s.cc) + '-' + s.hidden + '-' + (this.expandedId === s.id) + '-' +
-        (this.attendeePickerId === s.id) + '-' + (this.ccPickerId === s.id) + '-' + (this.projectPickerId === s.id) +
-        '-' + (this.conflictForEntity(s.id) !== null) + '-' + (this.selectedIds.indexOf(s.id) >= 0))
+      }, (s: Schedule) => this.scheduleKey(s))
 
       this.overdueSection()
       this.doneSection()

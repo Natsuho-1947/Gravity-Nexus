@@ -88,6 +88,8 @@ export interface CalendarBridge {
   readEvents(ids: number[]): Promise<SystemEventSnapshot[] | null>;
   // 清理专属账户中遗留的已完成/已取消孤儿事件（按 identifier === 'gnx:' + scheduleId 精确匹配）。
   deleteEventsByGnxIds?(gnxIds: string[]): Promise<number>;
+  // 一次性清理此前试同步写入系统日历的项目事件（identifier 以 'gnx-proj:' 开头）。
+  deleteProjectEvents?(): Promise<number>;
 }
 
 // ohosTest 注入钩子：非 null 时优先使用（生产恒 null，走真实系统日历）
@@ -420,6 +422,33 @@ export class RealCalendarBridge implements CalendarBridge {
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'deleteEventsByGnxIds failed: code=%{public}s msg=%{public}s',
+        String(e.code), String(e.message));
+    }
+    return removed;
+  }
+
+  async deleteProjectEvents(): Promise<number> {
+    if (this.calendar === null && !(await this.ensureCalendar())) {
+      return 0;
+    }
+    let removed: number = 0;
+    try {
+      const events: calendarManager.Event[] =
+        await this.calendar!.getEvents(undefined, ['id', 'identifier']);
+      for (const e of events) {
+        if (typeof e.id === 'number' && typeof e.identifier === 'string' &&
+          e.identifier.startsWith('gnx-proj:')) {
+          if (await this.deleteEvent(e.id)) {
+            removed++;
+          }
+        }
+      }
+      if (removed > 0) {
+        hilog.info(DOMAIN, TAG, 'calendar purged %{public}d leftover project event(s)', removed);
+      }
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'deleteProjectEvents failed: code=%{public}s msg=%{public}s',
         String(e.code), String(e.message));
     }
     return removed;

@@ -100,6 +100,7 @@ export class Project {
   hidden: boolean = false; // 在日历路线图与任务栏隐藏
   done: boolean = false; // Issue #4：已完成（收进项目栏(已完成)分组，任务栏/日历/首页不再显示）
   doneAt: string = ''; // 完成时间（ISO，仅供展示，不参与冲突判定）
+  status: string = 'active'; // PR 1：项目多状态 'active' | 'paused' | 'archived' | 'done'（与 done 保持一致，兼容旧版）
   revision: number = 0; // D-021：实体版本号，本地变更 +1（冲突判定依据，禁止时间戳判胜）
   origin: string = 'user'; // 创建者：'user' | 'agent' | 'system'
   lastModifiedBy: string = 'user'; // 最后修改者
@@ -157,6 +158,43 @@ export function isSchedule(p: Project): boolean {
   return p.startDate !== '' && p.startDate === p.endDate;
 }
 
+// PR 1：项目多状态归一化（向后兼容旧记录：缺 status 时按 done 推断）
+export function normalizeProjectStatus(raw: string | undefined, done: boolean): string {
+  if (raw === 'active' || raw === 'paused' || raw === 'archived' || raw === 'done') {
+    return raw;
+  }
+  return done ? 'done' : 'active';
+}
+
+export function projectStatusOf(p: Project): string {
+  return normalizeProjectStatus(p.status, p.done);
+}
+
+export function isProjectPaused(p: Project): boolean {
+  return projectStatusOf(p) === 'paused';
+}
+
+export function isProjectArchived(p: Project): boolean {
+  return projectStatusOf(p) === 'archived';
+}
+
+export function isProjectDone(p: Project): boolean {
+  return p.done || projectStatusOf(p) === 'done';
+}
+
+export function projectStatusLabel(status: string): string {
+  if (status === 'paused') {
+    return '已暂停';
+  }
+  if (status === 'archived') {
+    return '已归档';
+  }
+  if (status === 'done') {
+    return '已完成';
+  }
+  return '进行中';
+}
+
 // PR #14 P2-2：数据变更 tick——写路径（createOne/updateOne/deleteOne、下行合并、
 // 迁移完成）落盘后写入 AppStorage 时间戳；已挂载页面（首页/日历/侧边栏搜索）经
 // @StorageLink('gnx_data_tick') @Watch 监听并按最新数据刷新，解决冷启动异步同步
@@ -177,7 +215,7 @@ export class ProjectStore {
   private static readonly KEY = 'gnx_projects';
   private static readonly FIELD_NAMES: string[] =
     ['name', 'desc', 'location', 'color', 'startDate', 'endDate', 'byAgent', 'cc', 'ccSent', 'hidden',
-      'done', 'doneAt'];
+      'done', 'doneAt', 'status'];
   private static draining: boolean = false; // 投递去重：一次只发一轮
   // 在途投递批次的 promise（DrainBatchResult：requestSucceeded=批次请求成功完成
   // 响应处理，false=网络/服务端请求失败，条目留队；invalidOpIds=服务端按协议
@@ -262,10 +300,16 @@ export class ProjectStore {
         p.endDate = '';
       }
       p.hidden = p.hidden === true;
-      // Issue #4：旧记录补完成态默认值
+      // Issue #4：旧记录补完成态默认值；PR 1：补项目多状态并保持 done 一致
       p.done = p.done === true;
       if (!p.doneAt) {
         p.doneAt = '';
+      }
+      p.status = normalizeProjectStatus(p.status, p.done);
+      if (p.status === 'done' && !p.done) {
+        p.done = true;
+      } else if (p.done && p.status === 'active') {
+        p.status = 'done';
       }
       // D-021：旧记录补版本号与操作者
       if (!p.revision) {
@@ -388,7 +432,8 @@ export class ProjectStore {
   static checkOverdue(): void {
     const today: string = formatDate(new Date());
     for (const p of ProjectStore.load()) {
-      if (p.done || p.endDate === '' || p.endDate >= today) {
+      const st: string = projectStatusOf(p);
+      if (p.done || st === 'done' || st === 'paused' || st === 'archived' || p.endDate === '' || p.endDate >= today) {
         continue;
       }
       const mark: string = p.id + '|' + p.endDate;
@@ -743,6 +788,10 @@ export class ProjectStore {
     p.updatedAt = ProjectStore.remoteStr(r.updatedAt, '');
     p.done = r.done === true;
     p.doneAt = typeof r.doneAt === 'string' ? r.doneAt : '';
+    p.status = normalizeProjectStatus(r.status, p.done);
+    if (p.status === 'done') {
+      p.done = true;
+    }
     return p;
   }
 
@@ -791,12 +840,18 @@ export class ProjectStore {
       p.done = r.done;
       p.doneAt = typeof r.doneAt === 'string' ? r.doneAt : '';
     }
+    if (typeof r.status === 'string') {
+      p.status = normalizeProjectStatus(r.status, p.done);
+      p.done = p.status === 'done';
+    } else if (typeof r.done === 'boolean') {
+      p.status = r.done ? 'done' : (p.status === 'done' ? 'active' : normalizeProjectStatus(p.status, false));
+    }
   }
 
   private static snapshotFields(p: Project): string[] {
     return [p.name, p.desc, p.location, p.color, p.startDate, p.endDate,
       p.byAgent ? '1' : '0', p.cc.join(','), p.ccSent.join(','), p.hidden ? '1' : '0',
-      p.done ? '1' : '0', p.doneAt];
+      p.done ? '1' : '0', p.doneAt, projectStatusOf(p)];
   }
 
   private static diffFields(before: string[], p: Project): string[] {
