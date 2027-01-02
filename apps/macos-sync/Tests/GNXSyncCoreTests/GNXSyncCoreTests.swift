@@ -944,4 +944,78 @@ struct GNXSyncCoreTests {
         #expect(s3.deletedLocal >= 1)
         #expect(!FileManager.default.fileExists(atPath: notesDir.appendingPathComponent("Fold S 笔记.md").path))
     }
+
+    @Test("File SSE frame decoding handles snapshot and file.changed events")
+    func testFileSSEFrameDecoding() {
+        let snapFrame = SSEFrame(event: "snapshot", data: #"{"count":12}"#)
+        #expect(StorageClient.decodeFileStreamFrame(snapFrame) == .snapshot(count: 12))
+
+        let upsertFrame = SSEFrame(
+            event: "file.changed",
+            data: #"{"action":"upsert","id":"f_1","name":"docs/spec.md","rev":3}"#
+        )
+        #expect(
+            StorageClient.decodeFileStreamFrame(upsertFrame) ==
+            .changed(FileChangeEvent(action: "upsert", id: "f_1", name: "docs/spec.md", rev: 3))
+        )
+
+        let deleteFrame = SSEFrame(
+            event: "file.changed",
+            data: #"{"action":"delete","id":"f_1","name":"docs/spec.md","rev":4}"#
+        )
+        #expect(
+            StorageClient.decodeFileStreamFrame(deleteFrame) ==
+            .changed(FileChangeEvent(action: "delete", id: "f_1", name: "docs/spec.md", rev: 4))
+        )
+
+        #expect(StorageClient.decodeFileStreamFrame(SSEFrame(event: "unknown", data: "{}")) == nil)
+        #expect(StorageClient.decodeFileStreamFrame(SSEFrame(event: "file.changed", data: "not-json")) == nil)
+    }
+
+    @Test("RecursiveFolderWatcher ignores temp/meta files and detects nested subfolder writes")
+    func testRecursiveFolderWatcher() async throws {
+        #expect(RecursiveFolderWatcher.shouldIgnore(path: "/tmp/root/.DS_Store"))
+        #expect(RecursiveFolderWatcher.shouldIgnore(path: "/tmp/root/sub/._photo.png"))
+        #expect(RecursiveFolderWatcher.shouldIgnore(path: "/tmp/root/sub/file.pdf.gnxtmp"))
+        #expect(RecursiveFolderWatcher.shouldIgnore(path: "/tmp/root/.git/index"))
+        #expect(!RecursiveFolderWatcher.shouldIgnore(path: "/tmp/root/sub/deep/notes.md"))
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("gnx-fsevent-test-\(UUID().uuidString)")
+        let nested = root.appendingPathComponent("level1/level2")
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            private var detectedPaths: [String] = []
+
+            func append(_ paths: [String]) {
+                lock.withLock { detectedPaths.append(contentsOf: paths) }
+            }
+
+            func contains(suffix: String) -> Bool {
+                lock.withLock { detectedPaths.contains(where: { $0.hasSuffix(suffix) }) }
+            }
+        }
+        let box = Box()
+
+        let watcher = RecursiveFolderWatcher(rootPath: root.path, latencySec: 0.1) { paths in
+            box.append(paths)
+        }
+        #expect(watcher.start())
+        defer { watcher.stop() }
+
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let target = nested.appendingPathComponent("hello.txt")
+        try Data("nested change".utf8).write(to: target)
+
+        var sawTarget = false
+        for _ in 0..<25 {
+            try await Task.sleep(nanoseconds: 120_000_000)
+            sawTarget = box.contains(suffix: "level1/level2/hello.txt")
+            if sawTarget { break }
+        }
+        #expect(sawTarget)
+    }
 }
